@@ -4,8 +4,10 @@ import { useUI, type DialogId } from "../store/ui";
 import { BuildMenu } from "./hud/BuildMenu";
 import { DetailsPanel } from "./hud/DetailsPanel";
 import { ExitConfirmDialog, GameMenuDialog, SaveCopyDialog } from "./hud/GameDialogs";
+import { Legend, LayerMenu } from "./hud/LayerControls";
 import { CameraDock } from "./hud/Minimap";
 import { Busy, CursorHint, Fatal, Floaters, StatusLine, Toasts, TouchPlaceBar } from "./hud/Overlays";
+import { StatsDialog } from "./hud/StatsDialog";
 import { Toolbar } from "./hud/Toolbar";
 import { ToolOptions } from "./hud/ToolOptions";
 import { TopBar } from "./hud/TopBar";
@@ -25,6 +27,8 @@ function Hud() {
         <ToolOptions />
       </div>
       <DetailsPanel />
+      <LayerMenu />
+      <Legend />
       <CameraDock />
       <StatusLine />
       <TouchPlaceBar />
@@ -42,6 +46,7 @@ const DIALOGS: Record<DialogId, () => React.JSX.Element> = {
   gameMenu: GameMenuDialog,
   exitConfirm: ExitConfirmDialog,
   saveCopy: SaveCopyDialog,
+  stats: StatsDialog,
 };
 
 /** Yalnızca yığının en üstündeki pencere görünür; Esc bir öncekine döner. */

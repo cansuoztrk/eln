@@ -70,7 +70,7 @@ export function MainMenu() {
           </button>
         </nav>
       </div>
-      <footer className="menu-foot">Aşama 1 · sürüm 0.1 · Bütün görseller kodla üretilir; harici dosya yok.</footer>
+      <footer className="menu-foot">Aşama 2 · sürüm 0.2 · Bütün görseller kodla üretilir; harici dosya yok.</footer>
     </div>
   );
 }

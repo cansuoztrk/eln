@@ -234,3 +234,50 @@ export const water_tower: ModelFn = (b, ctx) => {
   b.box(0, G + H + 0.3, 0.322, 0.2, 0.06, 0.01, { color: lin("#3d74bb"), ao: false });
   b.box(0.3, G, 0.3, 0.14, 0.16, 0.14, { color: P.offWhite, top: lin("#5d524b") });
 };
+
+/** Kuyu başı: beton bilezik, dikey boru ve vana çarkı. */
+function wellhead(b: ModelBuilder, x: number, z: number): void {
+  b.cylinder(x, G, z, 0.16, 0.06, 12, lin("#b9b5ac"), { top: lin("#a39f96") });
+  b.cylinder(x, G + 0.06, z, 0.05, 0.22, 8, lin("#3d74bb"), { top: lin("#2f5f99") });
+  b.cylinder(x, G + 0.2, z, 0.085, 0.015, 10, lin("#c8473a"), { capTop: true });
+  b.cylinder(x, G + 0.2, z, 0.012, 0.05, 5, P.steelDark);
+}
+
+export const water_pump: ModelFn = (b, ctx) => {
+  const r = ctx.rng;
+  lot(b, ctx, P.grass, S.Grass);
+  b.flat(-0.25, G + 0.004, -0.2, 1.3, 1.25, lin("#b3afa5"), S.Paving);
+  // Pompa binası: penceri, düz çatılı, ön yüzünde mavi şerit
+  const wall = pickColor(r, ["#e9ecef", "#e4e0d6", "#dfe6dc"]);
+  b.box(-0.4, G, -0.42, 0.8, 0.42, 0.62, { color: wall, style: S.Windows, top: P.concrete, vBase: G });
+  b.box(-0.4, G + 0.42, -0.42, 0.86, 0.04, 0.68, { color: shade(wall, 0.82), ao: false });
+  b.box(-0.4, G + 0.3, -0.42 + 0.312, 0.5, 0.05, 0.01, { color: lin("#3d74bb"), ao: false });
+  b.box(-0.62, G, -0.42 + 0.312, 0.18, 0.26, 0.012, { color: lin("#6f7880"), style: S.Garage, ao: false });
+  // Kuyular ve bina arasındaki borular
+  wellhead(b, 0.5, -0.55);
+  wellhead(b, 0.5, 0.05);
+  tube(b, [0.5, G + 0.12, -0.55], [0.01, G + 0.12, -0.55], 0.03, 6, lin("#3d74bb"));
+  tube(b, [0.5, G + 0.12, 0.05], [0.25, G + 0.12, 0.05], 0.03, 6, lin("#3d74bb"));
+  tube(b, [0.25, G + 0.12, 0.05], [0.25, G + 0.12, -0.3], 0.03, 6, lin("#3d74bb"));
+  tube(b, [0.25, G + 0.12, -0.3], [0.01, G + 0.12, -0.3], 0.03, 6, lin("#3d74bb"));
+  // Basınç tankı ve şebekeye inen boru
+  b.lathe(
+    -0.45,
+    G,
+    0.45,
+    [
+      [0.2, 0],
+      [0.2, 0.36],
+      [0.15, 0.44],
+      [0, 0.47],
+    ],
+    14,
+    lin("#dfe8ee"),
+  );
+  b.box(-0.45, G + 0.18, 0.45 + 0.2, 0.12, 0.06, 0.01, { color: lin("#3d74bb"), ao: false });
+  tube(b, [-0.45, G + 0.1, 0.25], [-0.45, G + 0.1, -0.1], 0.03, 6, lin("#3d74bb"));
+  tube(b, [-0.25, G + 0.1, 0.45], [-0.25, G - 0.02, 0.85], 0.03, 6, lin("#3d74bb"));
+  perimeterFence(b, 2, 2, 0.45);
+  tree(b, 0.72, 0.72, r.chance(0.5) ? TreeKind.Broadleaf : TreeKind.Cypress, 0.5);
+  lamp(b, 0.1, 0.55, 0.3);
+};

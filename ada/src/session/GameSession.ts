@@ -1,17 +1,42 @@
 import { Engine } from "../engine/Engine";
-import { CATEGORIES } from "../game/catalog/buildings";
+import { CATEGORIES, getBuildingDef, type ServiceType } from "../game/catalog/buildings";
 import { DIFFICULTIES, type DifficultyId } from "../game/economy/balance";
 import { Economy, formatMoney } from "../game/economy/economy";
 import { Game, type ActionResult, type CameraState } from "../game/game";
 import { SaveError } from "../game/save/serialize";
+import { formatMonth } from "../game/sim/calendar";
+import { DEPARTURE_REASONS } from "../game/sim/events";
+import type { NetworkKind } from "../game/sim/networks";
+import { computeInfoLayer, INFO_LAYER_NAMES, INFO_LAYERS, type InfoLayerId } from "../game/sim/overlays";
+import type { Speed } from "../game/sim/TimeSystem";
 import { InputController } from "../input/InputController";
 import { isMemoryOnly } from "../persistence/db";
 import * as saves from "../persistence/saves";
 import { readFlag, storeSettings, writeFlag, type Settings } from "../persistence/settings";
-import { closeAllDialogs, closeDialog, floater, openDialog, toast, topDialog, useUI, type TerrainOptions, type ToolId } from "../store/ui";
+import {
+  closeAllDialogs,
+  closeDialog,
+  floater,
+  openDialog,
+  toast,
+  topDialog,
+  useUI,
+  type PanelId,
+  type SimSnapshot,
+  type StatsTab,
+  type TerrainOptions,
+  type ToolId,
+} from "../store/ui";
 import { generateGame } from "./generate";
 import { decorateMenuWorld } from "./menuScene";
+import { installTestHook } from "./testHook";
 import { BuildTool, createTools, type PointerInfo, type Tool, type ToolHost } from "./tools";
+
+/** Aynı türden olay bildirimi en fazla bu sıklıkta gösterilir (gerçek ms). */
+const NOTICE_GAP_MS = 12_000;
+
+/** Bu pencereler açıkken zaman durmaz (oyuncu şehri izlerken istatistiklere bakabilir). */
+const LIVE_DIALOGS = new Set(["stats"]);
 
 /** Menü arka planı her açılışta aynı manzarayı gösterir. */
 const MENU_SEED = 51_120;
@@ -67,6 +92,12 @@ export class GameSession {
   private frameUnsub: (() => void) | null = null;
   /** Kaydedilmemiş değişiklik onayından sonra yapılacak iş. */
   private afterLeave: (() => void | Promise<void>) | null = null;
+  /** Olay bildirimlerinin son gösterildiği an (tür başına). */
+  private readonly lastNotice = new Map<string, number>();
+  /** Gün içinde memnuniyetsizlikten ayrılanlar (gün sonunda tek bildirim). */
+  private unhappyToday = 0;
+  /** Bilgi katmanının en son çizildiği simülasyon sürümü. */
+  private layerVersion = -1;
 
   // ───────────── Kurulum ─────────────
 
@@ -103,6 +134,7 @@ export class GameSession {
     window.addEventListener("beforeunload", this.onBeforeUnload);
     canvas.addEventListener("webglcontextlost", this.onContextLost);
     this.autosaveTimer = setInterval(() => this.autosaveTick(), 10_000);
+    installTestHook(this);
     void this.refreshSaves();
     void this.showMenuBackdrop();
   }
@@ -249,7 +281,45 @@ export class GameSession {
       ev.on("buildingRemoved", (b) => {
         if (useUI.getState().selectedBuildingId === b.id) this.selectBuilding(null);
       }),
+      ev.on("simUpdated", () => this.syncSim()),
+      ev.on("speedChanged", (speed) => useUI.setState({ speed })),
+      ev.on("monthEnded", ({ report }) => {
+        const net = report.net;
+        const sign = net >= 0 ? "+" : "−";
+        toast(
+          `${formatMonth(report.year, report.month)} kapandı: gelir ${formatMoney(report.income)}, gider ${formatMoney(report.expense)}, net ${sign}${formatMoney(Math.abs(net))}.`,
+          net >= 0 ? "ok" : "warn",
+          6500,
+        );
+      }),
+      ev.on("budgetWarning", ({ money, monthlyExpense, debt }) => {
+        toast(
+          debt
+            ? `Kasa ekside (${formatMoney(money)}). Yeni yapı kurulamaz; vergileri ya da giderleri gözden geçir.`
+            : `Bütçe azalıyor: kasada ${formatMoney(money)}, aylık gider yaklaşık ${formatMoney(monthlyExpense)}.`,
+          "warn",
+          8000,
+        );
+      }),
+      ev.on("electricityOutage", ({ ids }) => this.notice("outage", `${ids.length} yapıda elektrik kesintisi: üretim yetmiyor. Yeni santral kur ya da tüketimi azalt.`, "warn")),
+      ev.on("waterShortage", ({ ids }) => this.notice("shortage", `${ids.length} yapıda su yetmiyor. Su tesisi ya da depo ekle.`, "warn")),
+      ev.on("electricityConnected", ({ ids }) => this.notice("powerOn", ids.length === 1 ? `${this.nameOf(ids[0])} elektriğe kavuştu.` : `${ids.length} yapıya elektrik geldi.`, "ok", 2600)),
+      ev.on("waterConnected", ({ ids }) => this.notice("waterOn", ids.length === 1 ? `${this.nameOf(ids[0])} suya kavuştu.` : `${ids.length} yapıya su geldi.`, "ok", 2600)),
+      ev.on("citizenDeparted", ({ people, reason }) => {
+        if (reason === "unhappy") this.unhappyToday += people;
+        else if (reason === "capacity") toast(`${people} kişi ${DEPARTURE_REASONS.capacity} yüzünden şehirden ayrıldı.`, "warn", 4200);
+      }),
+      ev.on("dayChanged", () => {
+        if (this.unhappyToday > 0) {
+          this.notice("unhappy", `${this.unhappyToday} kişi memnuniyetsizlikten şehirden ayrıldı. Mutluluk panelinde nedenleri gör.`, "warn", 5200);
+          this.unhappyToday = 0;
+        }
+      }),
     );
+    game.sim.time.setDaySeconds(useUI.getState().settings.daySeconds);
+    this.layerVersion = -1;
+    this.unhappyToday = 0;
+    this.lastNotice.clear();
     useUI.setState({
       screen: "game",
       dialogs: [],
@@ -265,9 +335,19 @@ export class GameSession {
       pending: null,
       hint: null,
       saveStatus: { state: "saved", at: Date.now(), message: null },
+      clock: game.sim.time.minutes,
+      speed: game.sim.speed,
+      autoPaused: false,
+      layer: "none",
+      legend: null,
+      panel: null,
+      networkRemove: false,
     });
+    engine.setInfoLayer(null);
+    engine.setPipesVisible(false);
     this.syncEconomy();
     this.syncWorld();
+    game.sim.refresh();
     if (this.input) this.input.enabled = true;
   }
 
@@ -281,6 +361,7 @@ export class GameSession {
     this.tool = null;
     this.tools = null;
     this.game = null;
+    useUI.setState({ sim: null, legend: null, layer: "none", panel: null });
     this.engine?.detach();
     this.cursor = "default";
     this.applyCursor();
@@ -470,6 +551,127 @@ export class GameSession {
     this.tool?.refresh();
   }
 
+  /** Simülasyon özetini arayüze aktarır (her oyun saatinde ve şebeke değişince). */
+  private syncSim(): void {
+    const g = this.game;
+    if (!g) return;
+    const sim = g.sim;
+    const city = sim.city;
+    const snapshot: SimSnapshot = {
+      version: sim.version,
+      totals: sim.totals,
+      taxes: { ...city.taxes },
+      estimate: sim.monthEstimate(),
+      reports: city.reports.slice(),
+      samples: city.samples.slice(),
+    };
+    useUI.setState({ sim: snapshot, clock: sim.time.minutes, speed: sim.speed });
+    if (useUI.getState().layer !== "none") this.updateLayer();
+  }
+
+  private notice(kind: string, text: string, tone: "info" | "ok" | "warn", ms = 4800): void {
+    const now = Date.now();
+    const last = this.lastNotice.get(kind) ?? 0;
+    if (now - last < NOTICE_GAP_MS) return;
+    this.lastNotice.set(kind, now);
+    toast(text, tone, ms);
+  }
+
+  private nameOf(id: number): string {
+    const b = this.game?.world.buildings.get(id);
+    return b ? getBuildingDef(b.defId).name : "Yapı";
+  }
+
+  // ───────────── Zaman ─────────────
+
+  setSpeed(speed: Speed): void {
+    const g = this.game;
+    if (!g) return;
+    g.sim.setSpeed(speed);
+    useUI.setState({ speed });
+  }
+
+  togglePause(): void {
+    const g = this.game;
+    if (!g) return;
+    if (g.sim.speed === 0) this.setSpeed(this.resumeSpeed);
+    else {
+      this.resumeSpeed = g.sim.speed;
+      this.setSpeed(0);
+    }
+  }
+
+  private resumeSpeed: Speed = 1;
+
+  setTaxes(t: { residential?: number; commercial?: number }): void {
+    const g = this.game;
+    if (!g) return;
+    g.setTaxes(t);
+    g.sim.ensureFresh();
+  }
+
+  // ───────────── Bilgi katmanları ve paneller ─────────────
+
+  setLayer(id: InfoLayerId): void {
+    const ui = useUI.getState();
+    const next = ui.layer === id ? "none" : id;
+    useUI.setState({ layer: next });
+    this.layerVersion = -1;
+    this.updateLayer();
+    this.updatePipes();
+  }
+
+  setLayerService(type: ServiceType): void {
+    useUI.setState({ layerService: type, layer: "coverage" });
+    this.layerVersion = -1;
+    this.updateLayer();
+    this.updatePipes();
+  }
+
+  private updateLayer(): void {
+    const g = this.game;
+    const engine = this.engine;
+    if (!g || !engine) return;
+    const ui = useUI.getState();
+    if (ui.layer === "none") {
+      engine.setInfoLayer(null);
+      if (ui.legend) useUI.setState({ legend: null });
+      return;
+    }
+    if (this.layerVersion === g.sim.version) return;
+    const data = computeInfoLayer(g.sim, ui.layer, ui.layerService);
+    this.layerVersion = g.sim.version;
+    engine.setInfoLayer(data);
+    useUI.setState({ legend: data ? { id: data.id, items: data.legend, note: data.note } : null });
+  }
+
+  private updatePipes(): void {
+    const ui = useUI.getState();
+    this.engine?.setPipesVisible(ui.layer === "water" || (ui.tool === "network" && ui.networkKind === "water"));
+  }
+
+  setNetworkKind(kind: NetworkKind): void {
+    useUI.setState({ networkKind: kind });
+    if (useUI.getState().tool !== "network") this.setTool("network");
+    this.updatePipes();
+    this.tool?.refresh();
+  }
+
+  setNetworkRemove(on: boolean): void {
+    useUI.setState({ networkRemove: on });
+    this.tool?.refresh();
+  }
+
+  togglePanel(id: PanelId): void {
+    useUI.setState((s) => ({ panel: s.panel === id ? null : id }));
+  }
+
+  openStats(tab?: StatsTab): void {
+    if (tab) useUI.setState({ statsTab: tab });
+    useUI.setState({ panel: null });
+    openDialog("stats");
+  }
+
   // ───────────── Araçlar ─────────────
 
   setTool(id: ToolId): void {
@@ -484,6 +686,7 @@ export class GameSession {
       next.enter();
     }
     this.updateGrid();
+    this.updatePipes();
     next.refresh();
   }
 
@@ -535,7 +738,7 @@ export class GameSession {
 
   private updateGrid(): void {
     const tool = useUI.getState().tool;
-    this.engine?.setGrid(useUI.getState().settings.showGrid && (tool === "build" || tool === "road"));
+    this.engine?.setGrid(useUI.getState().settings.showGrid && (tool === "build" || tool === "road" || tool === "network"));
   }
 
   private applyCursor(): void {
@@ -644,6 +847,7 @@ export class GameSession {
     useUI.setState({ settings });
     storeSettings(settings);
     this.engine?.applySettings(settings);
+    this.game?.sim.time.setDaySeconds(settings.daySeconds);
     this.updateGrid();
     this.tool?.refresh();
   }
@@ -669,7 +873,17 @@ export class GameSession {
     }
     this.input?.frame(moved);
     this.tool?.tick(dt);
-    if (this.game && ui.screen === "game") this.game.meta.playTimeSec += dt;
+    const game = this.game;
+    if (game && ui.screen === "game") {
+      game.meta.playTimeSec += dt;
+      const sim = game.sim;
+      // Menü ve ayar pencereleri açıkken zaman durur; istatistik penceresinde akmaya devam eder.
+      const held = !!ui.busy || ui.dialogs.some((d) => !LIVE_DIALOGS.has(d));
+      if (held) sim.ensureFresh();
+      else sim.frame(dt);
+      if (held !== ui.autoPaused) useUI.setState({ autoPaused: held });
+      if (sim.time.minutes !== ui.clock) useUI.setState({ clock: sim.time.minutes });
+    }
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -686,6 +900,14 @@ export class GameSession {
         return;
       }
       if (!this.game) return;
+      if (ui.layerMenu) {
+        useUI.setState({ layerMenu: false });
+        return;
+      }
+      if (ui.panel) {
+        useUI.setState({ panel: null });
+        return;
+      }
       if (this.cancelTool()) return;
       if (ui.category) {
         useUI.setState({ category: null });
@@ -707,13 +929,38 @@ export class GameSession {
       e.preventDefault();
       return;
     }
-    const digit = /^Digit([1-6])$/.exec(e.code);
+    if (e.code === "Space") {
+      e.preventDefault();
+      this.togglePause();
+      return;
+    }
+    const digit = /^Digit([0-9])$/.exec(e.code);
+    if (digit && e.shiftKey) {
+      // Shift+0: duraklat, Shift+1–3: hız.
+      const n = Number(digit[1]);
+      if (n <= 3) this.setSpeed(n as Speed);
+      return;
+    }
     if (digit) {
       const cat = CATEGORIES[Number(digit[1]) - 1];
       if (cat) useUI.setState({ category: cat.id });
       return;
     }
     switch (e.code) {
+      case "KeyC":
+        this.openStats();
+        break;
+      case "KeyL": {
+        // Katmanlar sırayla: normal → elektrik → su → kapsam → yoğunluk → doluluk → mutluluk → normal
+        const order: InfoLayerId[] = ["none", ...INFO_LAYERS.map((l) => l.id)];
+        const next = order[(order.indexOf(ui.layer) + 1) % order.length];
+        this.setLayer(next === "none" ? ui.layer : next);
+        toast(next === "none" ? "Normal görünüm." : `Bilgi katmanı: ${INFO_LAYER_NAMES[next]}.`, "info", 1400);
+        break;
+      }
+      case "KeyN":
+        this.setTool("network");
+        break;
       case "KeyQ":
         this.rotateCamera(-1);
         break;

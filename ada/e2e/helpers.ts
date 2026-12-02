@@ -1,0 +1,219 @@
+import { expect, type Page } from "@playwright/test";
+
+/**
+ * Oyunun `?test` adresinde kurduğu kanca (src/session/testHook.ts). Uçtan uca testler ayrı bir
+ * TypeScript projesinde derlendiği için yalnızca kullanılan kısmı burada yazılıdır.
+ */
+interface Placement {
+  ok: boolean;
+  x: number;
+  z: number;
+  earthwork: number;
+  trees: number;
+  reason: string | null;
+}
+
+interface AdaTestHook {
+  advanceHours(hours: number): void;
+  advanceDays(days: number): void;
+  advanceToNextMonth(): void;
+  tileToScreen(x: number, z: number): { x: number; y: number; visible: boolean } | null;
+  placement(defId: string, cx: number, cz: number): Placement;
+  tryPlacements(list: { defId: string; cx: number; cz: number }[]): Placement[];
+  networkProblem(kind: "power" | "water", x: number, z: number): string | null;
+  buildingAt(x: number, z: number): number;
+  cameraTile(): { x: number; z: number } | null;
+  look(x: number, z: number, viewSize?: number): void;
+  state(): Record<string, unknown> | null;
+}
+
+declare global {
+  interface Window {
+    __adaTest?: AdaTestHook;
+  }
+}
+
+/** Konsolda hata ya da yakalanmamış istisna olursa testler bunu sonunda denetler. */
+export function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  return errors;
+}
+
+/** "743.809 ₺" → 743809, "−1.200 ₺" → -1200 */
+export function parseMoney(text: string | null): number {
+  const t = (text ?? "").replace(/−/g, "-");
+  return Number(t.replace(/[^\d-]/g, ""));
+}
+
+export interface HookState {
+  minutes: number;
+  speed: number;
+  money: number;
+  population: number;
+  capacity: number;
+  employed: number;
+  workforce: number;
+  happiness: number | null;
+  powerUse: number;
+  waterUse: number;
+  reports: number;
+  lastReport: { year: number; month: number; income: number; expense: number; net: number; money: number } | null;
+  households: number;
+  jobs: number;
+  buildings: number;
+  powerTiles: number;
+  pipeTiles: number;
+}
+
+export async function hookState(page: Page): Promise<HookState> {
+  const s = await page.evaluate(() => window.__adaTest?.state() ?? null);
+  expect(s, "test kancası yok: adres ?test içermeli").not.toBeNull();
+  return s as unknown as HookState;
+}
+
+/**
+ * Ana menüden yeni bir oyun kurar; ilk oyunda açılan kontroller penceresini kapatır. Tohum
+ * verilirse harita her koşuda aynıdır (test tekrarlanabilir olsun diye).
+ */
+export async function startNewGame(page: Page, name: string, seed?: number): Promise<void> {
+  await expect(page.getByRole("button", { name: /Yeni oyun/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /Yeni oyun/ }).click();
+  const start = page.getByTestId("start-game");
+  await expect(start).toBeEnabled({ timeout: 30_000 });
+  await page.getByLabel("Takımadanın adı").fill(name);
+  if (seed !== undefined) {
+    await page.getByLabel("Harita tohumu").fill(String(seed));
+    await expect(start).toBeEnabled({ timeout: 30_000 });
+  }
+  await start.click();
+  await expect(page.getByTestId("money")).toBeVisible({ timeout: 30_000 });
+  const dialog = page.getByRole("dialog");
+  if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+/**
+ * Küçük bir mahalle için yer arar (kameraya en yakın): ev (hx,hz), aynı satırda dört kare
+ * hat/boru, rüzgâr türbini (hx+5,hz) ve türbine bitişik su pompası (hx+6..hx+7). Bütün
+ * yerleşimler inşa aracının kendi denetiminden geçer; hafriyat küçük olmalı ve ağaç kesilmemeli.
+ * Türbin ile pompa zemin köşelerini paylaştığı için üçü son olarak oyunun bir kopyasında sırayla
+ * kurulup denenir (önce kurulan yapının tabanı kilitlenir; sonraki ona uymalı).
+ */
+export async function findNeighbourhood(page: Page): Promise<{ hx: number; hz: number }> {
+  const spot = await page.evaluate(() => {
+    const t = window.__adaTest!;
+    const cam = t.cameraTile()!;
+    // Üretilmiş arazide her yerleşim biraz düzleme ister; küçük hafriyat kabul, ağaç kesimi yok.
+    const flatAt = (id: string, cx: number, cz: number) => {
+      const p = t.placement(id, cx, cz);
+      return p.ok && p.earthwork < 2_500 && p.trees === 0 && p.x === cx && p.z === cz;
+    };
+    for (let r = 0; r <= 40; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          const hx = cam.x + dx;
+          const hz = cam.z + dz;
+          if (!flatAt("house", hx, hz)) continue;
+          let lineOk = true;
+          for (let i = 1; i <= 4; i++) {
+            if (t.networkProblem("power", hx + i, hz) || t.networkProblem("water", hx + i, hz) || t.buildingAt(hx + i, hz)) lineOk = false;
+          }
+          if (!lineOk) continue;
+          if (!flatAt("wind_turbine", hx + 5, hz)) continue;
+          if (!flatAt("water_pump", hx + 6, hz)) continue;
+          const plan = [
+            { defId: "house", cx: hx, cz: hz },
+            { defId: "wind_turbine", cx: hx + 5, cz: hz },
+            { defId: "water_pump", cx: hx + 6, cz: hz },
+          ];
+          const tried = t.tryPlacements(plan);
+          const fine = tried.length === plan.length && tried.every((p, k) => p.ok && p.earthwork < 2_500 && p.trees === 0 && p.x === plan[k].cx && p.z === plan[k].cz);
+          if (!fine) continue;
+          return { hx, hz };
+        }
+      }
+    }
+    return null;
+  });
+  expect(spot, "başlangıç adasında mahalle için düz yer bulunamadı").not.toBeNull();
+  return spot!;
+}
+
+/** Kamerayı bir kareye getirir ve yakınlaştırır. */
+export async function look(page: Page, x: number, z: number, viewSize = 20): Promise<void> {
+  await page.evaluate(([x, z, v]) => window.__adaTest!.look(x, z, v), [x, z, viewSize] as const);
+  await page.waitForTimeout(400);
+}
+
+/** Karenin ekrandaki yeri (sayfa koordinatı). Nokta bir arayüz parçasının altında kalmamalı. */
+export async function tilePoint(page: Page, x: number, z: number): Promise<{ x: number; y: number }> {
+  const p = await page.evaluate(([x, z]) => window.__adaTest!.tileToScreen(x, z), [x, z] as const);
+  expect(p?.visible, `kare ${x},${z} ekranda değil`).toBe(true);
+  const box = (await page.getByTestId("scene").boundingBox())!;
+  const at = { x: box.x + p!.x, y: box.y + p!.y };
+  const onMap = await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return !!el && !!el.closest("[data-testid=scene]");
+  }, at);
+  expect(onMap, `kare ${x},${z} bir arayüz parçasının altında`).toBe(true);
+  return at;
+}
+
+/** İnşa menüsünden bir yapı seçip kareye fareyle kurar. */
+export async function placeWithMouse(page: Page, category: string, defId: string, cx: number, cz: number): Promise<void> {
+  const before = (await hookState(page)).buildings;
+  await page.getByTestId("tool-buildMenu").click();
+  await page.getByRole("tab", { name: category }).click();
+  await page.getByTestId(`build-${defId}`).click();
+  const p = await tilePoint(page, cx, cz);
+  await page.mouse.move(p.x, p.y, { steps: 4 });
+  await page.waitForTimeout(200);
+  await page.mouse.click(p.x, p.y);
+  await expect.poll(async () => (await hookState(page)).buildings, { message: `${defId} kurulamadı` }).toBe(before + 1);
+  // Sağ tık inşa modundan çıkar.
+  await page.mouse.click(p.x, p.y, { button: "right" });
+}
+
+/** Şebeke aracıyla iki kare arasında sürükleyerek hat ya da boru döşer. */
+export async function dragNetwork(page: Page, kind: "power" | "water", a: { x: number; z: number }, b: { x: number; z: number }): Promise<void> {
+  await page.getByTestId("tool-network").click();
+  await page.getByTestId(`network-${kind}`).click();
+  const p0 = await tilePoint(page, a.x, a.z);
+  const p1 = await tilePoint(page, b.x, b.z);
+  await page.mouse.move(p0.x, p0.y, { steps: 3 });
+  await page.waitForTimeout(150);
+  await page.mouse.down();
+  await page.mouse.move(p1.x, p1.y, { steps: 12 });
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+}
+
+/** Seç aracıyla bir kareye tıklar (yapının ayrıntı paneli açılır). */
+export async function selectTile(page: Page, x: number, z: number): Promise<void> {
+  await page.getByTestId("tool-select").click();
+  const p = await tilePoint(page, x, z);
+  await page.mouse.click(p.x, p.y);
+}
+
+/**
+ * Oturulabilir küçük bir mahalleyi fareyle kurar: ev, dört kare hat ve boru, rüzgâr türbini ve
+ * ona bitişik su pompası. Bitince seç aracına döner.
+ */
+export async function buildNeighbourhood(page: Page, viewSize = 20): Promise<{ hx: number; hz: number }> {
+  const { hx, hz } = await findNeighbourhood(page);
+  await look(page, hx + 3, hz, viewSize);
+  await placeWithMouse(page, "Konut", "house", hx, hz);
+  await placeWithMouse(page, "Enerji ve altyapı", "wind_turbine", hx + 5, hz);
+  await placeWithMouse(page, "Enerji ve altyapı", "water_pump", hx + 6, hz);
+  await dragNetwork(page, "power", { x: hx + 1, z: hz }, { x: hx + 4, z: hz });
+  await expect.poll(async () => (await hookState(page)).powerTiles).toBe(4);
+  await dragNetwork(page, "water", { x: hx + 1, z: hz }, { x: hx + 4, z: hz });
+  await expect.poll(async () => (await hookState(page)).pipeTiles).toBe(4);
+  await page.getByTestId("tool-select").click();
+  return { hx, hz };
+}

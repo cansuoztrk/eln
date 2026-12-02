@@ -3,9 +3,13 @@ import { Emitter } from "./core/emitter";
 import { rectExpand, type Rect, type Rotation } from "./core/math";
 import { DIFFICULTIES, type DifficultyId } from "./economy/balance";
 import { Economy, formatMoney } from "./economy/economy";
+import { applyNetwork, applyNetworkRemoval, planNetwork, planNetworkRemoval, type NetworkPlan, type NetworkRemovalPlan } from "./rules/networks";
 import { applyPlacement, checkPlacement, removeBuilding, type PlacementCheck } from "./rules/placement";
 import { applyRoad, applyRoadRemoval, planRoad, planRoadRemoval, roadPath, type RoadPlan, type RoadRemovalPlan } from "./rules/roads";
 import { runBrush, type BrushInput, type BrushResult } from "./rules/terrainTools";
+import type { SimEvents } from "./sim/events";
+import { NETWORK_NAMES, type NetworkKind } from "./sim/networks";
+import { Simulation } from "./sim/Simulation";
 import { generateWorld, type MapSizeId } from "./world/generator";
 import { regionStats, type RegionStats } from "./world/regions";
 import type { Building, Region, World } from "./world/world";
@@ -37,6 +41,8 @@ export type GameEvents = {
   tiles: Rect;
   /** Yollar değişti (kare koordinatı). */
   roads: Rect;
+  /** Elektrik hattı ya da su borusu değişti (kare koordinatı). */
+  network: { kind: NetworkKind; rect: Rect };
   buildingAdded: Building;
   buildingRemoved: Building;
   buildingChanged: Building;
@@ -44,7 +50,7 @@ export type GameEvents = {
   region: Region;
   /** Kaydedilmemiş bir değişiklik oldu. */
   changed: number;
-};
+} & SimEvents;
 
 export interface ActionResult {
   ok: boolean;
@@ -74,6 +80,8 @@ export class Game {
   readonly economy: Economy;
   readonly meta: GameMeta;
   readonly events = new Emitter<GameEvents>();
+  /** Şehir simülasyonu: zaman, nüfus, ekonomi, şebekeler, hizmetler. */
+  readonly sim: Simulation;
   /** Her değişiklikte artar; otomatik kayıt "değişti mi?" sorusunu buna bakarak yanıtlar. */
   revision = 0;
 
@@ -81,6 +89,17 @@ export class Game {
     this.world = world;
     this.economy = economy;
     this.meta = meta;
+    this.sim = new Simulation(world, economy, meta.seed, (type, payload) => this.onSimEvent(type, payload));
+  }
+
+  private onSimEvent<K extends keyof SimEvents>(type: K, payload: SimEvents[K]): void {
+    this.events.emit(type, payload as GameEvents[K]);
+    if (type === "budgetChanged") {
+      const p = payload as SimEvents["budgetChanged"];
+      this.events.emit("money", { money: p.money, delta: p.delta });
+    }
+    // Zaman ilerledikçe kayıt da değişir: her oyun saatinde bir kez "değişti" sayılır.
+    if (type === "hour") this.touch();
   }
 
   static create(opts: NewGameOptions): Game {
@@ -125,9 +144,15 @@ export class Game {
     const check = checkPlacement(this.world, def, x, z, rot, this.economy.money, this.economy.unlimited);
     if (!check.ok) return { ok: false, message: check.reason ?? "Buraya kurulamaz." };
     if (!this.spend(check.total, def.name, "build")) return { ok: false, message: "Bütçe yetersiz." };
-    const { building, changed } = applyPlacement(this.world, def, check);
+    const { building, changed, absorbed } = applyPlacement(this.world, def, check);
+    this.sim.onBuildingAdded();
+    if (absorbed.power) this.sim.onNetworkChanged("power");
+    if (absorbed.water) this.sim.onNetworkChanged("water");
     this.events.emit("terrain", rectExpand(changed, 1));
     this.events.emit("tiles", rectExpand({ x0: changed.x0, z0: changed.z0, x1: changed.x1 - 1, z1: changed.z1 - 1 }, 1));
+    const area = { x0: changed.x0, z0: changed.z0, x1: changed.x1 - 1, z1: changed.z1 - 1 };
+    if (absorbed.power) this.events.emit("network", { kind: "power", rect: rectExpand(area, 1) });
+    if (absorbed.water) this.events.emit("network", { kind: "water", rect: rectExpand(area, 1) });
     this.events.emit("buildingAdded", building);
     this.touch();
     return { ok: true, message: `${def.name} kuruldu.`, cost: check.total, building };
@@ -149,6 +174,7 @@ export class Game {
     if (!this.spend(cost, `${def.name}: ${up.name}`, "upgrade")) return { ok: false, message: "Bütçe yetersiz." };
     b.level++;
     b.spent += cost;
+    this.sim.onBuildingChanged(b);
     this.events.emit("buildingChanged", b);
     this.touch();
     return { ok: true, message: `${def.name} yükseltildi: ${up.name}.`, cost };
@@ -167,11 +193,15 @@ export class Game {
     const def = getBuildingDef(b.defId);
     const refund = this.demolishRefund(b);
     removeBuilding(this.world, b);
+    const people = this.sim.onBuildingRemoved(b);
     this.refund(refund, `${def.name} yıkıldı`, "demolish");
     this.events.emit("buildingRemoved", b);
     this.events.emit("tiles", { x0: b.x - 1, z0: b.z - 1, x1: b.x + b.w, z1: b.z + b.d });
     this.touch();
-    return { ok: true, message: `${def.name} yıkıldı, ${formatMoney(refund)} iade edildi.`, cost: -refund };
+    let note = "";
+    if (people.moved > 0) note += ` ${people.moved} sakin adadaki başka konutlara taşındı.`;
+    if (people.departed > 0) note += ` ${people.departed} sakin yer bulamayıp şehirden ayrıldı.`;
+    return { ok: true, message: `${def.name} yıkıldı, ${formatMoney(refund)} iade edildi.${note}`, cost: -refund };
   }
 
   // ───────────── Yollar ─────────────
@@ -185,6 +215,7 @@ export class Game {
     if (!plan.ok) return { ok: false, message: plan.reason ?? "Yol kurulamaz." };
     if (!this.spend(plan.cost, `Yol (${plan.newTiles} kare)`, "road")) return { ok: false, message: "Bütçe yetersiz." };
     const rect = applyRoad(this.world, plan);
+    this.sim.onSurroundingsChanged();
     if (rect) {
       this.events.emit("roads", rectExpand(rect, 1));
       this.events.emit("tiles", rect);
@@ -201,10 +232,52 @@ export class Game {
     const plan = this.planRoadRemoval(ax, az, bx, bz);
     if (!plan.tiles.length) return { ok: false, message: "Bu güzergâhta kaldırılacak yol yok." };
     const rect = applyRoadRemoval(this.world, plan);
+    this.sim.onSurroundingsChanged();
     this.refund(plan.refund, `Yol kaldırıldı (${plan.tiles.length} kare)`, "road");
     if (rect) this.events.emit("roads", rectExpand(rect, 1));
     this.touch();
     return { ok: true, message: `${plan.tiles.length} kare yol kaldırıldı.`, cost: -plan.refund };
+  }
+
+  // ───────────── Elektrik hattı ve su borusu ─────────────
+
+  planNetwork(kind: NetworkKind, ax: number, az: number, bx: number, bz: number): NetworkPlan {
+    return planNetwork(this.world, kind, roadPath(ax, az, bx, bz), this.economy.money, this.economy.unlimited);
+  }
+
+  buildNetwork(kind: NetworkKind, ax: number, az: number, bx: number, bz: number): ActionResult {
+    const plan = this.planNetwork(kind, ax, az, bx, bz);
+    if (!plan.ok) return { ok: false, message: plan.reason ?? "Buraya döşenemez." };
+    const name = NETWORK_NAMES[kind];
+    if (!this.spend(plan.cost, `${name} (${plan.newTiles} kare)`, "network")) return { ok: false, message: "Bütçe yetersiz." };
+    const rect = applyNetwork(this.world, plan);
+    this.sim.onNetworkChanged(kind);
+    if (rect) this.events.emit("network", { kind, rect: rectExpand(rect, 1) });
+    this.touch();
+    return { ok: true, message: `${plan.newTiles} kare ${name.toLocaleLowerCase("tr")} döşendi.`, cost: plan.cost };
+  }
+
+  planNetworkRemoval(kind: NetworkKind, ax: number, az: number, bx: number, bz: number): NetworkRemovalPlan {
+    return planNetworkRemoval(this.world, kind, roadPath(ax, az, bx, bz));
+  }
+
+  removeNetwork(kind: NetworkKind, ax: number, az: number, bx: number, bz: number): ActionResult {
+    const plan = this.planNetworkRemoval(kind, ax, az, bx, bz);
+    const name = NETWORK_NAMES[kind];
+    if (!plan.tiles.length) return { ok: false, message: `Bu güzergâhta kaldırılacak ${name.toLocaleLowerCase("tr")} yok.` };
+    const rect = applyNetworkRemoval(this.world, plan);
+    this.sim.onNetworkChanged(kind);
+    this.refund(plan.refund, `${name} kaldırıldı (${plan.tiles.length} kare)`, "network");
+    if (rect) this.events.emit("network", { kind, rect: rectExpand(rect, 1) });
+    this.touch();
+    return { ok: true, message: `${plan.tiles.length} kare ${name.toLocaleLowerCase("tr")} kaldırıldı.`, cost: -plan.refund };
+  }
+
+  // ───────────── Vergiler ─────────────
+
+  setTaxes(t: { residential?: number; commercial?: number }): void {
+    this.sim.setTaxes(t);
+    this.touch();
   }
 
   // ───────────── Arazi ─────────────
@@ -218,6 +291,7 @@ export class Game {
     if (!preview.ok) return preview;
     if (!this.spend(preview.cost, label, "terrain")) return { ...preview, ok: false, reason: "Bütçe yetersiz." };
     const result = runBrush(this.world, input, Infinity, true, true);
+    this.sim.onSurroundingsChanged();
     if (result.vertexRect) this.events.emit("terrain", rectExpand(result.vertexRect, 1));
     if (result.tileRect) this.events.emit("tiles", rectExpand(result.tileRect, 1));
     this.touch();

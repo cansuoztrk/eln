@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { DIFFICULTIES, type DifficultyId } from "../../game/economy/balance";
-import { formatMoneyShort } from "../../game/economy/economy";
+import { formatMoneyShort, formatNumber } from "../../game/economy/economy";
+import { formatDateLong } from "../../game/sim/calendar";
 import { MAP_SIZES, type MapSizeId } from "../../game/world/generator";
 import { session } from "../../session/GameSession";
 import { closeDialog, useUI } from "../../store/ui";
@@ -72,7 +73,13 @@ export function SavesDialog() {
                     Kaydedildi {formatAgo(s.savedAt)} · Oynama süresi {formatPlayTime(s.playTimeSec)}
                   </div>
                   <div className="chips">
+                    {s.gameMinutes !== undefined && (
+                      <span className="chip" title="Oyun içi tarih">
+                        {formatDateLong(s.gameMinutes)}
+                      </span>
+                    )}
                     <span className="chip">{s.unlimited ? "Sınırsız bütçe" : formatMoneyShort(s.money)}</span>
+                    {s.population !== undefined && <span className="chip">{formatNumber(s.population)} kişi</span>}
                     <span className="chip">{s.buildings} yapı</span>
                     <span className="chip">
                       {s.regionsUnlocked}/{s.regionsTotal} ada

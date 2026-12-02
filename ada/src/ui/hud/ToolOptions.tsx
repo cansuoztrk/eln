@@ -1,6 +1,8 @@
 import { getBuildingDef } from "../../game/catalog/buildings";
 import { formatMoney } from "../../game/economy/economy";
 import { BALANCE } from "../../game/economy/balance";
+import { networkTileCost } from "../../game/rules/networks";
+import { NETWORK_NAMES, type NetworkKind } from "../../game/sim/networks";
 import type { TerrainOp } from "../../game/rules/terrainTools";
 import { BIOME_NAMES, PAINTABLE_TERRAINS, TERRAIN_INFO, TREE_NAMES, TreeKind, type TreeKindId } from "../../game/world/terrain";
 import { session } from "../../session/GameSession";
@@ -53,6 +55,47 @@ function RoadOptions() {
           ? `Sürükleyerek güzergâhı kaldır; bedelin yarısı iade edilir.`
           : `Basılı tutup sürükle. Kare başına ${formatMoney(BALANCE.roadPerTile)}. Shift ile geçici olarak kaldırma moduna geçilir.`}
       </p>
+    </div>
+  );
+}
+
+const NETWORK_TIPS: Record<NetworkKind, string> = {
+  power:
+    "Santralden tüketicilere hat çek. Hattın değdiği yapılar ve birbirine bitişik yapılar aynı şebekeye katılır. Yol üstüne de dikilir.",
+  water:
+    "Pompadan tüketicilere boru döşe. Borular yer altındadır, yalnızca su katmanında ya da bu araç açıkken görünür. Bitişik yapılar suyu birbirine taşır.",
+};
+
+function NetworkOptions() {
+  const kind = useUI((s) => s.networkKind);
+  const remove = useUI((s) => s.networkRemove);
+  const kinds: NetworkKind[] = ["power", "water"];
+  return (
+    <div className="tool-options">
+      <div className="segmented" role="group" aria-label="Şebeke türü">
+        {kinds.map((k) => (
+          <button key={k} type="button" className={kind === k ? "on" : ""} aria-pressed={kind === k} onClick={() => session.setNetworkKind(k)} data-testid={`network-${k}`}>
+            <Icon name={k === "power" ? "pylon" : "drop"} size={18} />
+            {NETWORK_NAMES[k]}
+          </button>
+        ))}
+      </div>
+      <div className="segmented" role="group" aria-label="Şebeke işlemi">
+        <button type="button" className={!remove ? "on" : ""} aria-pressed={!remove} onClick={() => session.setNetworkRemove(false)}>
+          Döşe
+        </button>
+        <button type="button" className={remove ? "on" : ""} aria-pressed={remove} onClick={() => session.setNetworkRemove(true)} data-testid="network-remove">
+          Kaldır
+        </button>
+      </div>
+      <p className="muted small">
+        {remove
+          ? "Sürükleyerek kaldır; bedelin yarısı iade edilir."
+          : `${NETWORK_TIPS[kind]} Kare başına ${formatMoney(networkTileCost(kind))}. Basılı tutup sürükle; Shift ile geçici olarak kaldırma moduna geçilir.`}
+      </p>
+      <button type="button" className="link-btn" onClick={() => session.setLayer(kind)}>
+        {kind === "power" ? "Elektrik katmanını aç" : "Su katmanını aç"}
+      </button>
     </div>
   );
 }
@@ -154,6 +197,7 @@ function RegionList() {
 const TOOL_TITLES: Partial<Record<ToolId, string>> = {
   build: "Yerleştir",
   road: "Yol",
+  network: "Şebeke",
   bulldoze: "Yıkım",
   terrain: "Arazi",
   regions: "Adalar",
@@ -165,6 +209,8 @@ function ToolBody({ tool }: { tool: ToolId }) {
       return <BuildOptions />;
     case "road":
       return <RoadOptions />;
+    case "network":
+      return <NetworkOptions />;
     case "bulldoze":
       return (
         <div className="tool-options">

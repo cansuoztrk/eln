@@ -100,6 +100,8 @@ h4 {
   color: var(--minus);
 }
 
+/* İngilizce üst etiketler lang="en" taşır: sayfa Türkçe olduğundan büyük harfe çevirme
+   aksi hâlde "City" → "CİTY" yapar (Türkçe i → İ kuralı). */
 .eyebrow {
   font-size: 11px;
   letter-spacing: 0.16em;
@@ -505,7 +507,9 @@ ul.stat-lines.compact {
 
 .tb-left,
 .tb-center,
-.tb-right {
+.tb-tools,
+.tb-right,
+.time-controls {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -658,7 +662,8 @@ button.stat:hover {
   background: rgba(255, 255, 255, 0.05);
 }
 
-.ledger ul {
+.ledger ul,
+.ledger-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -666,7 +671,8 @@ button.stat:hover {
   gap: 2px;
 }
 
-.ledger li {
+.ledger li,
+.ledger-list li {
   display: grid;
   grid-template-columns: 1fr auto;
   column-gap: 10px;
@@ -675,7 +681,8 @@ button.stat:hover {
   font-size: 13px;
 }
 
-.ledger li .muted {
+.ledger li .muted,
+.ledger-list li .muted {
   grid-column: 1 / -1;
   font-size: 11.5px;
 }
@@ -687,7 +694,9 @@ button.stat:hover {
 }
 
 .ledger li .minus,
-.ledger li .plus {
+.ledger li .plus,
+.ledger-list li .minus,
+.ledger-list li .plus {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1319,6 +1328,12 @@ input[type="range"] {
   width: min(920px, 100%);
 }
 
+/* İstatistik penceresi: grafik renkleri bu yüzeye göre denetlendi; yapışkan sekme şeridi de
+   aynı renkte olduğu için yüzey tam opak. */
+.dialog:has(.st-toolbar) {
+  background: rgb(13, 32, 50);
+}
+
 .dialog-head {
   display: flex;
   justify-content: space-between;
@@ -1738,6 +1753,922 @@ ul.todo li::before {
   border: 1.5px solid var(--muted);
 }
 
+/* ───────────── Zaman, şehir göstergeleri ve paneller (Aşama 2) ───────────── */
+
+.time-controls {
+  gap: 8px;
+  padding: 0 6px 0 12px;
+}
+
+.clock {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  min-width: 92px;
+}
+
+.clock-date {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.clock-date .short {
+  display: none;
+}
+
+.clock-time {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-controls.paused .clock-time {
+  color: var(--sun);
+}
+
+.speed-group {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.speed-btn {
+  min-width: 34px;
+  height: 34px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: 700 13px var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.speed-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.speed-btn.on {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.time-controls.paused .speed-btn.on {
+  background: var(--sun);
+  color: #2b1d00;
+}
+
+.stat.on {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.happiness svg {
+  color: var(--muted);
+}
+
+.happiness.good svg,
+.happiness.good .stat-value {
+  color: var(--plus);
+}
+
+.happiness.warn svg,
+.happiness.warn .stat-value {
+  color: #ffd28a;
+}
+
+.happiness.bad svg,
+.happiness.bad .stat-value {
+  color: var(--minus);
+}
+
+.infra-wrap {
+  display: contents;
+}
+
+.infra-stat {
+  gap: 10px;
+}
+
+.infra-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--sun);
+}
+
+.infra-dot.water {
+  color: #7cc6ff;
+}
+
+.infra-dot.bad {
+  color: var(--danger);
+}
+
+.infra-dot b {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #2a0a06;
+  font-size: 11.5px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-pop {
+  width: 390px;
+  max-width: calc(100vw - 2 * var(--gutter));
+  /* Alttaki ipucu şeridinin üstünde biter. */
+  max-height: calc(100vh - var(--top) - 72px);
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding: 14px;
+  animation: rise 0.16s ease-out;
+}
+
+.pp {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pp section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pp h4 {
+  margin: 12px 0 4px;
+}
+
+.pp-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.pp-head h3 {
+  font-size: 17px;
+}
+
+.pp-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(111, 240, 184, 0.12);
+  color: var(--accent);
+}
+
+.pp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.pp-actions .btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.notice {
+  margin-top: 6px;
+}
+
+.kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+  padding: 1px 0;
+}
+
+.kv-label {
+  color: var(--muted);
+  min-width: 0;
+}
+
+.kv-value {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.kv-value.plus {
+  color: var(--plus);
+}
+
+.kv-value.minus {
+  color: var(--minus);
+}
+
+.kv-value.warn {
+  color: #ffd28a;
+}
+
+.kv-value.muted {
+  color: var(--muted);
+}
+
+.meter {
+  display: block;
+  height: 6px;
+  min-width: 48px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: #0aac23;
+}
+
+.meter.warn > span {
+  background: #fbb315;
+}
+
+.meter.bad > span {
+  background: #f18a59;
+}
+
+.meter.info > span {
+  background: #338ced;
+}
+
+/* İhtiyaç yok (ör. öğrenci yokken üniversite): ölçülecek bir şey olmadığı belli olsun. */
+.meter.na {
+  background: none;
+  border-top: 1px dashed rgba(255, 255, 255, 0.16);
+  height: 0;
+}
+
+.pp section > .meter {
+  margin: 4px 0 2px;
+}
+
+.tax {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+
+.tax-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.tax-top strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.h-with {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.big-num {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.h-with small {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.factors,
+.services {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.factors li,
+.services li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 40px;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+  font-size: 13px;
+}
+
+.f-val,
+.svc-val {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.f-advice,
+.svc-detail {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.services .link-btn {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.svc-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.link-btn {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 600 12.5px var(--font);
+  text-decoration: underline;
+  text-decoration-color: rgba(111, 240, 184, 0.4);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  text-decoration-color: var(--accent);
+}
+
+.icon-btn.small {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.tb-tools {
+  gap: 4px;
+  padding: 0 7px;
+}
+
+/* Bilgi katmanları ve lejant */
+
+.layer-menu {
+  position: absolute;
+  top: var(--top);
+  right: var(--gutter);
+  z-index: 15;
+  width: 290px;
+  max-height: calc(100% - var(--top) - 2 * var(--gutter));
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding: 12px;
+  animation: rise 0.16s ease-out;
+}
+
+.layer-menu-head h3 {
+  margin-top: 2px;
+}
+
+.layer-menu ul {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.layer-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font: 600 13.5px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.layer-opt:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.layer-opt.on {
+  border-color: rgba(111, 240, 184, 0.55);
+  background: rgba(111, 240, 184, 0.13);
+  color: var(--accent);
+}
+
+.svc-chips {
+  margin: 6px 0 4px 36px;
+}
+
+.legend {
+  position: absolute;
+  left: calc(var(--gutter) + 86px);
+  bottom: var(--gutter);
+  z-index: 12;
+  width: 264px;
+  max-height: calc(100% - var(--top) - 2 * var(--gutter));
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding: 10px 12px 12px;
+  animation: rise 0.16s ease-out;
+}
+
+.hud:has(.tool-panel) .legend {
+  left: calc(var(--gutter) + 86px + 310px);
+}
+
+.hud:has(.build-menu) .legend {
+  left: calc(var(--gutter) + 86px + 406px);
+}
+
+.hud:has(.legend) .status-line {
+  display: none;
+}
+
+.legend-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+
+.legend-head strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.legend ul {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.legend li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.swatch {
+  display: block;
+}
+
+.legend-count {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.legend > p {
+  line-height: 1.4;
+}
+
+/* Grafikler */
+
+.chart {
+  margin: 0;
+  padding: 12px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chart figcaption > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chart figcaption strong {
+  font-size: 13.5px;
+}
+
+.chart-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.key {
+  display: inline-block;
+  flex: none;
+}
+
+.key.line {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.key.rect {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.chart-plot {
+  position: relative;
+  min-height: 168px;
+}
+
+.chart-plot svg {
+  display: block;
+  overflow: visible;
+}
+
+.chart-plot svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.chart .tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart .grid {
+  stroke: rgba(255, 255, 255, 0.07);
+  stroke-width: 1;
+}
+
+.chart .axis {
+  stroke: rgba(255, 255, 255, 0.24);
+  stroke-width: 1;
+}
+
+.chart .crosshair {
+  stroke: rgba(255, 255, 255, 0.4);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart .end-dot {
+  stroke: #0d2032;
+  stroke-width: 2;
+}
+
+.chart-tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  transform: translate(-50%, -6px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(6, 18, 30, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tip-row strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-empty {
+  min-height: 120px;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+}
+
+.chart-table {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.seg-bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+}
+
+.seg-bar span {
+  min-width: 3px;
+  border-radius: 4px;
+  transition: opacity 0.15s;
+}
+
+.seg-bar:has(.on) span:not(.on) {
+  opacity: 0.45;
+}
+
+.seg-legend li strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.seg-legend li.on {
+  color: var(--text);
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.stat-tile {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.stat-tile strong {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stat-tile > span:last-child:not(:first-child) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stat-tile.good strong {
+  color: var(--plus);
+}
+
+.stat-tile.warn strong {
+  color: #ffd28a;
+}
+
+.stat-tile.bad strong {
+  color: var(--minus);
+}
+
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.chart-grid.two {
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+
+/* İstatistik penceresi */
+
+.st-toolbar {
+  position: sticky;
+  top: -6px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 10px;
+  background: rgb(13, 32, 50);
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font: 600 13px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.on {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.st-section h4 {
+  margin-top: 14px;
+}
+
+.st-section > .kv {
+  max-width: 520px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.data-table,
+.chart-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table th,
+.chart-table th {
+  position: sticky;
+  top: 0;
+  padding: 7px 10px;
+  text-align: left;
+  color: var(--muted);
+  font-weight: 600;
+  background: #10263b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+
+.data-table td,
+.chart-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  white-space: nowrap;
+}
+
+.data-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.meter-cell {
+  min-width: 90px;
+}
+
+/* Orta genişlik: üst çubuk sığsın diye önce küçük yazılar, sonra ikincil göstergeler gizlenir. */
+
+@media (max-width: 1360px) {
+  .stat small {
+    display: none;
+  }
+
+  .tb-name {
+    max-width: 150px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .stat-buildings,
+  .stat-islands {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .tb-name {
+    display: none;
+  }
+
+  .tb-left {
+    padding-right: 7px;
+  }
+}
+
+/* Dik tablet ve telefon: zaman ve görünüm araçları ikinci satırda. */
+
+@media (max-width: 900px) {
+  :root {
+    --top: 118px;
+  }
+
+  .topbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "left center right"
+      "time time tools";
+    align-items: start;
+    gap: 6px;
+  }
+
+  .tb-left {
+    grid-area: left;
+  }
+
+  .tb-center {
+    grid-area: center;
+    justify-self: start;
+  }
+
+  .tb-right {
+    grid-area: right;
+  }
+
+  .time-controls {
+    grid-area: time;
+    justify-self: start;
+    height: 46px;
+  }
+
+  .tb-tools {
+    grid-area: tools;
+    height: 46px;
+  }
+
+  .clock-date .long {
+    display: none;
+  }
+
+  .clock-date .short {
+    display: inline;
+  }
+
+  .clock {
+    min-width: 54px;
+  }
+}
+
 /* ───────────── Dar ekran (telefon, dik tablet) ───────────── */
 
 @media (max-width: 1100px) {
@@ -1758,6 +2689,7 @@ ul.todo li::before {
 
   .tb-left,
   .tb-center,
+  .tb-tools,
   .tb-right {
     height: 48px;
   }
@@ -1794,7 +2726,7 @@ ul.todo li::before {
     display: none;
   }
 
-  .tb-right .icon-btn:nth-child(2) {
+  .tb-help {
     display: none;
   }
 
@@ -1915,6 +2847,113 @@ ul.todo li::before {
   .save-actions {
     grid-column: 1 / -1;
     justify-content: flex-end;
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --top: 112px;
+  }
+
+  .topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "center right"
+      "time tools";
+  }
+
+  .tb-center {
+    gap: 0;
+    padding: 0 4px;
+  }
+
+  .tb-center .stat {
+    gap: 5px;
+    padding: 0 6px;
+  }
+
+  .tb-tools,
+  .time-controls {
+    height: 42px;
+  }
+
+  .time-controls {
+    gap: 6px;
+    padding: 0 4px 0 10px;
+  }
+
+  .speed-btn {
+    min-width: 30px;
+    height: 30px;
+  }
+
+  /* Açılır panel tam genişlikte; bunun için orta çubuk kendi bulanıklık katmanını bırakır
+     (backdrop-filter, sabit konumlu çocukların referansını o kutuya bağlardı). */
+  .tb-center {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--panel-strong);
+  }
+
+  .panel-pop {
+    position: fixed;
+    top: var(--top);
+    left: var(--gutter);
+    right: var(--gutter);
+    width: auto;
+    max-width: none;
+    max-height: calc(100% - var(--top) - 92px);
+  }
+
+  .layer-menu {
+    left: var(--gutter);
+    right: var(--gutter);
+    width: auto;
+    top: var(--top);
+    max-height: calc(100% - var(--top) - 90px);
+  }
+
+  .legend {
+    left: var(--gutter);
+    right: var(--gutter);
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 30vh;
+    padding: 8px 10px;
+  }
+
+  .legend ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 10px;
+    margin: 6px 0 4px;
+  }
+
+  .legend > p {
+    display: none;
+  }
+
+  .hud:has(.details) .legend,
+  .hud:has(.build-menu) .legend,
+  .hud:has(.tool-panel) .legend {
+    display: none;
+  }
+
+  .stat-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .chart-grid,
+  .chart-grid.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .st-toolbar {
+    top: -4px;
+  }
+
+  .factors li,
+  .services li {
+    grid-template-columns: minmax(0, 1fr) 72px 40px;
   }
 }
 

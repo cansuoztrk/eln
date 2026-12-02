@@ -23,6 +23,9 @@ export interface SaveSummary {
   difficulty: string;
   /** Küçük harita önizlemesi (PNG veri adresi). */
   preview: string;
+  /** Sürüm 2 kayıtlarında: nüfus ve oyun saati (1 Ocak 2026'dan beri dakika). Eski özetlerde yoktur. */
+  population?: number;
+  gameMinutes?: number;
 }
 
 const DB_NAME = "ada";

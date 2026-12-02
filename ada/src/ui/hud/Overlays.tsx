@@ -1,6 +1,6 @@
 import { formatMoney } from "../../game/economy/economy";
 import { session } from "../../session/GameSession";
-import { dismissToast, useUI } from "../../store/ui";
+import { dismissToast, useUI, type ToolId } from "../../store/ui";
 import { Icon } from "../common/icons";
 
 /** İmlecin yanındaki bilgi kutusu (maliyet, neden kurulamaz). */
@@ -81,10 +81,11 @@ export function TouchPlaceBar() {
   );
 }
 
-const TOOL_TIPS: Record<string, string> = {
+const TOOL_TIPS: Record<ToolId, string> = {
   select: "Sürükle: kaydır · Tekerlek: yakınlaş · Q/E: döndür · Bir yapıya tıkla: ayrıntılar",
   build: "Tıkla: kur · R: döndür · Sağ tık/Esc: bitir",
   road: "Basılı tutup sürükle: yol · Shift: kaldır · Sağ tık: bitir",
+  network: "Basılı tutup sürükle: hat ya da boru · Shift: kaldır · Sağ tık: bitir",
   bulldoze: "Yapıya tıkla: yık · Yolda sürükle: kaldır · Sağ tık: bitir",
   terrain: "Basılı tut: uygula · Sağ sürükle: kaydır · Sağ tık: bitir",
   regions: "Bir adaya tıkla: ayrıntılar ve keşif",

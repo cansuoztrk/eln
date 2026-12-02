@@ -1,0 +1,178 @@
+import type { Economy, TransactionKind } from "../economy/economy";
+import type { Building } from "../world/world";
+import { ECONOMY, JOB_WAGE_FACTOR } from "./balance";
+import { daysInMonth, formatMonth } from "./calendar";
+import { seniorsOf } from "./CitizenSystem";
+import type { CityState } from "./CityState";
+import { accountExpense, accountIncome, emptyAccount, EXPENSE_KEYS, INCOME_KEYS, ACCOUNT_LABELS, type Household, type MonthAccount, type MonthReport } from "./state";
+
+/** Hat/boru/yol kare sayıları (bakım hesabı için; şebeke değişince güncellenir). */
+export interface NetworkTiles {
+  road: number;
+  power: number;
+  pipes: number;
+}
+
+const KIND_OF: Record<keyof MonthAccount, TransactionKind> = {
+  residentialTax: "tax",
+  commercialTax: "tax",
+  operating: "operating",
+  maintenance: "upkeep",
+  electricity: "utility",
+  water: "utility",
+  services: "service",
+};
+
+/** Bir iş yerinde çalışan bir kişinin aylık brüt ücreti. */
+export function wageOf(education: number, jobType: string | null): number {
+  const base = ECONOMY.wageByEducation[Math.max(0, Math.min(2, education))];
+  return base * (jobType ? (JOB_WAGE_FACTOR[jobType] ?? 1) : 1);
+}
+
+/** Yapının aylık katkısı: bilgi panelinde gösterilir. */
+export interface BuildingMoney {
+  maintenance: number;
+  production: number;
+  revenue: number;
+  tax: number;
+  operating: number;
+}
+
+/**
+ * Ekonomi. Gelir ve giderler saat saat, o anki duruma göre birikir (aylık oranın saatlik
+ * payı); ay sonunda kalem kalem bütçeye işlenir ve rapora yazılır. Para yalnızca bu
+ * hesaplardan gelir: nüfus yoksa konut vergisi, müşteri yoksa ticari gelir yoktur.
+ */
+export class EconomySystem {
+  tiles: NetworkTiles = { road: 0, power: 0, pipes: 0 };
+
+  constructor(private readonly city: CityState) {}
+
+  /** Bir hanenin aylık brüt geliri (ücretler + emekli aylığı). */
+  householdIncome(h: Household): number {
+    let income = 0;
+    for (const j of h.jobs) {
+      const b = this.city.world.buildings.get(j);
+      income += wageOf(h.education, b ? this.city.profileOf(b).jobType : null);
+    }
+    income += seniorsOf(h) * ECONOMY.pension;
+    return income;
+  }
+
+  /** Ticari yapının aylık cirosu: çalışan × iş başına ciro × talep (ticarette aynı adanın alışverişi). */
+  revenueOf(b: Building, commerceDemand: ReadonlyMap<number, number>): number {
+    const city = this.city;
+    const s = city.sims.get(b.id);
+    if (!s?.active) return 0;
+    const p = city.profileOf(b);
+    if (p.taxCategory !== "commercial" || !p.jobType) return 0;
+    const perJob = ECONOMY.revenuePerJob[p.jobType] ?? 0;
+    const staff = Math.min(p.jobsCapacity, s.employees);
+    const demand = p.jobType === "commerce" ? (commerceDemand.get(city.regionOf(b)) ?? 0) : 1;
+    return staff * perJob * demand;
+  }
+
+  /** Ada başına ticaret talebi oranı (0–1): sakinlerin harcaması / dükkânların satış kapasitesi. */
+  commerceDemand(): Map<number, number> {
+    const city = this.city;
+    const spend = new Map<number, number>();
+    const cap = new Map<number, number>();
+    for (const h of city.households.values()) {
+      const home = city.world.buildings.get(h.home);
+      if (!home) continue;
+      const r = city.regionOf(home);
+      spend.set(r, (spend.get(r) ?? 0) + h.size * ECONOMY.spendingPerResident);
+    }
+    for (const b of city.index().workplaces) {
+      const p = city.profileOf(b);
+      const s = city.sims.get(b.id);
+      if (p.jobType !== "commerce" || p.taxCategory !== "commercial" || !s?.active) continue;
+      const r = city.regionOf(b);
+      cap.set(r, (cap.get(r) ?? 0) + Math.min(p.jobsCapacity, s.employees) * (ECONOMY.revenuePerJob.commerce ?? 0));
+    }
+    const out = new Map<number, number>();
+    for (const [r, c] of cap) out.set(r, c > 0 ? Math.min(1, (spend.get(r) ?? 0) / c) : 0);
+    return out;
+  }
+
+  /** Şu anki durum bir ay sürerse oluşacak gelir ve giderler (₺/ay). */
+  rates(): MonthAccount {
+    const city = this.city;
+    const a = emptyAccount();
+    for (const h of city.households.values()) a.residentialTax += this.householdIncome(h) * city.taxes.residential;
+    const demand = this.commerceDemand();
+    for (const b of city.index().all) {
+      const m = this.buildingMoney(b, demand);
+      a.commercialTax += m.tax;
+      a.operating += m.operating;
+      a[city.profileOf(b).expense] += m.maintenance + m.production;
+    }
+    a.maintenance += this.tiles.road * ECONOMY.roadUpkeepPerTile;
+    a.electricity += this.tiles.power * ECONOMY.powerLineUpkeepPerTile;
+    a.water += this.tiles.pipes * ECONOMY.pipeUpkeepPerTile;
+    return a;
+  }
+
+  buildingMoney(b: Building, demand: ReadonlyMap<number, number> = this.commerceDemand()): BuildingMoney {
+    const city = this.city;
+    const p = city.profileOf(b);
+    const s = city.sims.get(b.id);
+    const revenue = this.revenueOf(b, demand);
+    let operating = 0;
+    if (p.operatingFee > 0 && s?.active) operating = p.operatingFee * Math.min(s.serviceLoad, s.serviceCapacity);
+    return {
+      maintenance: p.monthlyMaintenance,
+      production: (s?.output ?? 0) * p.productionCost,
+      revenue,
+      tax: revenue * city.taxes.commercial,
+      operating,
+    };
+  }
+
+  /** `hours` saatlik birikim. Ay uzunluğu gerçek takvimden gelir. */
+  accrue(hours: number, year: number, month: number): void {
+    const r = this.rates();
+    const share = hours / (daysInMonth(year, month) * 24);
+    const a = this.city.account;
+    for (const k of [...INCOME_KEYS, ...EXPENSE_KEYS]) a[k] += r[k] * share;
+  }
+
+  /** Ayın kalanı için tahmin: şimdiye kadarki birikim + kalan saatler × şu anki oranlar. */
+  estimate(year: number, month: number, minutesLeft: number): { soFar: MonthAccount; projected: MonthAccount; rates: MonthAccount } {
+    const soFar = { ...this.city.account };
+    const rates = this.rates();
+    const share = Math.max(0, minutesLeft) / 60 / (daysInMonth(year, month) * 24);
+    const projected = { ...soFar };
+    for (const k of [...INCOME_KEYS, ...EXPENSE_KEYS]) projected[k] += rates[k] * share;
+    return { soFar, projected, rates };
+  }
+
+  /**
+   * Ay sonu: birikimleri kalem kalem bütçeye işler ve raporu döndürür. Tutarlar tam liraya
+   * yuvarlanır; sıfır olan kalem yazılmaz.
+   */
+  settle(economy: Economy, year: number, month: number, snapshot: Omit<MonthReport, "year" | "month" | "account" | "income" | "expense" | "net" | "money">): MonthReport {
+    const city = this.city;
+    const account = emptyAccount();
+    for (const k of [...INCOME_KEYS, ...EXPENSE_KEYS]) account[k] = Math.round(city.account[k]);
+    const label = formatMonth(year, month);
+    for (const k of INCOME_KEYS) if (account[k] > 0) economy.settle(account[k], `${ACCOUNT_LABELS[k]} · ${label}`, KIND_OF[k]);
+    for (const k of EXPENSE_KEYS) if (account[k] > 0) economy.settle(-account[k], `${ACCOUNT_LABELS[k]} · ${label}`, KIND_OF[k]);
+    const income = accountIncome(account);
+    const expense = accountExpense(account);
+    const report: MonthReport = {
+      year,
+      month,
+      account,
+      income,
+      expense,
+      net: income - expense,
+      money: economy.money,
+      ...snapshot,
+    };
+    city.reports.push(report);
+    if (city.reports.length > ECONOMY.monthlyReports) city.reports.splice(0, city.reports.length - ECONOMY.monthlyReports);
+    city.account = emptyAccount();
+    return report;
+  }
+}

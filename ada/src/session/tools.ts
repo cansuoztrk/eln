@@ -6,7 +6,9 @@ import type { Rotation } from "../game/core/math";
 import { formatMoney } from "../game/economy/economy";
 import type { ActionResult, Game } from "../game/game";
 import { anchorFromCenter, autoRotation, buildingSeed, frontTiles, type PlacementCheck } from "../game/rules/placement";
+import { networkTileCost, networkTileProblem } from "../game/rules/networks";
 import { roadTileProblem } from "../game/rules/roads";
+import { NETWORK_NAMES, type NetworkKind } from "../game/sim/networks";
 import type { BrushInput, TerrainOp } from "../game/rules/terrainTools";
 import { BIOME_NAMES } from "../game/world/terrain";
 import type { Settings } from "../persistence/settings";
@@ -421,6 +423,146 @@ export class RoadTool extends BaseTool {
   }
 }
 
+// ───────────── Elektrik hattı ve su borusu ─────────────
+
+const NETWORK_HELP: Record<NetworkKind, string> = {
+  power: "Santrali tüketicilere bağla. Hattın değdiği ve birbirine bitişik yapılar şebekeye katılır.",
+  water: "Su tesisini tüketicilere bağla. Borular yer altındadır; bitişik yapılar suyu birbirine taşır.",
+};
+
+export class NetworkTool extends BaseTool {
+  readonly id = "network" as const;
+  override readonly drags = true;
+  private start: { x: number; z: number } | null = null;
+  private end: { x: number; z: number } | null = null;
+  private removing = false;
+
+  override enter(): void {
+    this.host.setCursor("crosshair");
+  }
+
+  private kind(): NetworkKind {
+    return useUI.getState().networkKind;
+  }
+
+  private isRemoving(p: PointerInfo | null): boolean {
+    return useUI.getState().networkRemove !== Boolean(p?.shift);
+  }
+
+  private layerAt(x: number, z: number): boolean {
+    const w = this.game.world;
+    const i = w.idx(x, z);
+    return (this.kind() === "power" ? w.power[i] : w.pipes[i]) !== 0;
+  }
+
+  override hover(p: PointerInfo | null): void {
+    super.hover(p);
+    if (this.start) return;
+    if (!p) {
+      this.engine.setToolTiles([]);
+      clearHint();
+      return;
+    }
+    const r = this.host.pick(p, false);
+    if (!r.tile) {
+      this.engine.setToolTiles([]);
+      clearHint();
+      return;
+    }
+    const kind = this.kind();
+    const name = NETWORK_NAMES[kind];
+    const { x, z } = r.tile;
+    const has = this.layerAt(x, z);
+    if (this.isRemoving(p)) {
+      this.engine.setToolTiles([{ x, z, color: has ? BAD : NEUTRAL, alpha: 0.45 }]);
+      hint(p, { title: `${name} kaldır`, lines: [has ? "Sürükleyerek bir güzergâhı kaldır." : `Burada ${name.toLocaleLowerCase("tr")} yok.`], cost: null, tone: has ? "warn" : "info" });
+      return;
+    }
+    const problem = has ? null : networkTileProblem(this.game.world, kind, x, z);
+    this.engine.setToolTiles([{ x, z, color: problem ? BAD : OK, alpha: 0.45 }]);
+    hint(p, {
+      title: name,
+      lines: [problem ?? NETWORK_HELP[kind], `Kare başına ${formatMoney(networkTileCost(kind))}`],
+      cost: null,
+      tone: problem ? "error" : "info",
+    });
+  }
+
+  override dragStart(p: PointerInfo): void {
+    const r = this.host.pick(p, false);
+    if (!r.tile) return;
+    this.removing = this.isRemoving(p);
+    this.start = r.tile;
+    this.end = r.tile;
+    this.preview(p);
+  }
+
+  override dragMove(p: PointerInfo): void {
+    this.last = p;
+    if (!this.start) return;
+    const r = this.host.pick(p, false);
+    if (r.tile) this.end = r.tile;
+    this.preview(p);
+  }
+
+  private preview(p: PointerInfo): void {
+    const a = this.start;
+    const b = this.end;
+    if (!a || !b) return;
+    const kind = this.kind();
+    const name = NETWORK_NAMES[kind];
+    if (this.removing) {
+      const plan = this.game.planNetworkRemoval(kind, a.x, a.z, b.x, b.z);
+      this.engine.setToolTiles(plan.tiles.map((t) => ({ x: t.x, z: t.z, color: BAD, alpha: 0.55 })));
+      hint(p, {
+        title: `${name} kaldır`,
+        lines: [plan.tiles.length ? `${plan.tiles.length} kare kaldırılır, yarısı iade edilir.` : `Bu güzergâhta ${name.toLocaleLowerCase("tr")} yok.`],
+        cost: plan.tiles.length ? -plan.refund : null,
+        tone: plan.tiles.length ? "warn" : "info",
+      });
+      return;
+    }
+    const plan = this.game.planNetwork(kind, a.x, a.z, b.x, b.z);
+    this.engine.setToolTiles(
+      plan.tiles.map((t) => ({
+        x: t.x,
+        z: t.z,
+        color: !t.ok ? BAD : t.existing ? NEUTRAL : plan.unaffordable ? WARN : OK,
+        alpha: t.existing ? 0.25 : 0.5,
+      })),
+    );
+    hint(p, {
+      title: name,
+      lines: [plan.reason ?? `${plan.newTiles} yeni kare`],
+      cost: plan.cost || null,
+      tone: plan.ok ? "ok" : plan.unaffordable ? "warn" : "error",
+    });
+  }
+
+  override dragEnd(p: PointerInfo, cancelled: boolean): void {
+    const a = this.start;
+    const b = this.end;
+    this.start = null;
+    this.end = null;
+    if (!cancelled && a && b) {
+      const kind = this.kind();
+      const res = this.removing ? this.game.removeNetwork(kind, a.x, a.z, b.x, b.z) : this.game.buildNetwork(kind, a.x, a.z, b.x, b.z);
+      this.host.report(res, p, true);
+    }
+    this.engine.setToolTiles([]);
+    this.hover(p.pointerType === "touch" ? null : p);
+  }
+
+  override cancel(): boolean {
+    if (!this.start) return false;
+    this.start = null;
+    this.end = null;
+    this.engine.setToolTiles([]);
+    clearHint();
+    return true;
+  }
+}
+
 // ───────────── Yıkım ─────────────
 
 export class BulldozeTool extends BaseTool {
@@ -736,6 +878,7 @@ export function createTools(host: ToolHost): Record<ToolId, Tool> {
     select: new SelectTool(host),
     build: new BuildTool(host),
     road: new RoadTool(host),
+    network: new NetworkTool(host),
     bulldoze: new BulldozeTool(host),
     terrain: new TerrainTool(host),
     regions: new RegionTool(host),

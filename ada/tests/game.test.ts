@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILDINGS, CATEGORIES, getBuildingDef, statsAtLevel } from "../src/game/catalog/buildings";
+import { BUILDINGS, CATEGORIES, getBuildingDef, maxLevel, statsAtLevel } from "../src/game/catalog/buildings";
 import { Noise2D } from "../src/game/core/noise";
 import { BALANCE } from "../src/game/economy/balance";
 import { Game } from "../src/game/game";
@@ -8,6 +8,8 @@ import { deserializeGame, exportSave, importSave, SaveError, serializeGame } fro
 import { buildableTiles, generateWorld } from "../src/game/world/generator";
 import { Terrain } from "../src/game/world/terrain";
 import type { World } from "../src/game/world/world";
+import { buildingProfile } from "../src/game/sim/profile";
+import { statLines, type ShownStat } from "../src/ui/format";
 
 function newGame(seed = 12345, difficulty: "balanced" | "creative" = "balanced") {
   return Game.create({ name: "Test", seed, size: "small", difficulty });
@@ -144,6 +146,29 @@ describe("catalog", () => {
     const house = getBuildingDef("house");
     expect(statsAtLevel(house, 1).residents).toBe(4);
     expect(statsAtLevel(house, 3).residents).toBe(8);
+  });
+
+  it("panellerde yalnızca simülasyonun kullandığı değerler görünür (sahte istatistik yok)", () => {
+    for (const def of BUILDINGS) {
+      for (let level = 1; level <= maxLevel(def); level++) {
+        const p = buildingProfile(def, level);
+        const used: Record<ShownStat, number> = {
+          residents: p.residentialCapacity,
+          jobs: p.jobsCapacity,
+          serviceCapacity: p.serviceCapacity,
+          serviceRadius: p.serviceRadius,
+          power: p.electricityProduction - p.electricityDemand,
+          water: p.waterProduction - p.waterDemand,
+          waterStorage: p.waterStorage,
+        };
+        for (const line of statLines(statsAtLevel(def, level), p.serviceType !== null)) {
+          expect(used[line.key], `${def.id} sv${level}: ${line.label}`).not.toBe(0);
+        }
+      }
+    }
+    const hospital = statLines(statsAtLevel(getBuildingDef("hospital"), 1)).map((l) => l.label);
+    expect(hospital).toContain("Hizmet kapasitesi");
+    expect(hospital).not.toContain("Hasta kapasitesi");
   });
 });
 

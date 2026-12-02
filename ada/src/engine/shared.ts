@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 /**
  * Bütün malzemelerin paylaştığı tekdüzen (uniform) değerler ve GLSL parçaları:
- * zaman, bulut gölgeleri, keşfedilmemiş adaların pusu.
+ * zaman, bulut gölgeleri, keşfedilmemiş adaların pusu ve bilgi katmanı boyaması.
  */
 export interface SharedUniforms {
   [key: string]: THREE.IUniform;
@@ -11,6 +11,12 @@ export interface SharedUniforms {
   uMapSize: THREE.IUniform<THREE.Vector2>;
   uCloudAmt: THREE.IUniform<number>;
   uNight: THREE.IUniform<number>;
+  /** Bilgi katmanının görünürlüğü (0–1): sahne soluklaşır, katman renkleri öne çıkar. */
+  uInfoOn: THREE.IUniform<number>;
+  /** Kare başına bilgi rengi (RGBA). */
+  uInfoTex: THREE.IUniform<THREE.Texture | null>;
+  /** Yapı kimliğine göre bilgi rengi (RGBA, satır satır). */
+  uInfoBld: THREE.IUniform<THREE.Texture | null>;
 }
 
 export function createSharedUniforms(): SharedUniforms {
@@ -20,6 +26,9 @@ export function createSharedUniforms(): SharedUniforms {
     uMapSize: { value: new THREE.Vector2(160, 160) },
     uCloudAmt: { value: 0.22 },
     uNight: { value: 0 },
+    uInfoOn: { value: 0 },
+    uInfoTex: { value: null },
+    uInfoBld: { value: null },
   };
 }
 
@@ -55,7 +64,16 @@ uniform sampler2D uLockTex;
 uniform vec2 uMapSize;
 uniform float uCloudAmt;
 uniform float uNight;
+uniform float uInfoOn;
+uniform sampler2D uInfoTex;
 ${NOISE_GLSL}
+vec3 adaInfoDim(vec3 c) {
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  return mix(c, vec3(l) * vec3(0.9, 0.94, 1.0), uInfoOn * 0.8);
+}
+vec3 adaInfoApply(vec3 c, vec4 info) {
+  return mix(adaInfoDim(c), info.rgb, info.a * uInfoOn);
+}
 float adaCloudShade(vec2 p) {
   vec2 q = p * 0.017 + vec2(uTime * 0.011, uTime * 0.006);
   float c = adaFbm(q);
@@ -79,6 +97,11 @@ export interface PatchOptions {
   clouds?: boolean;
   /** Keşfedilmemiş ada pusu uygula (varsayılan: evet). */
   lockHaze?: boolean;
+  /**
+   * Bilgi katmanı açıkken: "tile" kare rengini zemine boyar, "dim" yalnızca soluklaştırır,
+   * "none" hiçbir şey yapmaz (yapılar bunu kendi gölgelendiricisinde yapar).
+   */
+  info?: "tile" | "dim" | "none";
 }
 
 /**
@@ -92,6 +115,7 @@ export function patchShared(
 ): void {
   const clouds = opts.clouds !== false;
   const haze = opts.lockHaze !== false;
+  const info = opts.info ?? "dim";
   for (const [k, v] of Object.entries(shared)) shader.uniforms[k] = v;
   shader.vertexShader = shader.vertexShader
     .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPos;")
@@ -105,14 +129,19 @@ export function patchShared(
       vWorldPos = (modelMatrix * adaWp).xyz;`,
     );
   let frag = shader.fragmentShader.replace("#include <common>", `#include <common>\n${SHARED_FRAG_PARS}`);
+  const infoTile =
+    info === "tile"
+      ? `
+      if (uInfoOn > 0.001) diffuseColor.rgb = adaInfoApply(diffuseColor.rgb, texture2D(uInfoTex, vWorldPos.xz / uMapSize));`
+      : "";
   if (haze) {
     frag = frag.replace(
       "#include <color_fragment>",
       `#include <color_fragment>
-      float adaLock = adaLocked(vWorldPos.xz);`,
+      float adaLock = adaLocked(vWorldPos.xz);${infoTile}`,
     );
   } else {
-    frag = frag.replace("#include <color_fragment>", "#include <color_fragment>\nfloat adaLock = 0.0;");
+    frag = frag.replace("#include <color_fragment>", `#include <color_fragment>\nfloat adaLock = 0.0;${infoTile}`);
   }
   if (clouds) {
     frag = frag.replace(
@@ -127,6 +156,13 @@ export function patchShared(
     frag = frag.replace(
       "#include <opaque_fragment>",
       `outgoingLight = adaLockHaze(outgoingLight, adaLock);
+      #include <opaque_fragment>`,
+    );
+  }
+  if (info === "dim") {
+    frag = frag.replace(
+      "#include <opaque_fragment>",
+      `if (uInfoOn > 0.001) outgoingLight = adaInfoDim(outgoingLight);
       #include <opaque_fragment>`,
     );
   }

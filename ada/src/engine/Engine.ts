@@ -8,6 +8,8 @@ import { createBuildingMaterial, createBuildingUniforms } from "./buildings/buil
 import { buildModel, rotatedSize, type ModelPlacement } from "./buildings/models";
 import { CameraController, ELEVATION } from "./camera";
 import { Effects } from "./effects/Effects";
+import type { InfoLayerData } from "../game/sim/overlays";
+import { NetworkLayer } from "./networks/NetworkLayer";
 import { GhostBuilding, type GhostState } from "./overlays/GhostBuilding";
 import { TileOverlay, type OverlayTile } from "./overlays/TileOverlay";
 import { SKY } from "./palette";
@@ -50,7 +52,13 @@ interface Layers {
   tiles: TileOverlay;
   hover: TileOverlay;
   effects: Effects;
+  networks: NetworkLayer;
+  /** Bilgi katmanı: kare renkleri. */
+  infoTiles: THREE.DataTexture;
 }
+
+/** Yapı bilgi rengi dokusunun genişliği (kimlikler satır satır dizilir). */
+const INFO_BLD_WIDTH = 256;
 
 const SUN_DIR = new THREE.Vector3(-0.55, 1.05, 0.62).normalize();
 
@@ -79,6 +87,8 @@ export class Engine {
   private readonly pickRay = new THREE.Ray();
   private readonly thumbCache = new Map<string, string>();
   private disposed = false;
+  private infoTarget = 0;
+  private infoBld: THREE.DataTexture | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -163,6 +173,14 @@ export class Engine {
     this.shared.uMapSize.value.set(world.width, world.height);
     const textures = new WorldTextures(world);
     this.shared.uLockTex.value = textures.lock;
+    const infoTiles = new THREE.DataTexture(new Uint8Array(world.width * world.height * 4), world.width, world.height, THREE.RGBAFormat, THREE.UnsignedByteType);
+    infoTiles.colorSpace = THREE.SRGBColorSpace;
+    infoTiles.magFilter = THREE.NearestFilter;
+    infoTiles.minFilter = THREE.NearestFilter;
+    infoTiles.needsUpdate = true;
+    this.shared.uInfoTex.value = infoTiles;
+    this.shared.uInfoOn.value = 0;
+    this.infoTarget = 0;
     const layers: Layers = {
       textures,
       terrain: new TerrainLayer(world, this.shared, textures),
@@ -174,6 +192,8 @@ export class Engine {
       tiles: new TileOverlay(world, 5),
       hover: new TileOverlay(world, 4),
       effects: new Effects(),
+      networks: new NetworkLayer(world),
+      infoTiles,
     };
     layers.buildings.setAll(world.buildings.values());
     this.scene.add(
@@ -186,6 +206,7 @@ export class Engine {
       layers.tiles.mesh,
       layers.hover.mesh,
       layers.effects.group,
+      layers.networks.group,
     );
     this.layers = layers;
 
@@ -206,7 +227,12 @@ export class Engine {
         const tr = { x0: r.x0 - 1, z0: r.z0 - 1, x1: r.x1, z1: r.z1 };
         layers.trees.updateTileRect(tr);
         layers.roads.updateTileRect(tr);
+        layers.networks.markAll();
         this.shadowDirty = true;
+      }),
+      ev.on("network", (e) => {
+        if (e.kind === "power") layers.networks.markPower();
+        else layers.networks.markPipes();
       }),
       ev.on("tiles", (r) => {
         layers.terrain.updateTileRect(r);
@@ -215,14 +241,18 @@ export class Engine {
       }),
       ev.on("roads", (r) => {
         layers.roads.updateTileRect(r);
+        // Yol karesindeki direk kenara çekilir.
+        layers.networks.markPower();
         this.shadowDirty = true;
       }),
       ev.on("buildingAdded", (b) => {
+        layers.networks.markAll();
         layers.buildings.set(b, this.time);
         layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time);
         layers.effects.ring(b.x + b.w / 2, b.z + b.d / 2, b.baseHeight, Math.max(b.w, b.d) * 0.85, this.time, "#bff5dc");
       }),
       ev.on("buildingRemoved", (b) => {
+        layers.networks.markAll();
         layers.buildings.remove(b.id);
         layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time, 1.4);
       }),
@@ -243,7 +273,18 @@ export class Engine {
     this.unsubs = [];
     const L = this.layers;
     if (L) {
-      this.scene.remove(L.terrain.group, L.water.mesh, L.trees.group, L.roads.group, L.buildings.group, L.ghost.mesh, L.tiles.mesh, L.hover.mesh, L.effects.group);
+      this.scene.remove(
+        L.terrain.group,
+        L.water.mesh,
+        L.trees.group,
+        L.roads.group,
+        L.buildings.group,
+        L.ghost.mesh,
+        L.tiles.mesh,
+        L.hover.mesh,
+        L.effects.group,
+        L.networks.group,
+      );
       L.terrain.dispose();
       L.water.dispose();
       L.trees.dispose();
@@ -253,9 +294,14 @@ export class Engine {
       L.tiles.dispose();
       L.hover.dispose();
       L.effects.dispose();
+      L.networks.dispose();
+      L.infoTiles.dispose();
       L.textures.dispose();
     }
     this.shared.uLockTex.value = null;
+    this.shared.uInfoTex.value = null;
+    this.shared.uInfoOn.value = 0;
+    this.infoTarget = 0;
     this.layers = null;
     this.game = null;
   }
@@ -274,11 +320,18 @@ export class Engine {
     this.last = now;
     this.time += dt;
     this.shared.uTime.value = this.time;
+    const info = this.shared.uInfoOn;
+    if (info.value !== this.infoTarget) {
+      const k = this.settings.reducedMotion ? 1 : Math.min(1, dt * 7);
+      info.value += (this.infoTarget - info.value) * k;
+      if (Math.abs(info.value - this.infoTarget) < 0.01) info.value = this.infoTarget;
+    }
     this.camera.update(dt);
     for (const f of this.frameListeners) f(dt);
     const L = this.layers;
     if (L) {
       if (L.buildings.flush()) this.shadowDirty = true;
+      if (L.networks.flush()) this.shadowDirty = true;
       L.buildings.parts.update(this.time);
       L.effects.update(this.time);
       if (L.buildings.isAnimating(this.time)) this.shadowDirty = true;
@@ -444,6 +497,56 @@ export class Engine {
     return this.layers?.buildings.bboxOf(id) ?? null;
   }
 
+  // ───────────── Bilgi katmanı ve şebekeler ─────────────
+
+  /** Bilgi katmanını gösterir (null: normal görünüm). Renkler sRGB. */
+  setInfoLayer(data: InfoLayerData | null): void {
+    const L = this.layers;
+    if (!L) return;
+    if (!data) {
+      this.infoTarget = 0;
+      return;
+    }
+    const tex = L.infoTiles;
+    (tex.image.data as Uint8Array).set(data.tiles);
+    const filter = data.smooth ? THREE.LinearFilter : THREE.NearestFilter;
+    if (tex.magFilter !== filter) {
+      tex.magFilter = filter;
+      tex.minFilter = filter;
+    }
+    tex.needsUpdate = true;
+    let maxId = 0;
+    for (const id of data.buildings.keys()) if (id > maxId) maxId = id;
+    const rows = Math.max(1, Math.ceil((maxId + 1) / INFO_BLD_WIDTH));
+    let bld = this.infoBld;
+    if (!bld || bld.image.height < rows) {
+      bld?.dispose();
+      const h = Math.max(4, 1 << Math.ceil(Math.log2(rows)));
+      bld = new THREE.DataTexture(new Uint8Array(INFO_BLD_WIDTH * h * 4), INFO_BLD_WIDTH, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+      bld.colorSpace = THREE.SRGBColorSpace;
+      bld.magFilter = THREE.NearestFilter;
+      bld.minFilter = THREE.NearestFilter;
+      this.infoBld = bld;
+      this.shared.uInfoBld.value = bld;
+    }
+    const px = bld.image.data as Uint8Array;
+    px.fill(0);
+    for (const [id, c] of data.buildings) {
+      const o = id * 4;
+      px[o] = c[0];
+      px[o + 1] = c[1];
+      px[o + 2] = c[2];
+      px[o + 3] = c[3];
+    }
+    bld.needsUpdate = true;
+    this.infoTarget = 1;
+  }
+
+  /** Su boruları yalnızca su katmanında ve boru aracında görünür. */
+  setPipesVisible(on: boolean): void {
+    this.layers?.networks.setPipesVisible(on);
+  }
+
   // ───────────── Küçük resimler ─────────────
 
   /**
@@ -574,6 +677,8 @@ export class Engine {
     cancelAnimationFrame(this.raf);
     this.resizeObserver.disconnect();
     this.detach();
+    this.infoBld?.dispose();
+    this.infoBld = null;
     this.renderer.dispose();
   }
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AUTOSAVE_CHOICES, type Settings } from "../../persistence/settings";
+import { AUTOSAVE_CHOICES, DAY_SECONDS_CHOICES, type Settings } from "../../persistence/settings";
 import { session } from "../../session/GameSession";
 import { closeDialog, useUI } from "../../store/ui";
 import { Dialog } from "../common/Dialog";
@@ -34,6 +34,15 @@ function Toggle({ checked, onChange, children }: { checked: boolean; onChange: (
       <span>{children}</span>
     </label>
   );
+}
+
+/** 30 günlük ayın gerçek süresi: "2 sa 30 dk", "50 dk". */
+function monthText(daySeconds: number): string {
+  const minutes = Math.round((daySeconds * 30) / 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m} dk`;
+  return m ? `${h} sa ${m} dk` : `${h} sa`;
 }
 
 export function SettingsDialog() {
@@ -105,6 +114,19 @@ export function SettingsDialog() {
 
         <section>
           <h3>Oynanış</h3>
+          <div className="field">
+            <span>Gün uzunluğu</span>
+            <Segmented
+              label="Gün uzunluğu"
+              value={s.daySeconds}
+              onChange={(v) => set({ daySeconds: v })}
+              options={DAY_SECONDS_CHOICES.map((sec) => ({ value: sec, label: `${sec / 60} dk` }))}
+            />
+            <small className="muted" data-testid="day-length-note">
+              1× hızda bir oyun gününün gerçek süresi. Bir ay bunun yaklaşık 30 katı sürer: şu ayarla 1× hızda {monthText(s.daySeconds)}, 3× hızda {monthText(s.daySeconds / 3)}. Simülasyon her
+              hızda aynı adımlarla işler; yalnızca zamanın akış hızı değişir.
+            </small>
+          </div>
           <Toggle checked={s.showGrid} onChange={(v) => set({ showGrid: v })}>
             Yerleştirirken kare ızgarasını göster (G)
           </Toggle>

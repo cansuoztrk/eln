@@ -1,0 +1,178 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { buildNeighbourhood, hookState, startNewGame, watchErrors } from "./helpers";
+
+/**
+ * Görsel yerleşim denetimi: masaüstünde ve telefonda üst çubuk, paneller, bilgi katmanı lejantı
+ * ve istatistik penceresi ekrana sığar, birbirinin üstüne binmez ve yatay kaydırma doğurmaz.
+ * Her durumun ekran görüntüsü test çıktısına yazılır (göz denetimi için).
+ */
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+async function boxOf(loc: Locator, what: string): Promise<Box> {
+  await expect(loc, `${what} görünmüyor`).toBeVisible();
+  const b = await loc.boundingBox();
+  expect(b, `${what} kutusu yok`).not.toBeNull();
+  return b!;
+}
+
+/** Öğe tamamen ekranın içinde. */
+async function inViewport(page: Page, loc: Locator, what: string): Promise<Box> {
+  const b = await boxOf(loc, what);
+  const vp = page.viewportSize()!;
+  expect(b.x, `${what} soldan taşıyor`).toBeGreaterThanOrEqual(-0.5);
+  expect(b.y, `${what} üstten taşıyor`).toBeGreaterThanOrEqual(-0.5);
+  expect(b.x + b.width, `${what} sağdan taşıyor (${b.x + b.width} > ${vp.width})`).toBeLessThanOrEqual(vp.width + 0.5);
+  expect(b.y + b.height, `${what} alttan taşıyor (${b.y + b.height} > ${vp.height})`).toBeLessThanOrEqual(vp.height + 0.5);
+  return b;
+}
+
+function intersects(a: Box, b: Box): boolean {
+  return a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
+}
+
+/** Sayfa yatay kaydırılamaz. */
+async function noPageOverflow(page: Page): Promise<void> {
+  const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, w: window.innerWidth }));
+  expect(o.sw, "sayfa yatay taşıyor").toBeLessThanOrEqual(o.w);
+}
+
+/**
+ * Kapsayıcının içinde yatay kaydırma çubuğu çıkmıyor. Telefonda bilerek kaydırılan şeritler
+ * (sekmeler, geniş tablolar) `allow` ile hariç tutulur; masaüstünde hiçbiri kaymamalı.
+ */
+async function noInnerOverflow(loc: Locator, what: string, allow: readonly string[] = []): Promise<void> {
+  const bad = await loc.evaluate((root, allow) => {
+    const out: string[] = [];
+    const all = [root as HTMLElement, ...Array.from(root.querySelectorAll<HTMLElement>("*"))];
+    for (const el of all) {
+      if (allow.some((sel) => el.matches(sel))) continue;
+      const st = getComputedStyle(el);
+      if (st.display === "inline" || st.display === "none") continue;
+      if (el.scrollWidth > el.clientWidth + 1 && (st.overflowX === "auto" || st.overflowX === "scroll")) {
+        out.push(`${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`);
+      }
+    }
+    return out;
+  }, allow);
+  expect(bad, `${what} içinde yatay taşma`).toEqual([]);
+}
+
+/** Metin kendi kutusuna sığıyor (kırpılmıyor). */
+async function notClipped(loc: Locator, what: string): Promise<void> {
+  const c = await loc.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  expect(c.sw, `${what} kırpılıyor`).toBeLessThanOrEqual(c.cw + 1);
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
+}
+
+async function checkLayout(page: Page, label: string, viewSize: number, scrollers: readonly string[] = []): Promise<void> {
+  // Yazılımla (SwiftShader) çizimde her ekran görüntüsü birkaç saniye sürer.
+  test.setTimeout(480_000);
+  const errors = watchErrors(page);
+  await page.goto("/?test");
+  await startNewGame(page, "Yerleşim", 20_260_101);
+  await page.getByTestId("speed-0").click();
+  await buildNeighbourhood(page, viewSize);
+  // Bir ay ve birkaç gün: ay raporu, grafikler ve nüfus oluşsun.
+  await page.evaluate(() => window.__adaTest!.advanceDays(40));
+  const s = await hookState(page);
+  expect(s.population).toBeGreaterThan(0);
+  expect(s.reports).toBe(1);
+  await expect(page.locator(".toast")).toHaveCount(0, { timeout: 15_000 });
+
+  // Üst çubuk: tarih, saat, hız, para, nüfus, mutluluk, altyapı, katman ve istatistik düğmeleri
+  const banner = page.getByRole("banner");
+  const top = await inViewport(page, banner, "üst çubuk");
+  for (const id of ["clock-date", "clock-time", "speed-0", "speed-1", "speed-2", "speed-3", "money", "population", "happiness", "infra-stat", "layers-btn", "stats-btn", "save-btn", "game-menu-btn"]) {
+    await inViewport(page, page.getByTestId(id), id);
+  }
+  for (const id of ["clock-date", "money", "population-value", "happiness-value"]) await notClipped(page.getByTestId(id), id);
+  const toolbar = await inViewport(page, page.getByRole("navigation", { name: "Araçlar" }), "araç çubuğu");
+  expect(intersects(top, toolbar), "üst çubuk araç çubuğunun üstüne biniyor").toBe(false);
+  await noPageOverflow(page);
+  await shot(page, `${label}-hud`);
+
+  // Paneller
+  for (const [button, panel] of [
+    ["money", "economy-panel"],
+    ["population", "city-panel"],
+    ["infra-stat", "infra-panel"],
+  ] as const) {
+    await page.getByTestId(button).click();
+    const p = page.getByTestId(panel);
+    await expect(p).toBeVisible();
+    // Panel içeriği uzunsa kabı (.panel-pop) dikey kaydırılır: ekrana sığması gereken kap.
+    const b = await inViewport(page, page.locator(".panel-pop"), panel);
+    expect(intersects(b, toolbar), `${panel} araç çubuğunun üstüne biniyor`).toBe(false);
+    const hint = page.locator(".status-line");
+    if (await hint.isVisible()) expect(intersects(b, await boxOf(hint, "ipucu şeridi")), `${panel} ipucu şeridinin üstüne biniyor`).toBe(false);
+    await noInnerOverflow(p, panel, scrollers);
+    await noPageOverflow(page);
+    await shot(page, `${label}-${panel}`);
+    await page.keyboard.press("Escape");
+    await expect(p).toHaveCount(0);
+  }
+
+  // Bilgi katmanları: menü ve her katmanın lejantı
+  for (const layer of ["power", "water", "coverage", "density", "occupancy", "happiness"]) {
+    await page.getByTestId("layers-btn").click();
+    const menu = page.getByTestId("layer-menu");
+    await inViewport(page, menu, "katman menüsü");
+    if (layer === "power") await shot(page, `${label}-layer-menu`);
+    await page.getByTestId(`layer-${layer}`).click();
+    if (await menu.isVisible()) await page.keyboard.press("Escape");
+    const legend = page.getByTestId("legend");
+    const lb = await inViewport(page, legend, `${layer} lejantı`);
+    expect(intersects(lb, toolbar), `${layer} lejantı araç çubuğunun üstüne biniyor`).toBe(false);
+    expect(intersects(lb, top), `${layer} lejantı üst çubuğun üstüne biniyor`).toBe(false);
+    await noInnerOverflow(legend, `${layer} lejantı`);
+    if (layer === "power" || layer === "coverage") await shot(page, `${label}-layer-${layer}`);
+  }
+  await page.getByTestId("layers-btn").click();
+  await page.getByTestId("layer-none").click();
+  await expect(page.getByTestId("legend")).toHaveCount(0);
+  if (await page.getByTestId("layer-menu").isVisible()) await page.keyboard.press("Escape");
+
+  // İstatistik penceresi: her sekme ekrana sığar, yatay taşmaz
+  await page.getByTestId("stats-btn").click();
+  const dialog = page.getByRole("dialog");
+  for (const tab of ["general", "economy", "energy", "water", "services", "population"]) {
+    await page.getByTestId(`stats-tab-${tab}`).click();
+    const panel = page.getByTestId(`stats-panel-${tab}`);
+    await expect(panel).toBeVisible();
+    await inViewport(page, dialog, `istatistik penceresi (${tab})`);
+    await noInnerOverflow(dialog, `istatistik: ${tab}`, scrollers);
+    await noPageOverflow(page);
+    // Grafikler kapsayıcısına sığar.
+    const panelBox = await boxOf(panel, tab);
+    for (const svg of await panel.locator("figure.chart svg").all()) {
+      const b = await boxOf(svg, `${tab} grafiği`);
+      expect(b.x + b.width, `${tab} grafiği taşıyor`).toBeLessThanOrEqual(panelBox.x + panelBox.width + 0.5);
+    }
+    await shot(page, `${label}-stats-${tab}`);
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  expect(errors, errors.join("\n")).toEqual([]);
+}
+
+test("masaüstü yerleşimi (1440×900)", async ({ page }) => {
+  await checkLayout(page, "desktop", 20);
+});
+
+test.describe("telefon", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("telefon yerleşimi (390×844)", async ({ page }) => {
+    // Telefonda sekme şeridi ve geniş tablolar bilerek yatay kaydırılır.
+    await checkLayout(page, "mobile", 26, [".tabs", ".table-wrap"]);
+  });
+});

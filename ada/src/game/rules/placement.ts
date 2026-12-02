@@ -300,8 +300,15 @@ export function buildingSeed(world: World, id: number, x: number, z: number, rot
   return hash2i(x * 31 + id, z * 17 + rot, world.seed ^ 0x2545f491);
 }
 
-/** Yerleşimi uygular (önceden checkPlacement ile denetlenmiş olmalı). */
-export function applyPlacement(world: World, def: BuildingDef, check: PlacementCheck): { building: Building; changed: Rect } {
+/**
+ * Yerleşimi uygular (önceden checkPlacement ile denetlenmiş olmalı). Alanın altındaki
+ * elektrik hattı ve su borusu kaldırılır: yapı şebekeyi kendisi taşır, bağlantı kopmaz.
+ */
+export function applyPlacement(
+  world: World,
+  def: BuildingDef,
+  check: PlacementCheck,
+): { building: Building; changed: Rect; absorbed: { power: boolean; water: boolean } } {
   const { x, z, w, d, rot } = check;
   const vw = world.vw;
   for (let j = z; j <= z + d; j++) {
@@ -325,11 +332,20 @@ export function applyPlacement(world: World, def: BuildingDef, check: PlacementC
     spent: check.total,
     serial: ++world.buildSerial,
   };
+  const absorbed = { power: false, water: false };
   for (let tz = z; tz < z + d; tz++) {
     for (let tx = x; tx < x + w; tx++) {
       const i = world.idx(tx, tz);
       world.occupant[i] = id;
       world.treeCount[i] = 0;
+      if (world.power[i]) {
+        world.power[i] = 0;
+        absorbed.power = true;
+      }
+      if (world.pipes[i]) {
+        world.pipes[i] = 0;
+        absorbed.water = true;
+      }
       // Dolgu yapılan deniz kareleri artık kara: yapı yıkılırsa kumsal olarak kalır.
       if (world.terrain[i] === Terrain.Seabed) world.terrain[i] = Terrain.Sand;
       world.lockTileVertices(tx, tz, 1);
@@ -338,7 +354,7 @@ export function applyPlacement(world: World, def: BuildingDef, check: PlacementC
   // Paylaşılan köşeleri değişen komşu karelerin sınıfı (deniz/kara) güncellenir.
   reclassifyTiles(world, { x0: x - 1, z0: z - 1, x1: x + w, z1: z + d });
   world.buildings.set(id, building);
-  return { building, changed: { x0: x, z0: z, x1: x + w, z1: z + d } };
+  return { building, changed: { x0: x, z0: z, x1: x + w, z1: z + d }, absorbed };
 }
 
 export function removeBuilding(world: World, b: Building): Rect {

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { buildingsInCategory, CATEGORIES, getBuildingDef, maxLevel, type BuildingDef, type PlacementKind } from "../../game/catalog/buildings";
 import { formatMoney } from "../../game/economy/economy";
+import { buildingProfile } from "../../game/sim/profile";
+import { SERVICE_NAMES } from "../../game/sim/ServiceCoverageSystem";
 import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
@@ -21,7 +23,7 @@ function Thumb({ id, size = 64 }: { id: string; size?: number }) {
 }
 
 function Card({ def, active, affordable, onFocus }: { def: BuildingDef; active: boolean; affordable: boolean; onFocus: (id: string | null) => void }) {
-  const main = statLines(def.stats)[0];
+  const main = statLines(def.stats, buildingProfile(def).serviceType !== null)[0];
   return (
     <button
       type="button"
@@ -49,18 +51,35 @@ function Card({ def, active, affordable, onFocus }: { def: BuildingDef; active: 
   );
 }
 
+/** Çalışma şartı: simülasyonun kullandığı profilden. */
+function needsText(power: boolean, water: boolean): string | null {
+  if (power && water) return "Elektrik ve su gerekir";
+  if (power) return "Elektrik gerekir";
+  if (water) return "Su gerekir";
+  return null;
+}
+
 function Details({ def }: { def: BuildingDef }) {
-  const lines = statLines(def.stats);
+  const profile = buildingProfile(def);
+  const lines = statLines(def.stats, profile.serviceType !== null);
   const where = PLACEMENT_LABEL[def.placement];
+  const needs = needsText(profile.operationalRequirements.power, profile.operationalRequirements.water);
   return (
     <div className="build-details">
       <p>{def.description}</p>
       <div className="chips">
         {where && <span className="chip">{where}</span>}
         <span className="chip">{maxLevel(def) > 1 ? `${maxLevel(def)} seviye` : "Tek seviye"}</span>
-        <span className="chip" title="Bakım gideri zaman akışıyla birlikte Aşama 2'de kesilmeye başlayacak.">
-          Bakım {formatMoney(def.upkeep)}/ay (Aşama 2)
+        <span className="chip" title="Ay sonunda kasadan düşülür.">
+          Bakım {formatMoney(profile.monthlyMaintenance)}/ay
         </span>
+        {needs && <span className="chip">{needs}</span>}
+        {profile.serviceType && <span className="chip">Hizmet: {SERVICE_NAMES[profile.serviceType]}</span>}
+        {profile.productionCost > 0 && (
+          <span className="chip" title="Gerçekte üretilen miktarla orantılıdır; ay sonunda kasadan düşülür.">
+            Üretim gideri tam kapasitede {formatMoney((profile.electricityProduction + profile.waterProduction) * profile.productionCost)}/ay
+          </span>
+        )}
       </div>
       {lines.length > 0 && (
         <ul className="stat-lines compact">
@@ -109,7 +128,7 @@ export function BuildMenu() {
       </div>
       <header className="panel-head">
         <div>
-          <div className="eyebrow" style={{ color: cat?.color }}>
+          <div className="eyebrow" lang="en" style={{ color: cat?.color }}>
             {cat?.eyebrow}
           </div>
           <h3>{cat?.name}</h3>

@@ -59,6 +59,7 @@ export const MODELS: Readonly<Record<string, ModelFn>> = {
   water_treatment: energy.water_treatment,
   waste: energy.waste,
   water_tower: energy.water_tower,
+  water_pump: energy.water_pump,
 };
 
 export interface ModelPlacement {

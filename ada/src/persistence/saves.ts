@@ -14,6 +14,8 @@ function newId(): string {
 /** Listede gösterilecek özet; değerler kayıttaki gerçek veriden hesaplanır. */
 export function summarize(save: SaveGame, game: Game, preview: string): SaveSummary {
   const regions = game.world.regions;
+  // Yüklenen ya da içe aktarılan oyunda özet değerler henüz hesaplanmamış olabilir.
+  game.sim.ensureFresh();
   return {
     id: save.meta.id,
     name: save.meta.name,
@@ -29,6 +31,8 @@ export function summarize(save: SaveGame, game: Game, preview: string): SaveSumm
     size: save.meta.size,
     difficulty: save.meta.difficulty,
     preview,
+    population: game.sim.totals.population,
+    gameMinutes: game.sim.time.minutes,
   };
 }
 

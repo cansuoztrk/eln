@@ -56,6 +56,15 @@ uniform float uHover;
 uniform float uDanger;
 uniform float uGhost;
 uniform vec3 uGhostTint;
+uniform sampler2D uInfoBld;
+
+/** Bilgi katmanında yapının rengi (yoksa alfa 0). Kimliğe göre satır satır dizilir. */
+vec4 adaBuildingInfo(float bid) {
+  ivec2 size = textureSize(uInfoBld, 0);
+  int id = int(bid + 0.5);
+  if (bid < 0.0 || id >= size.x * size.y) return vec4(0.0);
+  return texelFetch(uInfoBld, ivec2(id % size.x, id / size.x), 0);
+}
 
 vec3 adaGlassTint(float v, float s) {
   float g = clamp(0.34 + 0.26 * sin(v * 1.3 + s * 6.283) + 0.1 * sin(v * 4.7 + s * 2.0), 0.0, 1.0);
@@ -281,6 +290,11 @@ float adaDan = 1.0 - step(0.5, abs(vBid - uDanger));
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.3, 0.22), adaDan * 0.55);
 diffuseColor.rgb = mix(diffuseColor.rgb, uGhostTint, uGhost * 0.38);
 diffuseColor.a *= mix(1.0, 0.66, uGhost);
+if (uInfoOn > 0.001 && uGhost < 0.5) {
+  vec4 adaInfo = adaBuildingInfo(vBid);
+  diffuseColor.rgb = adaInfoApply(diffuseColor.rgb, vec4(adaInfo.rgb, adaInfo.a * 0.88));
+  adaGlass *= 1.0 - uInfoOn * adaInfo.a;
+}
 `;
 
 const FRAGMENT_EMISSIVE = /* glsl */ `
@@ -313,7 +327,7 @@ export function createBuildingMaterial(
       .replace("#include <common>", `#include <common>\n${FRAGMENT_PARS}`)
       .replace("#include <color_fragment>", FRAGMENT_COLOR)
       .replace("#include <emissivemap_fragment>", FRAGMENT_EMISSIVE);
-    patchShared(shader, shared, { lockHaze: !opts.ghost });
+    patchShared(shader, shared, { lockHaze: !opts.ghost, info: "none" });
     for (const [k, v] of Object.entries(own)) shader.uniforms[k] = v;
     if (opts.ghost) shader.uniforms.uGhost = { value: 1 };
   };

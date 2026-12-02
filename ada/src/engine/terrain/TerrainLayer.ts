@@ -98,7 +98,7 @@ export class TerrainLayer {
     };
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.material.onBeforeCompile = (shader) => {
-      patchShared(shader, shared);
+      patchShared(shader, shared, { info: "tile" });
       for (const [k, v] of Object.entries(this.uniforms)) shader.uniforms[k] = v;
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <lights_pars_begin>", `#include <lights_pars_begin>\n${TERRAIN_PARS}`)

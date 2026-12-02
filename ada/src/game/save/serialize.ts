@@ -2,11 +2,18 @@ import { BUILDINGS_BY_ID } from "../catalog/buildings";
 import { DIFFICULTIES } from "../economy/balance";
 import { Economy, type EconomyState } from "../economy/economy";
 import { Game, type CameraState, type GameMeta } from "../game";
+import { simFromState, simToState, type SimSaveState } from "../sim/serialize";
 import { MAP_SIZES } from "../world/generator";
 import { World, type Building, type Region } from "../world/world";
 
 export const SAVE_FORMAT = "ada-save";
-export const SAVE_VERSION = 1;
+/**
+ * Kayıt sürümü.
+ * 1: Aşama 1 (harita, yapılar, yollar, bütçe, kamera).
+ * 2: Aşama 2 — elektrik hattı ve su borusu katmanları, şehir simülasyonu (`sim`).
+ * Eski sürümler güvenli varsayılanlarla açılır; hiçbir kayıt sessizce silinmez.
+ */
+export const SAVE_VERSION = 2;
 
 export interface SaveWorld {
   width: number;
@@ -17,6 +24,9 @@ export interface SaveWorld {
   treeCount: Uint8Array;
   treeKind: Uint8Array;
   road: Uint8Array;
+  /** Sürüm 2. */
+  power?: Uint8Array;
+  pipes?: Uint8Array;
   region: Uint8Array;
   regions: Region[];
   buildings: Building[];
@@ -32,6 +42,8 @@ export interface SaveGame {
   world: SaveWorld;
   economy: EconomyState;
   camera: CameraState | null;
+  /** Sürüm 2: şehir simülasyonu. */
+  sim?: SimSaveState;
 }
 
 export class SaveError extends Error {}
@@ -53,6 +65,8 @@ export function serializeGame(game: Game, camera: CameraState | null): SaveGame 
       treeCount: w.treeCount.slice(),
       treeKind: w.treeKind.slice(),
       road: w.road.slice(),
+      power: w.power.slice(),
+      pipes: w.pipes.slice(),
       region: w.region.slice(),
       regions: w.regions.map((r) => ({ ...r })),
       buildings: [...w.buildings.values()].map((b) => ({ ...b })),
@@ -61,6 +75,7 @@ export function serializeGame(game: Game, camera: CameraState | null): SaveGame 
     },
     economy: game.economy.toState(),
     camera: camera ? { ...camera } : null,
+    sim: simToState(game.sim),
   };
 }
 
@@ -105,6 +120,9 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   world.treeCount.set(expectArray(sw.treeCount, Uint8Array, tiles, "ağaç"));
   world.treeKind.set(expectArray(sw.treeKind, Uint8Array, tiles, "ağaç türü"));
   world.road.set(expectArray(sw.road, Uint8Array, tiles, "yol"));
+  // Sürüm 1 kayıtlarında hat ve boru yoktur: boş başlar.
+  if (sw.power !== undefined) world.power.set(expectArray(sw.power, Uint8Array, tiles, "elektrik hattı"));
+  if (sw.pipes !== undefined) world.pipes.set(expectArray(sw.pipes, Uint8Array, tiles, "su borusu"));
   world.region.set(expectArray(sw.region, Uint8Array, tiles, "bölge"));
   for (let i = 0; i < world.heights.length; i++) {
     if (!Number.isFinite(world.heights[i])) throw new SaveError("Kayıt bozuk: geçersiz yükseklik.");
@@ -171,24 +189,35 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   }
   world.nextBuildingId = Math.max(isNum(sw.nextBuildingId) ? sw.nextBuildingId : 1, maxId + 1);
   world.buildSerial = Math.max(isNum(sw.buildSerial) ? sw.buildSerial : 0, maxSerial);
-  // Yapıların altındaki yollar (eski/bozuk kayıt) temizlenir.
-  for (let i = 0; i < tiles; i++) if (occupied[i]) world.road[i] = 0;
+  // Yapıların altındaki yollar, hatlar ve borular (eski/bozuk kayıt) temizlenir.
+  for (let i = 0; i < tiles; i++) {
+    if (!occupied[i]) continue;
+    world.road[i] = 0;
+    world.power[i] = 0;
+    world.pipes[i] = 0;
+  }
   world.rebuildDerived();
 
   if (!isNum(econ.money) || !Array.isArray(econ.ledger)) throw new SaveError("Kayıttaki bütçe bilgisi bozuk.");
   const economy = Economy.fromState({
     money: econ.money,
     unlimited: econ.unlimited === true,
-    ledger: (econ.ledger as unknown[]).filter(isObj).map((t, i) => ({
-      id: isNum(t.id) ? t.id : i + 1,
-      at: isNum(t.at) ? t.at : 0,
-      amount: isNum(t.amount) ? t.amount : 0,
-      label: typeof t.label === "string" ? t.label : "",
-      kind: (typeof t.kind === "string" ? t.kind : "build") as EconomyState["ledger"][number]["kind"],
-    })),
+    ledger: (econ.ledger as unknown[]).filter(isObj).map((t, i) => {
+      const tx: EconomyState["ledger"][number] = {
+        id: isNum(t.id) ? t.id : i + 1,
+        at: isNum(t.at) ? t.at : 0,
+        amount: isNum(t.amount) ? t.amount : 0,
+        label: typeof t.label === "string" ? t.label : "",
+        kind: (typeof t.kind === "string" ? t.kind : "build") as EconomyState["ledger"][number]["kind"],
+      };
+      if (isNum(t.gameTime)) tx.gameTime = t.gameTime;
+      return tx;
+    }),
     spent: isNum(econ.spent) ? econ.spent : 0,
     refunded: isNum(econ.refunded) ? econ.refunded : 0,
     nextTxId: isNum(econ.nextTxId) ? econ.nextTxId : 1,
+    income: isNum(econ.income) ? econ.income : 0,
+    expense: isNum(econ.expense) ? econ.expense : 0,
   });
 
   const size = typeof meta.size === "string" && meta.size in MAP_SIZES ? (meta.size as GameMeta["size"]) : "medium";
@@ -211,7 +240,10 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   if (isObj(cam) && isNum(cam.x) && isNum(cam.z) && isNum(cam.viewSize) && isNum(cam.azimuth)) {
     camera = { x: cam.x, z: cam.z, viewSize: cam.viewSize, azimuth: cam.azimuth };
   }
-  return { game: new Game(world, economy, gameMeta), camera };
+  const game = new Game(world, economy, gameMeta);
+  // Sürüm 1'de `sim` yoktur: 01.01.2026, boş nüfus, varsayılan vergiler.
+  simFromState(game.sim, data.version >= 2 ? data.sim : undefined);
+  return { game, camera };
 }
 
 // ───────────── Dosyaya aktarma (taşınabilir JSON) ─────────────
@@ -233,12 +265,15 @@ function fromBase64(text: string): Uint8Array {
 }
 
 const TYPED_KEYS = ["heights", "terrain", "treeCount", "treeKind", "road", "region"] as const;
+/** Sürüm 2 ile gelen katmanlar: eski dosyalarda yoktur. */
+const OPTIONAL_TYPED_KEYS = ["power", "pipes"] as const;
 
 /** Kaydı tek bir JSON metnine çevirir (yedek almak ya da başka cihaza taşımak için). */
 export function exportSave(save: SaveGame): string {
   const world: Record<string, unknown> = { ...save.world };
-  for (const key of TYPED_KEYS) {
+  for (const key of [...TYPED_KEYS, ...OPTIONAL_TYPED_KEYS]) {
     const arr = save.world[key];
+    if (!arr) continue;
     world[key] = { type: arr.constructor.name, data: toBase64(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength)) };
   }
   return JSON.stringify({ ...save, world });
@@ -253,11 +288,29 @@ export function importSave(text: string): SaveGame {
   }
   if (!isObj(parsed) || !isObj(parsed.world)) throw new SaveError("Dosya okunamadı: geçerli bir ADA kaydı değil.");
   const world = { ...parsed.world } as Record<string, unknown>;
+  const unpack = (packed: Record<string, unknown>) => {
+    let bytes: Uint8Array;
+    try {
+      bytes = fromBase64(packed.data as string);
+    } catch {
+      throw new SaveError("Dosyadaki harita verisi bozuk.");
+    }
+    if (packed.type === "Float32Array") {
+      if (bytes.byteLength % 4 !== 0) throw new SaveError("Dosyadaki harita verisi bozuk.");
+      return new Float32Array(bytes.buffer, 0, bytes.byteLength / 4);
+    }
+    return bytes;
+  };
   for (const key of TYPED_KEYS) {
     const packed = world[key];
     if (!isObj(packed) || typeof packed.data !== "string") throw new SaveError("Dosyadaki harita verisi eksik.");
-    const bytes = fromBase64(packed.data);
-    world[key] = packed.type === "Float32Array" ? new Float32Array(bytes.buffer, 0, bytes.byteLength / 4) : bytes;
+    world[key] = unpack(packed);
+  }
+  for (const key of OPTIONAL_TYPED_KEYS) {
+    const packed = world[key];
+    if (packed === undefined) continue;
+    if (!isObj(packed) || typeof packed.data !== "string") throw new SaveError("Dosyadaki şebeke verisi bozuk.");
+    world[key] = unpack(packed);
   }
   return { ...(parsed as unknown as SaveGame), world: world as unknown as SaveWorld };
 }

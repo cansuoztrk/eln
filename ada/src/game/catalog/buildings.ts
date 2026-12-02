@@ -2,9 +2,11 @@
  * Yapı kataloğu: her yapının maliyeti, bakımı, kapasitesi ve yerleşim kuralı.
  *
  * Kapasite alanları (sakin, iş, ziyaretçi, öğrenci, hasta, hizmet alanı, elektrik, su)
- * yapının tanımıdır; vatandaş ve hizmet simülasyonu (Aşama 2) bu değerleri kullanacak.
+ * şehir simülasyonu (Aşama 2) tarafından kullanılır; simülasyonun okuduğu birleşik değerler
+ * `sim/profile.ts` içindeki `buildingProfile()` ile türetilir. Aşama 2 alanları
+ * (vergi türü, iş türü, hizmet türü, su deposu …) isteğe bağlıdır; yoksa kategoriden türetilir.
  * Birimler: elektrik kW (+ üretir, − tüketir), su m³/gün (+ üretir, − tüketir),
- * bakım ₺/ay, hizmet alanı kare yarıçapı.
+ * su deposu m³, bakım ₺/ay, hizmet alanı kare yarıçapı, hizmet kapasitesi kişi.
  */
 
 export type CategoryId = "residential" | "commercial" | "public" | "transport" | "social" | "energy";
@@ -34,9 +36,25 @@ export interface Stats {
   students?: number;
   patients?: number;
   serviceRadius?: number;
+  /** Hizmet kapasitesi: aynı anda hizmet verebildiği kişi (okulda öğrenci). */
+  serviceCapacity?: number;
   power?: number;
   water?: number;
+  /** Su deposu kapasitesi (m³). */
+  waterStorage?: number;
 }
+
+/** Vergi türü: konut vergisi hanelerin gelirinden, ticari vergi işletmelerin cirosundan. */
+export type TaxCategory = "residential" | "commercial";
+
+/** İş türü: ücret çarpanını ve ticari ciroyu belirler. */
+export type JobType = "commerce" | "office" | "public" | "industry" | "transport" | "leisure" | "utility";
+
+/**
+ * Hizmet türü (kapsam hesabı). Eğitim üç kademedir: ilkokul çocukları, lise gençleri,
+ * üniversite öğrencileri ayrı yük oluşturur.
+ */
+export type ServiceType = "health" | "primary" | "secondary" | "university" | "police" | "fire" | "social" | "waste";
 
 export interface UpgradeDef {
   name: string;
@@ -60,6 +78,20 @@ export interface BuildingDef {
   /** Düzleştirilebilecek en büyük yükseklik farkı (dünya birimi). */
   maxFlatten: number;
   upgrades: UpgradeDef[];
+
+  // ── Aşama 2: şehir simülasyonu (isteğe bağlı; yoksa kategoriden türetilir) ──
+  /** Vergi türü. Konutlar konut, ticaret yapıları ticari vergi öder. */
+  taxCategory?: TaxCategory;
+  /** İş türü (iş kapasitesi olan yapılar). */
+  jobType?: JobType;
+  /** Verdiği kamu hizmeti (kapsam hesabı). */
+  serviceType?: ServiceType;
+  /** Biletli tesislerin işletme geliri: hizmet verilen kişi başına aylık ₺. */
+  operatingFee?: number;
+  /** Üretimin değişken gideri: üretilen her kW (ya da m³/gün) için aylık ₺ (yakıt, kimyasal). */
+  productionCost?: number;
+  /** Çevreye kirlilik/gürültü: yarıçap (kare) ve merkezdeki etki (0–1). */
+  pollution?: { radius: number; amount: number };
 }
 
 const def = (d: Omit<BuildingDef, "maxFlatten" | "upgrades" | "placement"> & Partial<BuildingDef>): BuildingDef => ({
@@ -211,6 +243,7 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 95_000,
     upkeep: 1_500,
+    jobType: "office",
     stats: { jobs: 90, power: -140, water: -12 },
     upgrades: [
       { name: "Üç kat daha", description: "Bina yükselir.", cost: 45_000, upkeepDelta: 600, stats: { jobs: 30, power: -45, water: -4 } },
@@ -225,6 +258,7 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 3],
     cost: 340_000,
     upkeep: 5_200,
+    jobType: "office",
     stats: { jobs: 320, power: -520, water: -40 },
     upgrades: [
       { name: "Kuleleri yükselt", description: "Her iki kule de yükselir.", cost: 150_000, upkeepDelta: 1_800, stats: { jobs: 120, power: -160, water: -12 } },
@@ -253,7 +287,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 3],
     cost: 150_000,
     upkeep: 2_400,
-    stats: { jobs: 45, serviceRadius: 22, power: -60, water: -8 },
+    stats: { jobs: 45, serviceRadius: 22, serviceCapacity: 4_000, power: -60, water: -8 },
+    serviceType: "social",
   }),
   def({
     id: "hospital",
@@ -263,9 +298,10 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 3],
     cost: 240_000,
     upkeep: 4_800,
-    stats: { jobs: 110, patients: 120, serviceRadius: 18, power: -300, water: -60 },
+    stats: { jobs: 110, patients: 120, serviceRadius: 18, serviceCapacity: 2_000, power: -300, water: -60 },
+    serviceType: "health",
     upgrades: [
-      { name: "Yeni kanat", description: "Yatak kapasitesi artar.", cost: 90_000, upkeepDelta: 1_600, stats: { jobs: 40, patients: 80, power: -100, water: -20 } },
+      { name: "Yeni kanat", description: "Yatak kapasitesi artar.", cost: 90_000, upkeepDelta: 1_600, stats: { jobs: 40, patients: 80, serviceCapacity: 1_200, power: -100, water: -20 } },
     ],
   }),
   def({
@@ -276,7 +312,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 60_000,
     upkeep: 1_300,
-    stats: { jobs: 24, serviceRadius: 14, power: -30, water: -20 },
+    stats: { jobs: 24, serviceRadius: 14, serviceCapacity: 3_500, power: -30, water: -20 },
+    serviceType: "fire",
   }),
   def({
     id: "police",
@@ -286,7 +323,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 60_000,
     upkeep: 1_300,
-    stats: { jobs: 28, serviceRadius: 14, power: -35, water: -5 },
+    stats: { jobs: 28, serviceRadius: 14, serviceCapacity: 3_000, power: -35, water: -5 },
+    serviceType: "police",
   }),
   def({
     id: "primary_school",
@@ -296,7 +334,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 2],
     cost: 70_000,
     upkeep: 1_400,
-    stats: { jobs: 22, students: 300, serviceRadius: 12, power: -40, water: -10 },
+    stats: { jobs: 22, students: 300, serviceRadius: 12, serviceCapacity: 300, power: -40, water: -10 },
+    serviceType: "primary",
   }),
   def({
     id: "high_school",
@@ -306,7 +345,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 3],
     cost: 110_000,
     upkeep: 2_100,
-    stats: { jobs: 40, students: 600, serviceRadius: 18, power: -70, water: -15 },
+    stats: { jobs: 40, students: 600, serviceRadius: 18, serviceCapacity: 600, power: -70, water: -15 },
+    serviceType: "secondary",
   }),
   def({
     id: "university",
@@ -316,10 +356,11 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [4, 4],
     cost: 380_000,
     upkeep: 6_000,
-    stats: { jobs: 160, students: 2_400, serviceRadius: 40, power: -400, water: -60 },
+    stats: { jobs: 160, students: 2_400, serviceRadius: 40, serviceCapacity: 2_400, power: -400, water: -60 },
+    serviceType: "university",
     maxFlatten: 1.2,
     upgrades: [
-      { name: "Araştırma merkezi", description: "Kampüse cam bir araştırma binası eklenir.", cost: 140_000, upkeepDelta: 2_000, stats: { jobs: 60, students: 600, power: -150 } },
+      { name: "Araştırma merkezi", description: "Kampüse cam bir araştırma binası eklenir.", cost: 140_000, upkeepDelta: 2_000, stats: { jobs: 60, students: 600, serviceCapacity: 600, power: -150 } },
     ],
   }),
   def({
@@ -330,7 +371,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 55_000,
     upkeep: 900,
-    stats: { jobs: 12, visitors: 400, serviceRadius: 14, power: -30, water: -3 },
+    stats: { jobs: 12, visitors: 400, serviceRadius: 14, serviceCapacity: 1_500, power: -30, water: -3 },
+    serviceType: "social",
   }),
   def({
     id: "courthouse",
@@ -340,7 +382,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 2],
     cost: 160_000,
     upkeep: 2_400,
-    stats: { jobs: 60, serviceRadius: 30, power: -70, water: -8 },
+    stats: { jobs: 60, serviceRadius: 30, serviceCapacity: 4_000, power: -70, water: -8 },
+    serviceType: "police",
   }),
 
   // ───────────── ULAŞIM ─────────────
@@ -365,6 +408,9 @@ export const BUILDINGS: readonly BuildingDef[] = [
     cost: 210_000,
     upkeep: 3_400,
     stats: { jobs: 120, power: -260, water: -10 },
+    taxCategory: "commercial",
+    jobType: "industry",
+    pollution: { radius: 9, amount: 0.25 },
     placement: "coast",
     maxFlatten: 1.3,
     upgrades: [
@@ -412,6 +458,7 @@ export const BUILDINGS: readonly BuildingDef[] = [
     cost: 900_000,
     upkeep: 12_000,
     stats: { jobs: 380, visitors: 6_000, power: -900, water: -50 },
+    pollution: { radius: 14, amount: 0.4 },
     maxFlatten: 1.6,
   }),
 
@@ -424,7 +471,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 8_000,
     upkeep: 150,
-    stats: { visitors: 300, serviceRadius: 8 },
+    stats: { visitors: 300, serviceRadius: 8, serviceCapacity: 600 },
+    serviceType: "social",
   }),
   def({
     id: "beach",
@@ -434,7 +482,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 15_000,
     upkeep: 260,
-    stats: { visitors: 500, serviceRadius: 10, jobs: 4 },
+    stats: { visitors: 500, serviceRadius: 10, serviceCapacity: 800, jobs: 4 },
+    serviceType: "social",
     placement: "beach",
   }),
   def({
@@ -445,7 +494,10 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [5, 5],
     cost: 520_000,
     upkeep: 7_800,
-    stats: { jobs: 70, visitors: 18_000, power: -600, water: -40 },
+    stats: { jobs: 70, visitors: 18_000, serviceRadius: 30, serviceCapacity: 8_000, power: -600, water: -40 },
+    serviceType: "social",
+    operatingFee: 1.2,
+    pollution: { radius: 7, amount: 0.12 },
     maxFlatten: 1.3,
   }),
   def({
@@ -456,7 +508,9 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 2],
     cost: 75_000,
     upkeep: 1_200,
-    stats: { jobs: 14, visitors: 800, power: -70, water: -20 },
+    stats: { jobs: 14, visitors: 800, serviceRadius: 14, serviceCapacity: 1_500, power: -70, water: -20 },
+    serviceType: "social",
+    operatingFee: 0.8,
   }),
   def({
     id: "cinema",
@@ -466,7 +520,9 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 65_000,
     upkeep: 1_000,
-    stats: { jobs: 16, visitors: 900, power: -90, water: -4 },
+    stats: { jobs: 16, visitors: 900, serviceRadius: 16, serviceCapacity: 1_800, power: -90, water: -4 },
+    serviceType: "social",
+    operatingFee: 1,
   }),
   def({
     id: "museum",
@@ -476,7 +532,9 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 3],
     cost: 130_000,
     upkeep: 1_900,
-    stats: { jobs: 26, visitors: 1_500, power: -80, water: -4 },
+    stats: { jobs: 26, visitors: 1_500, serviceRadius: 22, serviceCapacity: 2_500, power: -80, water: -4 },
+    serviceType: "social",
+    operatingFee: 0.8,
   }),
   def({
     id: "amusement",
@@ -486,7 +544,9 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [4, 4],
     cost: 260_000,
     upkeep: 4_100,
-    stats: { jobs: 60, visitors: 5_000, power: -350, water: -30 },
+    stats: { jobs: 60, visitors: 5_000, serviceRadius: 26, serviceCapacity: 5_000, power: -350, water: -30 },
+    serviceType: "social",
+    operatingFee: 1.4,
     maxFlatten: 1.2,
   }),
   def({
@@ -497,7 +557,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 3],
     cost: 30_000,
     upkeep: 400,
-    stats: { visitors: 1_000, serviceRadius: 10 },
+    stats: { visitors: 1_000, serviceRadius: 10, serviceCapacity: 1_000 },
+    serviceType: "social",
   }),
 
   // ───────────── ENERJİ VE ALTYAPI ─────────────
@@ -510,6 +571,8 @@ export const BUILDINGS: readonly BuildingDef[] = [
     cost: 280_000,
     upkeep: 5_600,
     stats: { jobs: 60, power: 60_000, water: -120 },
+    productionCost: 0.05,
+    pollution: { radius: 12, amount: 0.45 },
     maxFlatten: 1.2,
     upgrades: [
       { name: "İkinci ünite", description: "Bir soğutma kulesi ve baca daha.", cost: 140_000, upkeepDelta: 2_400, stats: { jobs: 20, power: 40_000, water: -80 } },
@@ -544,6 +607,7 @@ export const BUILDINGS: readonly BuildingDef[] = [
     cost: 150_000,
     upkeep: 2_900,
     stats: { jobs: 30, water: 6_000, power: -180 },
+    productionCost: 0.25,
   }),
   def({
     id: "waste",
@@ -553,17 +617,31 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [3, 3],
     cost: 130_000,
     upkeep: 2_600,
-    stats: { jobs: 40, serviceRadius: 30, power: -150, water: -10 },
+    stats: { jobs: 40, serviceRadius: 30, serviceCapacity: 6_000, power: -150, water: -10 },
+    serviceType: "waste",
+    jobType: "public",
+    pollution: { radius: 8, amount: 0.3 },
   }),
   def({
     id: "water_tower",
     name: "Su deposu",
     category: "energy",
-    description: "Ayaklı su kulesi. Şebeke basıncını dengeler.",
+    description: "Ayaklı su kulesi. Fazla suyu depolar, üretim yetmediğinde şebekeyi besler.",
     size: [1, 1],
     cost: 25_000,
     upkeep: 300,
-    stats: { jobs: 1, water: 500, power: -5 },
+    stats: { jobs: 1, waterStorage: 500, power: -5 },
+  }),
+  def({
+    id: "water_pump",
+    name: "Su pompası",
+    category: "energy",
+    description: "Yeraltı suyunu şebekeye basan küçük pompa istasyonu. Çalışmak için elektrik ister.",
+    size: [2, 2],
+    cost: 32_000,
+    upkeep: 450,
+    stats: { jobs: 3, water: 1_200, power: -45 },
+    productionCost: 0.25,
   }),
 ];
 

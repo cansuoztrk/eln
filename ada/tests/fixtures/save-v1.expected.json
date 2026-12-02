@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "seed": 2024,
+  "size": "small",
+  "difficulty": "relaxed",
+  "money": 547812,
+  "ledger": 17,
+  "buildings": [
+    {
+      "id": 1,
+      "defId": "house",
+      "x": 67,
+      "z": 66,
+      "rot": 0,
+      "level": 2
+    },
+    {
+      "id": 2,
+      "defId": "house",
+      "x": 68,
+      "z": 66,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 3,
+      "defId": "house",
+      "x": 67,
+      "z": 67,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 4,
+      "defId": "house",
+      "x": 68,
+      "z": 67,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 5,
+      "defId": "apartment",
+      "x": 69,
+      "z": 66,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 6,
+      "defId": "shop",
+      "x": 67,
+      "z": 65,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 7,
+      "defId": "cafe",
+      "x": 68,
+      "z": 65,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 8,
+      "defId": "office",
+      "x": 67,
+      "z": 68,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 9,
+      "defId": "primary_school",
+      "x": 69,
+      "z": 68,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 10,
+      "defId": "police",
+      "x": 69,
+      "z": 64,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 11,
+      "defId": "water_tower",
+      "x": 66,
+      "z": 66,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 12,
+      "defId": "power_plant",
+      "x": 71,
+      "z": 65,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 13,
+      "defId": "water_treatment",
+      "x": 67,
+      "z": 70,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 14,
+      "defId": "park",
+      "x": 65,
+      "z": 64,
+      "rot": 0,
+      "level": 1
+    }
+  ],
+  "roadTiles": 17,
+  "unlocked": [
+    0,
+    1
+  ],
+  "camera": {
+    "x": 67.45579268292683,
+    "z": 66.16768292682927,
+    "viewSize": 30,
+    "azimuth": 0.7853981633974483
+  },
+  "playTimeSec": 1834
+}

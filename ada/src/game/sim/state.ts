@@ -1,0 +1,276 @@
+import type { ServiceType } from "../catalog/buildings";
+import type { HappinessFactor } from "./balance";
+
+/** Hane türü: 0 aile, 1 genç yetişkin, 2 öğrenci, 3 emekli. */
+export type HouseholdKind = 0 | 1 | 2 | 3;
+export const HOUSEHOLD_KINDS: readonly HouseholdKind[] = [0, 1, 2, 3];
+export const HOUSEHOLD_KIND_NAMES: Record<HouseholdKind, string> = {
+  0: "Aile",
+  1: "Genç yetişkin",
+  2: "Öğrenci",
+  3: "Emekli",
+};
+
+/** Eğitim düzeyi: 0 temel, 1 lise, 2 üniversite. */
+export type EducationLevel = 0 | 1 | 2;
+export const EDUCATION_NAMES: Record<EducationLevel, string> = { 0: "Temel", 1: "Lise", 2: "Üniversite" };
+
+/**
+ * Hane (vatandaş grubu). Nüfus tek tek kişi yerine hane olarak tutulur; ileride tek tek
+ * vatandaşa genişletilebilir: kişi sayıları yaş gruplarına göre ayrıdır.
+ */
+export interface Household {
+  id: number;
+  kind: HouseholdKind;
+  /** Oturduğu konut yapısının kimliği. */
+  home: number;
+  /** Kişi sayısı. */
+  size: number;
+  /** İlkokul çağındaki çocuklar. */
+  kids: number;
+  /** Lise çağındaki gençler. */
+  teens: number;
+  /** Üniversite öğrencileri. */
+  students: number;
+  /** İş arayan/çalışan yetişkinler. */
+  workers: number;
+  /** Çalıştıkları iş yerlerinin kimlikleri (çalışan başına bir tane). */
+  jobs: number[];
+  education: EducationLevel;
+  /** 0–100 */
+  happiness: number;
+  /** 0–1: 1'e ulaşırsa hane şehirden taşınır. */
+  unrest: number;
+  /** Taşındığı oyun dakikası. */
+  since: number;
+}
+
+/** Konutun hizmetlere erişimi (0–1) ve çevre değerleri. */
+export interface HomeAccess {
+  service: Record<ServiceType, number>;
+  /** Çevre puanı (0–1). */
+  environment: number;
+  /** Kirlilik (0–1, çevreden düşülen). */
+  pollution: number;
+  /** Yeşil alan (ağaç) puanı (0–1). */
+  green: number;
+  /** Yakında park/meydan/plaj var mı. */
+  park: boolean;
+  roadAccess: boolean;
+}
+
+/** Bir yapının simülasyon durumu. Kalıcı alanlar kayda yazılır, diğerleri yeniden hesaplanır. */
+export interface BuildingSim {
+  id: number;
+  // ── kalıcı ──
+  /** Su deposundaki su (m³). */
+  stored: number;
+  // ── türetilmiş ──
+  occupants: number;
+  households: number;
+  employees: number;
+  /** Elektrik ağı bileşeni (−1: hiçbir ağa bağlı değil). */
+  powerNet: number;
+  waterNet: number;
+  /** Elektrik ihtiyacı karşılanıyor mu (ihtiyacı yoksa true). */
+  powered: boolean;
+  watered: boolean;
+  /** Bütün işletme şartları sağlanıyor mu. */
+  active: boolean;
+  /** Üreticinin bu saatteki fiili üretimi (kW ya da m³/gün). */
+  output: number;
+  /** Üretici girdisi (elektrik/su) yetiyor mu. */
+  producing: boolean;
+  /** Hizmet: kapsamındaki ilgili nüfus. */
+  serviceLoad: number;
+  /** Hizmet: çalışanlarla ulaşılan etkin kapasite. */
+  serviceCapacity: number;
+  /** Hizmet: kapasite / yük oranı (kapsam hesabının ilk adımı). */
+  serviceRatio: number;
+  /** Konutlar: hizmet erişimi ve çevre. */
+  access: HomeAccess | null;
+  /** Konutlar: sakinlerin ortalama mutluluğu (0–100, boşsa null). */
+  happiness: number | null;
+}
+
+export function newBuildingSim(id: number): BuildingSim {
+  return {
+    id,
+    stored: 0,
+    occupants: 0,
+    households: 0,
+    employees: 0,
+    powerNet: -1,
+    waterNet: -1,
+    powered: false,
+    watered: false,
+    active: false,
+    output: 0,
+    producing: true,
+    serviceLoad: 0,
+    serviceCapacity: 0,
+    serviceRatio: 0,
+    access: null,
+    happiness: null,
+  };
+}
+
+/** Bir ayın gelir ve gider birikimi (₺). */
+export interface MonthAccount {
+  residentialTax: number;
+  commercialTax: number;
+  operating: number;
+  maintenance: number;
+  electricity: number;
+  water: number;
+  services: number;
+}
+
+export function emptyAccount(): MonthAccount {
+  return { residentialTax: 0, commercialTax: 0, operating: 0, maintenance: 0, electricity: 0, water: 0, services: 0 };
+}
+
+export const INCOME_KEYS = ["residentialTax", "commercialTax", "operating"] as const;
+export const EXPENSE_KEYS = ["maintenance", "electricity", "water", "services"] as const;
+
+export const ACCOUNT_LABELS: Record<keyof MonthAccount, string> = {
+  residentialTax: "Konut vergisi",
+  commercialTax: "Ticari vergi",
+  operating: "İşletme geliri",
+  maintenance: "Bakım giderleri",
+  electricity: "Elektrik üretimi",
+  water: "Su üretimi",
+  services: "Kamu hizmetleri",
+};
+
+export function accountIncome(a: MonthAccount): number {
+  return a.residentialTax + a.commercialTax + a.operating;
+}
+
+export function accountExpense(a: MonthAccount): number {
+  return a.maintenance + a.electricity + a.water + a.services;
+}
+
+/** Kapanmış bir ayın raporu. */
+export interface MonthReport {
+  year: number;
+  month: number;
+  account: MonthAccount;
+  income: number;
+  expense: number;
+  net: number;
+  /** Ay sonundaki değerler. */
+  population: number;
+  happiness: number | null;
+  employed: number;
+  workforce: number;
+  money: number;
+}
+
+/** Günlük örnek (grafikler için). */
+export interface DaySample {
+  /** Günün başladığı oyun dakikası. */
+  t: number;
+  population: number;
+  capacity: number;
+  households: number;
+  happiness: number | null;
+  workforce: number;
+  employed: number;
+  jobs: number;
+  money: number;
+  powerCapacity: number;
+  powerUse: number;
+  powerDemand: number;
+  waterCapacity: number;
+  waterUse: number;
+  waterDemand: number;
+  stored: number;
+  arrivals: number;
+  departures: number;
+}
+
+/** Bir faktörün şehir ortalaması: değer 0–100, kaç kişiye uygulandığı ve ağırlığı. */
+export interface FactorSummary {
+  factor: HappinessFactor;
+  value: number;
+  people: number;
+  weight: number;
+}
+
+/** Ağ özetleri. */
+export interface NetworkTotals {
+  /** Çalışan üreticilerin toplam kapasitesi. */
+  capacity: number;
+  /** Karşılanan tüketim. */
+  use: number;
+  /** Bağlı olsun olmasın bütün talep. */
+  demand: number;
+  /** Ağa bağlı tüketicilerin talebi. */
+  connectedDemand: number;
+  /** Kullanılabilir (boşta) kapasite. */
+  available: number;
+  /** Talebi olup hiçbir üreticiye bağlı olmayan yapı. */
+  unconnected: number;
+  /** Bağlı olduğu hâlde beslenemeyen yapı (yetersiz üretim). */
+  unserved: number;
+  /** İhtiyacı olup karşılanmayan yapıların toplamı (bağlı değil + yetersiz). */
+  without: number;
+  producers: number;
+  consumers: number;
+  networks: number;
+}
+
+export interface WaterTotals extends NetworkTotals {
+  stored: number;
+  storageCapacity: number;
+}
+
+export interface ServiceTotals {
+  type: ServiceType;
+  buildings: number;
+  capacity: number;
+  load: number;
+  /** Bu hizmete ihtiyacı olan nüfus. */
+  needed: number;
+  /** Erişimi yeterli (≥ %50) olan ihtiyaç sahibi nüfus. */
+  covered: number;
+}
+
+/** Şehrin anlık özeti (her saat ve ağ değişince güncellenir). */
+export interface CityTotals {
+  population: number;
+  households: number;
+  capacity: number;
+  vacant: number;
+  emptyHomes: number;
+  homes: number;
+  settled: number;
+  occupancy: number;
+  arrivalsToday: number;
+  departuresToday: number;
+  arrivals30: number;
+  departures30: number;
+  workforce: number;
+  employed: number;
+  unemployed: number;
+  unemploymentRate: number;
+  jobs: number;
+  jobsFilled: number;
+  /** Çalışan yapılardaki boş iş. */
+  openJobs: number;
+  understaffed: number;
+  happiness: number | null;
+  /** Hanelerin yöneldiği mutluluk (şu anki koşullar sürerse); eğilimi gösterir. */
+  happinessTarget: number | null;
+  attraction: number;
+  attractionParts: { happiness: number; jobs: number; tax: number };
+  factors: FactorSummary[];
+  power: NetworkTotals;
+  water: WaterTotals;
+  services: ServiceTotals[];
+  kinds: Record<HouseholdKind, number>;
+  education: Record<EducationLevel, number>;
+  ageGroups: { kids: number; teens: number; students: number; adults: number; seniors: number };
+  inactive: number;
+}

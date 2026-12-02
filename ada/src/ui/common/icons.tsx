@@ -201,6 +201,95 @@ const PATHS = {
       <path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16" />
     </>
   ),
+  pause: <path d="M8.5 5v14M15.5 5v14" />,
+  bolt: <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z" />,
+  drop: <path d="M12 3.5c-3.2 4.3-6 7.6-6 10.9a6 6 0 0012 0c0-3.3-2.8-6.6-6-10.9z" />,
+  people: (
+    <>
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" />
+      <circle cx="17" cy="9" r="2.4" />
+      <path d="M15.6 14.4c2.6-.4 4.4 1.3 4.9 4.6" />
+    </>
+  ),
+  smile: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M8.3 14c.9 1.4 2.2 2.1 3.7 2.1s2.8-.7 3.7-2.1" />
+      <path d="M9.2 9.6h.01M14.8 9.6h.01" />
+    </>
+  ),
+  chart: (
+    <>
+      <path d="M4 4v16h16" />
+      <path d="M8 16v-4M12 16V8.5M16 16v-6" />
+    </>
+  ),
+  layers: (
+    <>
+      <path d="M12 3.8l8.5 4.6L12 13 3.5 8.4z" />
+      <path d="M3.5 12.4L12 17l8.5-4.6" />
+      <path d="M3.5 16.2L12 20.8l8.5-4.6" />
+    </>
+  ),
+  pylon: (
+    <>
+      <path d="M12 3v18" />
+      <path d="M8 21l4-18 4 18" />
+      <path d="M5.5 7.5h13M7 12h10" />
+      <path d="M5.5 7.5v1.5M18.5 7.5v1.5" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </>
+  ),
+  briefcase: (
+    <>
+      <path d="M4 8h16v11H4z" />
+      <path d="M9 8V5.5h6V8" />
+      <path d="M4 13h16" />
+    </>
+  ),
+  heart: <path d="M12 19.5s-7-4.3-7-9.3A3.8 3.8 0 0112 8a3.8 3.8 0 017 2.2c0 5-7 9.3-7 9.3z" />,
+  shield: <path d="M12 3.5l7 2.8v5.4c0 4.3-3 7.4-7 8.8-4-1.4-7-4.5-7-8.8V6.3z" />,
+  flame: <path d="M12 21c3.6 0 6-2.4 6-5.7 0-3.6-2.8-5.6-3.6-9.8-1.9 1.4-3 3.4-3.1 5.3C10.4 9.5 9.6 8.6 9 7.8 7.6 9.6 6 11.9 6 15.3 6 18.6 8.4 21 12 21z" />,
+  school: (
+    <>
+      <path d="M3 9l9-4.5L21 9l-9 4.5z" />
+      <path d="M7 11v4.5c1.2 1.3 3 2 5 2s3.8-.7 5-2V11" />
+      <path d="M21 9v5" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 4l9 15.5H3z" />
+      <path d="M12 10v4M12 17h.01" />
+    </>
+  ),
+  arrowUp: <path d="M12 19V5M6 11l6-6 6 6" />,
+  arrowDown: <path d="M12 5v14M6 13l6 6 6-6" />,
+  percent: (
+    <>
+      <path d="M18.5 5.5l-13 13" />
+      <circle cx="7" cy="7" r="2.3" />
+      <circle cx="17" cy="17" r="2.3" />
+    </>
+  ),
+  tank: (
+    <>
+      <path d="M7 5.5h10v7a5 3 0 01-10 0z" />
+      <path d="M9 15.5L8 21M15 15.5l1 5.5M12 16v5" />
+    </>
+  ),
+  calendar: (
+    <>
+      <path d="M4 6h16v14H4z" />
+      <path d="M4 10.5h16M8.5 3.5V7M15.5 3.5V7" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

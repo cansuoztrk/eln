@@ -1,4 +1,7 @@
-/** Oyun dengesi sabitleri: tek yerden ayarlanır (Aşama 5'te ince ayar). */
+/**
+ * İnşaat dengesi: yapım bedelleri ve iadeler tek yerden ayarlanır. Şehir simülasyonunun
+ * (vergi, ücret, mutluluk, göç) sabitleri `sim/balance.ts` içindedir.
+ */
 
 export type DifficultyId = "relaxed" | "balanced" | "hard" | "creative";
 
@@ -43,7 +46,11 @@ export const DIFFICULTIES: Record<DifficultyId, Difficulty> = {
 
 export const BALANCE = {
   roadPerTile: 400,
-  roadUpkeepPerTile: 8,
+  /** Elektrik hattı (direk + kablo) ve su borusu, kare başına yapım bedeli. */
+  powerLinePerTile: 150,
+  pipePerTile: 180,
+  /** Hat/boru kaldırılınca iade oranı. */
+  networkRefund: 0.5,
   /** Yıkımda iade oranı (inşaat + yükseltmeler). */
   demolishRefund: 0.5,
   roadRefund: 0.5,

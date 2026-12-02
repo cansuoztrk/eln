@@ -1,9 +1,24 @@
-export type TransactionKind = "build" | "upgrade" | "demolish" | "road" | "terrain" | "region";
+export type TransactionKind =
+  | "build"
+  | "upgrade"
+  | "demolish"
+  | "road"
+  | "network"
+  | "terrain"
+  | "region"
+  // Ay sonu kayıtları (şehir simülasyonu):
+  | "tax"
+  | "operating"
+  | "upkeep"
+  | "utility"
+  | "service";
 
 export interface Transaction {
   id: number;
-  /** Gerçek zaman damgası (ms). Oyun içi takvim Aşama 2'de gelecek. */
+  /** Gerçek zaman damgası (ms). */
   at: number;
+  /** Oyun içi zaman (01.01.2026'dan bu yana oyun dakikası). Aşama 1 kayıtlarında yoktur. */
+  gameTime?: number;
   amount: number;
   label: string;
   kind: TransactionKind;
@@ -16,18 +31,30 @@ export interface EconomyState {
   spent: number;
   refunded: number;
   nextTxId: number;
+  /** Aşama 2 (yoksa 0). */
+  income?: number;
+  expense?: number;
 }
 
 const LEDGER_LIMIT = 80;
 
-/** Bütçe: yalnızca gerçekten yapılan işlemlerle değişir. */
+/**
+ * Bütçe: yalnızca gerçekten yapılan işlemlerle değişir. İnşaat harcaması parayı aşamaz;
+ * ay sonu kayıtları (`settle`) ise bütçeyi eksiye düşürebilir: kent borçlanır ama hiçbir
+ * yapı kendiliğinden silinmez.
+ */
 export class Economy {
   money: number;
   unlimited: boolean;
   ledger: Transaction[] = [];
   spent = 0;
   refunded = 0;
+  /** Ay sonu kayıtlarının toplam geliri ve gideri. */
+  income = 0;
+  expense = 0;
   private nextTxId = 1;
+  /** Oyun saati (kayıtlara oyun içi tarih yazmak için). */
+  clock: (() => number) | null = null;
 
   constructor(money: number, unlimited: boolean) {
     this.money = money;
@@ -55,8 +82,22 @@ export class Economy {
     this.record(amount, label, kind);
   }
 
+  /**
+   * Ay sonu kaydı: gelir (+) ya da gider (−). Para eksiye düşebilir. Sınırsız modda
+   * kayıt tutulur ama bütçe değişmez.
+   */
+  settle(amount: number, label: string, kind: TransactionKind): void {
+    if (!Number.isFinite(amount) || amount === 0) return;
+    if (!this.unlimited) this.money += amount;
+    if (amount > 0) this.income += amount;
+    else this.expense -= amount;
+    this.record(amount, label, kind);
+  }
+
   private record(amount: number, label: string, kind: TransactionKind): void {
-    this.ledger.unshift({ id: this.nextTxId++, at: Date.now(), amount, label, kind });
+    const t: Transaction = { id: this.nextTxId++, at: Date.now(), amount, label, kind };
+    if (this.clock) t.gameTime = this.clock();
+    this.ledger.unshift(t);
     if (this.ledger.length > LEDGER_LIMIT) this.ledger.length = LEDGER_LIMIT;
   }
 
@@ -68,6 +109,8 @@ export class Economy {
       spent: this.spent,
       refunded: this.refunded,
       nextTxId: this.nextTxId,
+      income: this.income,
+      expense: this.expense,
     };
   }
 
@@ -77,6 +120,8 @@ export class Economy {
     e.spent = s.spent;
     e.refunded = s.refunded;
     e.nextTxId = s.nextTxId;
+    e.income = s.income ?? 0;
+    e.expense = s.expense ?? 0;
     return e;
   }
 }

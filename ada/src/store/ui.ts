@@ -1,15 +1,41 @@
 import { create } from "zustand";
-import type { CategoryId } from "../game/catalog/buildings";
+import type { CategoryId, ServiceType } from "../game/catalog/buildings";
 import type { Rotation } from "../game/core/math";
 import type { Transaction } from "../game/economy/economy";
 import type { TerrainOp } from "../game/rules/terrainTools";
+import type { NetworkKind } from "../game/sim/networks";
+import type { InfoLayerId, LegendItem } from "../game/sim/overlays";
+import type { CityTotals, DaySample, MonthAccount, MonthReport } from "../game/sim/state";
+import type { Speed } from "../game/sim/TimeSystem";
 import { Terrain, type TerrainId, type TreeKindId } from "../game/world/terrain";
 import type { SaveSummary } from "../persistence/db";
 import { loadSettings, type Settings } from "../persistence/settings";
 
 export type Screen = "menu" | "game";
-export type ToolId = "select" | "build" | "road" | "bulldoze" | "terrain" | "regions";
-export type DialogId = "newGame" | "saves" | "settings" | "help" | "gameMenu" | "exitConfirm" | "saveCopy";
+export type ToolId = "select" | "build" | "road" | "network" | "bulldoze" | "terrain" | "regions";
+export type DialogId = "newGame" | "saves" | "settings" | "help" | "gameMenu" | "exitConfirm" | "saveCopy" | "stats";
+/** Üst çubuktan açılan özet paneller. */
+export type PanelId = "economy" | "city" | "infra";
+export type StatsTab = "general" | "economy" | "energy" | "water" | "services" | "population";
+
+/** Şehir simülasyonunun arayüze yansıyan özeti (her oyun saatinde ve şebeke değişince). */
+export interface SimSnapshot {
+  version: number;
+  totals: CityTotals;
+  taxes: { residential: number; commercial: number };
+  estimate: { soFar: MonthAccount; projected: MonthAccount; rates: MonthAccount };
+  /** Kapanmış aylar (eskiden yeniye). */
+  reports: readonly MonthReport[];
+  /** Günlük örnekler (eskiden yeniye). */
+  samples: readonly DaySample[];
+}
+
+/** Açık bilgi katmanının lejantı. */
+export interface LayerLegend {
+  id: InfoLayerId;
+  items: LegendItem[];
+  note: string;
+}
 
 export interface Toast {
   id: number;
@@ -99,6 +125,23 @@ export interface UIState {
   toasts: Toast[];
   showMinimap: boolean;
   touchUI: boolean;
+
+  // ── Şehir simülasyonu ──
+  sim: SimSnapshot | null;
+  /** Oyun saati (01.01.2026'dan bu yana oyun dakikası). */
+  clock: number;
+  speed: Speed;
+  /** Bir pencere açıkken zaman kendiliğinden durur (hız ayarı değişmez). */
+  autoPaused: boolean;
+  layer: InfoLayerId;
+  layerService: ServiceType;
+  legend: LayerLegend | null;
+  networkKind: NetworkKind;
+  networkRemove: boolean;
+  panel: PanelId | null;
+  /** Bilgi katmanı seçim menüsü açık mı. */
+  layerMenu: boolean;
+  statsTab: StatsTab;
 }
 
 function detectTouch(): boolean {
@@ -145,6 +188,18 @@ export const useUI = create<UIState>(() => ({
   toasts: [],
   showMinimap: typeof window === "undefined" ? true : window.innerWidth > 720,
   touchUI: detectTouch(),
+  sim: null,
+  clock: 0,
+  speed: 1,
+  autoPaused: false,
+  layer: "none",
+  layerService: "health",
+  legend: null,
+  networkKind: "power",
+  networkRemove: false,
+  panel: null,
+  layerMenu: false,
+  statsTab: "general",
 }));
 
 // ───────────── Küçük yardımcı eylemler ─────────────

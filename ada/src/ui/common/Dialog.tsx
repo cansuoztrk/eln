@@ -36,7 +36,11 @@ export function Dialog({
       <div ref={ref} className={`dialog${wide ? " dialog-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={`dlg-${id}`}>
         <header className="dialog-head">
           <div>
-            {eyebrow && <div className="eyebrow">{eyebrow}</div>}
+            {eyebrow && (
+              <div className="eyebrow" lang="en">
+                {eyebrow}
+              </div>
+            )}
             <h2 id={`dlg-${id}`}>{title}</h2>
           </div>
           <button type="button" className="icon-btn dialog-close" onClick={close} aria-label="Kapat" title="Kapat (Esc)">

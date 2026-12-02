@@ -7,6 +7,7 @@ const TOOLS: { id: ToolId | "buildMenu"; icon: IconName; label: string; key: str
   { id: "select", icon: "cursor", label: "Seç", key: "V" },
   { id: "buildMenu", icon: "build", label: "İnşa", key: "B" },
   { id: "road", icon: "road", label: "Yol", key: "Y" },
+  { id: "network", icon: "pylon", label: "Şebeke", key: "N" },
   { id: "bulldoze", icon: "bulldoze", label: "Yık", key: "X" },
   { id: "terrain", icon: "terrain", label: "Arazi", key: "T" },
   { id: "regions", icon: "islands", label: "Adalar", key: "I" },

@@ -1,7 +1,7 @@
 {
   "name": "ada-yasayan-takimadalar",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "ADA — Yaşayan Takımadalar: tarayıcıda çalışan ada ve şehir kurma oyunu",
   "scripts": {
@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "playwright test --trace off",
+    "bench": "vitest run tests/perf.test.ts --mode bench --silent=false",
     "check": "npm run typecheck && npm run lint && npm run test"
   },
   "dependencies": {

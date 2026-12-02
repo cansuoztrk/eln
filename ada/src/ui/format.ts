@@ -31,32 +31,42 @@ export function formatPlayTime(sec: number): string {
   return `${h} sa ${m % 60} dk`;
 }
 
+/**
+ * Panellerde gösterilen katalog değerleri: yalnızca simülasyonun gerçekten kullandıkları.
+ * Katalogdaki ziyaretçi, öğrenci ve hasta sayılarını henüz hiçbir sistem kullanmadığı için
+ * gösterilmez (veri, Aşama 3'teki yolculuklar için katalogda durur); okulun ve hastanenin
+ * gerçek sınırı hizmet kapasitesidir.
+ */
+export const SHOWN_STATS = ["residents", "jobs", "serviceCapacity", "serviceRadius", "power", "water", "waterStorage"] as const satisfies readonly (keyof Stats)[];
+export type ShownStat = (typeof SHOWN_STATS)[number];
+
 export interface StatLine {
-  key: keyof Stats;
+  key: ShownStat;
   label: string;
   value: string;
   tone: "plus" | "minus" | "neutral";
 }
 
-const STAT_META: Record<keyof Stats, { label: string; unit: string; signed?: boolean }> = {
+const STAT_META: Record<ShownStat, { label: string; unit: string; signed?: boolean }> = {
   residents: { label: "Konut kapasitesi", unit: "kişi" },
   jobs: { label: "İş yeri", unit: "kişi" },
-  visitors: { label: "Ziyaretçi kapasitesi", unit: "kişi/gün" },
-  students: { label: "Öğrenci kapasitesi", unit: "öğrenci" },
-  patients: { label: "Hasta kapasitesi", unit: "yatak" },
-  serviceRadius: { label: "Hizmet yarıçapı", unit: "kare" },
+  serviceRadius: { label: "Hizmet alanı (yarıçap)", unit: "kare" },
+  serviceCapacity: { label: "Hizmet kapasitesi", unit: "kişi" },
   power: { label: "Elektrik", unit: "kW", signed: true },
   water: { label: "Su", unit: "m³/gün", signed: true },
+  waterStorage: { label: "Su deposu", unit: "m³" },
 };
 
-const ORDER: (keyof Stats)[] = ["residents", "jobs", "visitors", "students", "patients", "serviceRadius", "power", "water"];
-
-/** Katalog değerlerini okunur satırlara çevirir (yalnızca tanımlı olanlar). */
-export function statLines(stats: Stats): StatLine[] {
+/**
+ * Katalog değerlerini okunur satırlara çevirir (yalnızca tanımlı olanlar). Hizmet yarıçapı
+ * ve kapasitesi yalnızca gerçekten bir hizmet veren yapılarda gösterilir (`hasService`).
+ */
+export function statLines(stats: Stats, hasService = true): StatLine[] {
   const out: StatLine[] = [];
-  for (const key of ORDER) {
+  for (const key of SHOWN_STATS) {
     const v = stats[key];
     if (v === undefined || v === 0) continue;
+    if (!hasService && (key === "serviceRadius" || key === "serviceCapacity")) continue;
     const meta = STAT_META[key];
     const num = formatNumber(Math.abs(v), 1);
     const value = meta.signed ? `${v > 0 ? "+" : "−"}${num} ${meta.unit}` : `${num} ${meta.unit}`;

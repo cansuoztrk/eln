@@ -59,6 +59,10 @@ export class World {
   treeCount: Uint8Array;
   treeKind: Uint8Array;
   road: Uint8Array;
+  /** Elektrik hattı (1: bu karede direk ve hat var). */
+  power: Uint8Array;
+  /** Su borusu (1: bu karenin altında boru var). */
+  pipes: Uint8Array;
   region: Uint8Array;
   occupant: Uint32Array;
   /** Köşe kilidi: bir yapının ya da yolun köşesi olan noktalar arazi araçlarıyla değiştirilemez. */
@@ -80,6 +84,8 @@ export class World {
     this.treeCount = new Uint8Array(width * height);
     this.treeKind = new Uint8Array(width * height);
     this.road = new Uint8Array(width * height);
+    this.power = new Uint8Array(width * height);
+    this.pipes = new Uint8Array(width * height);
     this.region = new Uint8Array(width * height);
     this.occupant = new Uint32Array(width * height);
     this.vertexLock = new Uint16Array(this.vw * this.vh);
@@ -181,6 +187,19 @@ export class World {
 
   hasRoad(x: number, z: number): boolean {
     return this.inBounds(x, z) && this.road[this.idx(x, z)] !== 0;
+  }
+
+  hasPower(x: number, z: number): boolean {
+    return this.inBounds(x, z) && this.power[this.idx(x, z)] !== 0;
+  }
+
+  hasPipe(x: number, z: number): boolean {
+    return this.inBounds(x, z) && this.pipes[this.idx(x, z)] !== 0;
+  }
+
+  /** Bir yapının kapladığı alanın merkezi (dünya koordinatı). */
+  centerOf(b: Building): { x: number; z: number } {
+    return { x: b.x + b.w / 2, z: b.z + b.d / 2 };
   }
 
   /** Yol bağlantı maskesi: 1 = kuzey (−z), 2 = doğu (+x), 4 = güney (+z), 8 = batı (−x). */

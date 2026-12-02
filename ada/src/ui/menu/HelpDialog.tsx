@@ -1,4 +1,6 @@
 import { BUILDINGS, CATEGORIES, maxLevel } from "../../game/catalog/buildings";
+import { FACTORS } from "../../game/sim/HappinessSystem";
+import { INFO_LAYERS } from "../../game/sim/overlays";
 import { MAP_SIZES } from "../../game/world/generator";
 import { BIOME_NAMES } from "../../game/world/terrain";
 import { closeDialog } from "../../store/ui";
@@ -6,11 +8,11 @@ import { Dialog } from "../common/Dialog";
 
 const MOUSE: [string, string][] = [
   ["Sol tık", "Seç · yerleştir · uygula"],
-  ["Sol sürükle", "Kamerayı kaydır (yol ve arazi araçlarında çizer)"],
+  ["Sol sürükle", "Kamerayı kaydır (yol, şebeke ve arazi araçlarında çizer)"],
   ["Sağ tık", "Aracı bırak, seçime dön"],
   ["Sağ ya da orta sürükle", "Her araçta kamerayı kaydır"],
   ["Tekerlek", "İmlecin olduğu yere yakınlaş / uzaklaş"],
-  ["Shift + sürükle (yol)", "Yolu kaldır"],
+  ["Shift + sürükle (yol, şebeke)", "Yolu, hattı ya da boruyu kaldır"],
 ];
 
 const KEYS: [string, string][] = [
@@ -18,8 +20,11 @@ const KEYS: [string, string][] = [
   ["Q / E", "Kamerayı 90° döndür"],
   ["+ / −", "Yakınlaş / uzaklaş"],
   ["R", "Yerleştirilen yapıyı döndür"],
+  ["Boşluk", "Zamanı duraklat / sürdür"],
+  ["Shift + 1 · 2 · 3", "Oyun hızı 1× · 2× · 3× (Shift + 0 duraklatır)"],
   ["B · 1–6", "İnşa menüsü · kategoriler"],
-  ["V · Y · X · T · I", "Seç · Yol · Yık · Arazi · Adalar"],
+  ["V · Y · N · X · T · I", "Seç · Yol · Şebeke · Yık · Arazi · Adalar"],
+  ["L · C", "Bilgi katmanları arasında geç · şehir istatistikleri"],
   ["Esc", "İptal · pencereyi kapat · oyun menüsü"],
   ["Delete", "Seçili yapıyı yık (ikinci basışta)"],
   ["F · Home", "Seçili yapıya git · başlangıç adasına dön"],
@@ -28,7 +33,7 @@ const KEYS: [string, string][] = [
 ];
 
 const TOUCH: [string, string][] = [
-  ["Tek parmak sürükle", "Kaydır (yol ve arazi araçlarında çizer)"],
+  ["Tek parmak sürükle", "Kaydır (yol, şebeke ve arazi araçlarında çizer)"],
   ["İki parmak", "Kıstırarak yakınlaş, birlikte sürükleyerek kaydır"],
   ["Dokun", "Seç · yapı yerini belirle, sonra \"Kur\" ile onayla"],
   ["Sağ alttaki düğmeler", "Döndür, yakınlaş, başlangıca dön"],
@@ -42,15 +47,19 @@ const DONE = [
   "İzometrik 3B görünüm: kaydırma, yakınlaşma, 90° döndürme, mini harita",
   `${CATEGORIES.length} kategoride ${BUILDINGS.length} yapı, her biri kendi modeliyle; ${UPGRADABLE} tanesi yükseltilebilir`,
   "Yol çizme ve kaldırma, arazi düzenleme, yeni ada oluşturma, ada keşfi",
-  "Bütçe: her harcama ve iade gerçek işlemlerden; son işlemler listesi",
+  "Zaman: 1 Ocak 2026'dan başlayan takvim, duraklatma ve üç hız, ayarlanabilir gün uzunluğu",
+  "Nüfus: elektriği ve suyu olan konutlara hane hane taşınma, iş, eğitim, yaş grupları",
+  `Mutluluk: ${FACTORS.length} etkenden, yavaş değişen ve nedeni açıklanan; mutsuz haneler zamanla ayrılır`,
+  "Ekonomi: konut ve ticari vergi, bakım ve üretim giderleri, ay sonu hesabı, tahmin ve raporlar",
+  "Elektrik hatları ve su boruları: şebekeler, öncelikli kesinti, su kulesi deposu",
+  `Hizmet kapsamı: yarıçap, kapasite ve personelle; ${INFO_LAYERS.length} bilgi katmanı ve lejantları (${INFO_LAYERS.map((l) => l.name.toLocaleLowerCase("tr")).join(", ")})`,
+  "Şehir istatistikleri: gerçek geçmişten grafikler ve tablolar",
   "Kayıt: otomatik ve elle kayıt, kopya kaydetme, dosyaya dışa aktarma ve dosyadan içe aktarma",
 ];
 
 const LATER = [
-  "Zaman akışı, takvim ve hız denetimi (Aşama 2)",
-  "Vatandaşlar, nüfus, mutluluk, gelir ve bakım giderlerinin kesilmesi (Aşama 2)",
-  "Feribot hatları, köprüler, toplu taşıma ve araç trafiği (Aşama 3)",
-  "Hava durumu, gece-gündüz, olaylar, görevler ve sesler (Aşama 4)",
+  "Trafik, yolculuklar, feribot hatları, köprüler ve toplu taşıma (Aşama 3)",
+  "Hava durumu, gece-gündüz, afetler, olaylar, görevler ve sesler (Aşama 4)",
 ];
 
 function Table({ rows }: { rows: [string, string][] }) {
@@ -91,7 +100,7 @@ export function HelpDialog() {
           <Table rows={KEYS} />
         </section>
         <section className="help-status">
-          <h3>Bu sürümde (Aşama 1)</h3>
+          <h3>Bu sürümde (Aşama 2)</h3>
           <ul className="ticks">
             {DONE.map((t) => (
               <li key={t}>{t}</li>
@@ -104,7 +113,7 @@ export function HelpDialog() {
             ))}
           </ul>
           <p className="muted small">
-            Yapı panellerindeki konut, iş ve hizmet değerleri yapının kapasitesidir; bunları kullanan vatandaş ve ekonomi hesabı Aşama 2'de gelecek.
+            Hizmet alanı kuş uçuşu kare olarak ölçülür; yolculuk süresi değildir. Yollar şimdilik yapıların yola bağlı olup olmadığını belirler, trafik yoktur.
           </p>
         </section>
       </div>

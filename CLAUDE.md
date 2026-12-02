@@ -103,6 +103,11 @@ Kurallar:
 
 Önemli kararlar buraya tarihle eklenir (en yeni üstte).
 
+- **2026-12-02 — ADA Aşama 2 (yaşayan şehir) ve kendi çalışma notları.** Oyuna zaman, nüfus, istihdam, mutluluk,
+  ekonomi, elektrik, su ve hizmet simülasyonu eklendi (`ada/src/game/sim`, kayıt biçimi sürüm 2; sürüm 1 kayıtları
+  açılır). ADA'ya özgü kurallar artık `ada/CLAUDE.md`'de: bu dosyadaki site kuralları oyuna uygulanmaz, oyunun
+  kuralları (kodla üretilen görseller, sahte istatistik yok, belirlenimci simülasyon) siteye uygulanmaz. Kök
+  `npm run check` yine ADA'yı denetlemez.
 - **2026-12-02 — ADA oyunu `ada/` altında ayrı bir proje.** "ADA — Yaşayan Takımadalar" (tarayıcıda izometrik
   ada/şehir kurma oyunu) sitenin parçası değildir: kendi `package.json`'ı olan bir Vite + React + three.js projesidir,
   siteyle kod ya da bağımlılık paylaşmaz. Kökteki `tsconfig.json` ve ESLint onu yok sayar; kök `npm run check` onu

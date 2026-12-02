@@ -1,4 +1,5 @@
 import type { Resolution, ShadowQuality } from "../engine/Engine";
+import { TIME } from "../game/sim/balance";
 
 /** Oyuncunun tercihleri: bu cihazda (localStorage) saklanır, kayıtlardan bağımsızdır. */
 export interface Settings {
@@ -13,9 +14,14 @@ export interface Settings {
   autoRotate: boolean;
   /** Fare tekerleğinin yönünü ters çevir. */
   invertWheel: boolean;
+  /** 1× hızda bir oyun gününün gerçek süresi (saniye). */
+  daySeconds: DaySeconds;
 }
 
+export type DaySeconds = (typeof TIME.daySecondsChoices)[number];
+
 export const AUTOSAVE_CHOICES: readonly Settings["autosaveMinutes"][] = [0, 1, 2, 5, 10];
+export const DAY_SECONDS_CHOICES: readonly DaySeconds[] = TIME.daySecondsChoices;
 
 const KEY = "ada.settings.v1";
 
@@ -37,6 +43,7 @@ export function defaultSettings(): Settings {
     showGrid: true,
     autoRotate: true,
     invertWheel: false,
+    daySeconds: TIME.defaultDaySeconds as DaySeconds,
   };
 }
 
@@ -67,6 +74,7 @@ export function loadSettings(): Settings {
     showGrid: typeof r.showGrid === "boolean" ? r.showGrid : d.showGrid,
     autoRotate: typeof r.autoRotate === "boolean" ? r.autoRotate : d.autoRotate,
     invertWheel: typeof r.invertWheel === "boolean" ? r.invertWheel : d.invertWheel,
+    daySeconds: pick(r.daySeconds, DAY_SECONDS_CHOICES, d.daySeconds),
   };
 }
 
