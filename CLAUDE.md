@@ -103,6 +103,11 @@ Kurallar:
 
 Önemli kararlar buraya tarihle eklenir (en yeni üstte).
 
+- **2026-12-02 — ADA oyunu `ada/` altında ayrı bir proje.** "ADA — Yaşayan Takımadalar" (tarayıcıda izometrik
+  ada/şehir kurma oyunu) sitenin parçası değildir: kendi `package.json`'ı olan bir Vite + React + three.js projesidir,
+  siteyle kod ya da bağımlılık paylaşmaz. Kökteki `tsconfig.json` ve ESLint onu yok sayar; kök `npm run check` onu
+  denetlemez, kendi denetimi `cd ada && npm run check` (uçtan uca: `npm run build && npm run test:e2e`). Oyunun bütün
+  görselleri kodla üretilir; hazır görsel/ses/font dosyası ve dış ağ isteği yoktur. Ayrıntılar `ada/README.md`.
 - **2026-11-11 — Derleme veritabanına hiç dokunmaz; ayarlar tek kurala bağlı.** İlk Vercel derlemesi `/login`'i
   önceden üretmeye çalışırken veritabanına bağlanmaya kalktı ve hatalı `SUPABASE_URL` yüzünden çöktü. Artık istek
   API'lerinden önce veritabanına gidebilen sorgular (`spaceExists`, `previewInvite`) ilk satırda `await connection()`

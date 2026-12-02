@@ -1,0 +1,36 @@
+/** Ada adları: denizle, rüzgârla ve kıyıyla ilgili özgün Türkçe sözcükler. */
+export const ISLAND_NAMES: readonly string[] = [
+  "Lodos",
+  "Poyraz",
+  "Mercan",
+  "Martı",
+  "Fener",
+  "Yakamoz",
+  "Defne",
+  "Zeytinli",
+  "Kumsal",
+  "Kayalı",
+  "Çamlı",
+  "Nergis",
+  "Gökçe",
+  "Rüzgârlı",
+  "İnci",
+  "Sedef",
+  "Yelken",
+  "Pusula",
+  "Ayaz",
+  "Gündoğan",
+  "Karaca",
+  "Dalgakıran",
+  "Kehribar",
+  "Sakız",
+  "Ilgın",
+  "Lâcivert",
+  "Fırtına",
+  "Mehtap",
+  "Akdoğan",
+  "Kırlangıç",
+];
+
+/** Başlangıç adası için daha "ev" hissi veren adlar. */
+export const START_ISLAND_NAMES: readonly string[] = ["Liman", "Başada", "Yuva", "Ilıca", "Gün", "Umut"];

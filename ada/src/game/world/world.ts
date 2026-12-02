@@ -1,0 +1,224 @@
+import type { Rotation } from "../core/math";
+import { Terrain, type BiomeId } from "./terrain";
+
+/** Deniz seviyesi (dünya birimi). 1 kare = 1 birim. */
+export const SEA_LEVEL = 0;
+/** Bir karenin üzerine yapı kurulabilmesi için en alçak köşesinin bu değerin üstünde olması gerekir. */
+export const DRY_LAND = 0.1;
+export const MIN_HEIGHT = -7;
+export const MAX_HEIGHT = 14;
+
+export interface Region {
+  id: number;
+  name: string;
+  biome: BiomeId;
+  unlocked: boolean;
+  unlockCost: number;
+  /** Etiket ve kamera odağı için ana adanın ağırlık merkezi. */
+  cx: number;
+  cz: number;
+  isStart: boolean;
+}
+
+export interface Building {
+  id: number;
+  defId: string;
+  /** Kaplanan alanın sol-üst (en küçük) karesi. */
+  x: number;
+  z: number;
+  rot: Rotation;
+  /** Döndürülmüş alan boyutu. */
+  w: number;
+  d: number;
+  level: number;
+  baseHeight: number;
+  /** Görsel çeşitlilik tohumu: aynı türden iki bina birebir aynı görünmez. */
+  seed: number;
+  /** Bu yapıya şimdiye kadar harcanan toplam (yıkımda iade hesabı için). */
+  spent: number;
+  /** Kaçıncı inşa edilen yapı (sıralama ve bilgi paneli için). */
+  serial: number;
+}
+
+/**
+ * Takımadanın bütün durumu. Büyük ızgaralar tipli dizilerde tutulur; böylece hem
+ * hızlıdır hem de IndexedDB'ye doğrudan (kopyalanarak) yazılabilir.
+ *
+ * Koordinatlar: kare (x, z), 0 ≤ x < width. Köşe (i, j), 0 ≤ i ≤ width.
+ * Kare (x, z)'nin köşeleri: (x, z), (x+1, z), (x+1, z+1), (x, z+1).
+ */
+export class World {
+  readonly width: number;
+  readonly height: number;
+  readonly vw: number;
+  readonly vh: number;
+  seed: number;
+
+  heights: Float32Array;
+  terrain: Uint8Array;
+  treeCount: Uint8Array;
+  treeKind: Uint8Array;
+  road: Uint8Array;
+  region: Uint8Array;
+  occupant: Uint32Array;
+  /** Köşe kilidi: bir yapının ya da yolun köşesi olan noktalar arazi araçlarıyla değiştirilemez. */
+  vertexLock: Uint16Array;
+
+  regions: Region[] = [];
+  buildings = new Map<number, Building>();
+  nextBuildingId = 1;
+  buildSerial = 0;
+
+  constructor(width: number, height: number, seed: number) {
+    this.width = width;
+    this.height = height;
+    this.vw = width + 1;
+    this.vh = height + 1;
+    this.seed = seed;
+    this.heights = new Float32Array(this.vw * this.vh);
+    this.terrain = new Uint8Array(width * height).fill(Terrain.Seabed);
+    this.treeCount = new Uint8Array(width * height);
+    this.treeKind = new Uint8Array(width * height);
+    this.road = new Uint8Array(width * height);
+    this.region = new Uint8Array(width * height);
+    this.occupant = new Uint32Array(width * height);
+    this.vertexLock = new Uint16Array(this.vw * this.vh);
+  }
+
+  idx(x: number, z: number): number {
+    return z * this.width + x;
+  }
+
+  vidx(i: number, j: number): number {
+    return j * this.vw + i;
+  }
+
+  inBounds(x: number, z: number): boolean {
+    return x >= 0 && z >= 0 && x < this.width && z < this.height;
+  }
+
+  vh_(i: number, j: number): number {
+    return this.heights[j * this.vw + i];
+  }
+
+  /** Karenin dört köşe yüksekliği: [(x,z), (x+1,z), (x+1,z+1), (x,z+1)]. */
+  corners(x: number, z: number): [number, number, number, number] {
+    const vw = this.vw;
+    const h = this.heights;
+    const a = z * vw + x;
+    return [h[a], h[a + 1], h[a + vw + 1], h[a + vw]];
+  }
+
+  tileAvg(x: number, z: number): number {
+    const c = this.corners(x, z);
+    return (c[0] + c[1] + c[2] + c[3]) * 0.25;
+  }
+
+  tileMin(x: number, z: number): number {
+    const c = this.corners(x, z);
+    return Math.min(c[0], c[1], c[2], c[3]);
+  }
+
+  tileMax(x: number, z: number): number {
+    const c = this.corners(x, z);
+    return Math.max(c[0], c[1], c[2], c[3]);
+  }
+
+  tileSlope(x: number, z: number): number {
+    const c = this.corners(x, z);
+    return Math.max(c[0], c[1], c[2], c[3]) - Math.min(c[0], c[1], c[2], c[3]);
+  }
+
+  isWater(x: number, z: number): boolean {
+    return this.tileAvg(x, z) < SEA_LEVEL;
+  }
+
+  isDryLand(x: number, z: number): boolean {
+    return this.tileMin(x, z) >= DRY_LAND;
+  }
+
+  /**
+   * Kare içindeki ızgara üçgenlemesi: çizim de aynı kuralı kullanır, böylece ağaçlar
+   * ve yapılar yüzeye tam oturur. true → köşegen (x,z)–(x+1,z+1).
+   */
+  splitsMainDiagonal(x: number, z: number): boolean {
+    const c = this.corners(x, z);
+    return Math.abs(c[0] - c[2]) <= Math.abs(c[1] - c[3]);
+  }
+
+  /** Dünya koordinatında yüzey yüksekliği (çizilen üçgenlerle birebir). */
+  surfaceHeight(fx: number, fz: number): number {
+    const x = Math.min(this.width - 1, Math.max(0, Math.floor(fx)));
+    const z = Math.min(this.height - 1, Math.max(0, Math.floor(fz)));
+    const u = Math.min(1, Math.max(0, fx - x));
+    const v = Math.min(1, Math.max(0, fz - z));
+    const [h00, h10, h11, h01] = this.corners(x, z);
+    if (this.splitsMainDiagonal(x, z)) {
+      // Üçgenler: (00,10,11) ve (00,11,01)
+      if (u >= v) return h00 + (h10 - h00) * u + (h11 - h10) * v;
+      return h00 + (h11 - h01) * u + (h01 - h00) * v;
+    }
+    // Üçgenler: (00,10,01) ve (10,11,01)
+    if (u + v <= 1) return h00 + (h10 - h00) * u + (h01 - h00) * v;
+    return h11 + (h01 - h11) * (1 - u) + (h10 - h11) * (1 - v);
+  }
+
+  regionAt(x: number, z: number): Region | undefined {
+    if (!this.inBounds(x, z)) return undefined;
+    return this.regions[this.region[this.idx(x, z)]];
+  }
+
+  isUnlocked(x: number, z: number): boolean {
+    const r = this.regionAt(x, z);
+    return !!r && r.unlocked;
+  }
+
+  buildingAt(x: number, z: number): Building | undefined {
+    if (!this.inBounds(x, z)) return undefined;
+    const id = this.occupant[this.idx(x, z)];
+    return id ? this.buildings.get(id) : undefined;
+  }
+
+  hasRoad(x: number, z: number): boolean {
+    return this.inBounds(x, z) && this.road[this.idx(x, z)] !== 0;
+  }
+
+  /** Yol bağlantı maskesi: 1 = kuzey (−z), 2 = doğu (+x), 4 = güney (+z), 8 = batı (−x). */
+  roadMask(x: number, z: number): number {
+    let m = 0;
+    if (this.hasRoad(x, z - 1)) m |= 1;
+    if (this.hasRoad(x + 1, z)) m |= 2;
+    if (this.hasRoad(x, z + 1)) m |= 4;
+    if (this.hasRoad(x - 1, z)) m |= 8;
+    return m;
+  }
+
+  /** Bir karenin dört köşesinin kilit sayacını artırır/azaltır. */
+  lockTileVertices(x: number, z: number, delta: 1 | -1): void {
+    const vw = this.vw;
+    const a = z * vw + x;
+    for (const v of [a, a + 1, a + vw, a + vw + 1]) {
+      const next = this.vertexLock[v] + delta;
+      this.vertexLock[v] = next < 0 ? 0 : next;
+    }
+  }
+
+  /** Kilit sayaçlarını yapılar ve yollardan yeniden kurar (yüklemeden sonra). */
+  rebuildDerived(): void {
+    this.occupant.fill(0);
+    this.vertexLock.fill(0);
+    for (const b of this.buildings.values()) {
+      for (let z = b.z; z < b.z + b.d; z++) {
+        for (let x = b.x; x < b.x + b.w; x++) {
+          this.occupant[this.idx(x, z)] = b.id;
+          this.lockTileVertices(x, z, 1);
+        }
+      }
+    }
+    for (let z = 0; z < this.height; z++) {
+      for (let x = 0; x < this.width; x++) {
+        if (this.road[this.idx(x, z)]) this.lockTileVertices(x, z, 1);
+      }
+    }
+  }
+}

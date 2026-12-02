@@ -1,0 +1,579 @@
+import * as THREE from "three";
+import { getBuildingDef, type BuildingDef } from "../game/catalog/buildings";
+import { hashString } from "../game/core/rng";
+import type { CameraState, Game } from "../game/game";
+import { MAX_HEIGHT, SEA_LEVEL, World } from "../game/world/world";
+import { BUILD_ANIM, BuildingLayer } from "./buildings/BuildingLayer";
+import { createBuildingMaterial, createBuildingUniforms } from "./buildings/buildingMaterial";
+import { buildModel, rotatedSize, type ModelPlacement } from "./buildings/models";
+import { CameraController, ELEVATION } from "./camera";
+import { Effects } from "./effects/Effects";
+import { GhostBuilding, type GhostState } from "./overlays/GhostBuilding";
+import { TileOverlay, type OverlayTile } from "./overlays/TileOverlay";
+import { SKY } from "./palette";
+import { RoadLayer } from "./roads/RoadLayer";
+import { createSharedUniforms, type SharedUniforms } from "./shared";
+import { TerrainLayer } from "./terrain/TerrainLayer";
+import { WorldTextures } from "./textures";
+import { TreeLayer } from "./trees/TreeLayer";
+import { WaterLayer } from "./water/WaterLayer";
+
+export type ShadowQuality = "off" | "low" | "high";
+export type Resolution = "auto" | "low" | "high";
+
+export interface EngineSettings {
+  shadows: ShadowQuality;
+  resolution: Resolution;
+  reducedMotion: boolean;
+}
+
+export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
+  shadows: "high",
+  resolution: "auto",
+  reducedMotion: false,
+};
+
+export interface PickResult {
+  tile: { x: number; z: number } | null;
+  point: THREE.Vector3 | null;
+  buildingId: number | null;
+}
+
+interface Layers {
+  textures: WorldTextures;
+  terrain: TerrainLayer;
+  water: WaterLayer;
+  trees: TreeLayer;
+  roads: RoadLayer;
+  buildings: BuildingLayer;
+  ghost: GhostBuilding;
+  tiles: TileOverlay;
+  hover: TileOverlay;
+  effects: Effects;
+}
+
+const SUN_DIR = new THREE.Vector3(-0.55, 1.05, 0.62).normalize();
+
+/**
+ * Çizim motoru: sahne, ışıklar, kamera ve katmanlar. Oyun durumunu yalnızca okur;
+ * değişiklikleri oyunun yaydığı olaylardan öğrenir ve etkilenen parçaları günceller.
+ */
+export class Engine {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new CameraController();
+  readonly shared: SharedUniforms = createSharedUniforms();
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly sun: THREE.DirectionalLight;
+  private readonly canvas: HTMLCanvasElement;
+  private layers: Layers | null = null;
+  private game: Game | null = null;
+  private unsubs: (() => void)[] = [];
+  private raf = 0;
+  private last = 0;
+  private time = 0;
+  private shadowDirty = true;
+  private settings: EngineSettings = { ...DEFAULT_ENGINE_SETTINGS };
+  private readonly frameListeners = new Set<(dt: number) => void>();
+  private readonly resizeObserver: ResizeObserver;
+  private readonly pickRay = new THREE.Ray();
+  private readonly thumbCache = new Map<string, string>();
+  private disposed = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", alpha: false });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.setClearColor(SKY.background, 1);
+    this.scene.background = new THREE.Color(SKY.background);
+
+    this.hemi = new THREE.HemisphereLight(SKY.hemiSky, SKY.hemiGround, 1.55);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(SKY.sun, 2.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0004;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    if (canvas.parentElement) this.resizeObserver.observe(canvas.parentElement);
+    this.resize();
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  get world(): World | null {
+    return this.game?.world ?? null;
+  }
+
+  get elapsed(): number {
+    return this.time;
+  }
+
+  // ───────────── Ayarlar ve boyut ─────────────
+
+  applySettings(s: EngineSettings): void {
+    this.settings = { ...s };
+    const shadows = s.shadows !== "off";
+    this.sun.castShadow = shadows;
+    const size = s.shadows === "high" ? 2048 : 1024;
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.camera.reducedMotion = s.reducedMotion;
+    this.resize();
+    this.shadowDirty = true;
+  }
+
+  private pixelRatio(): number {
+    const dpr = window.devicePixelRatio || 1;
+    if (this.settings.resolution === "low") return Math.min(dpr, 1);
+    if (this.settings.resolution === "high") return Math.min(dpr, 3);
+    return Math.min(dpr, 2);
+  }
+
+  resize(): void {
+    const parent = this.canvas.parentElement;
+    const w = parent?.clientWidth || window.innerWidth;
+    const h = parent?.clientHeight || window.innerHeight;
+    this.renderer.setPixelRatio(this.pixelRatio());
+    this.renderer.setSize(w, h, false);
+    this.canvas.style.width = "100%";
+    this.canvas.style.height = "100%";
+    this.camera.setViewport(w, h);
+  }
+
+  onFrame(fn: (dt: number) => void): () => void {
+    this.frameListeners.add(fn);
+    return () => this.frameListeners.delete(fn);
+  }
+
+  // ───────────── Oyuna bağlanma ─────────────
+
+  attach(game: Game, opts: { camera?: CameraState; menu?: boolean } = {}): void {
+    this.detach();
+    this.game = game;
+    const world = game.world;
+    this.shared.uMapSize.value.set(world.width, world.height);
+    const textures = new WorldTextures(world);
+    this.shared.uLockTex.value = textures.lock;
+    const layers: Layers = {
+      textures,
+      terrain: new TerrainLayer(world, this.shared, textures),
+      water: new WaterLayer(world, this.shared, textures),
+      trees: new TreeLayer(world, this.shared),
+      roads: new RoadLayer(world, this.shared),
+      buildings: new BuildingLayer(world, this.shared),
+      ghost: new GhostBuilding(world, this.shared),
+      tiles: new TileOverlay(world, 5),
+      hover: new TileOverlay(world, 4),
+      effects: new Effects(),
+    };
+    layers.buildings.setAll(world.buildings.values());
+    this.scene.add(
+      layers.terrain.group,
+      layers.water.mesh,
+      layers.trees.group,
+      layers.roads.group,
+      layers.buildings.group,
+      layers.ghost.mesh,
+      layers.tiles.mesh,
+      layers.hover.mesh,
+      layers.effects.group,
+    );
+    this.layers = layers;
+
+    this.camera.setMapSize(world.width, world.height);
+    if (opts.camera) {
+      this.camera.setState(opts.camera);
+    } else {
+      const start = world.regions.find((r) => r.isStart) ?? world.regions[0];
+      this.camera.setState({ x: start?.cx ?? world.width / 2, z: start?.cz ?? world.height / 2, viewSize: 34, azimuth: Math.PI / 4 });
+    }
+    this.camera.orbitSpeed = opts.menu ? 0.05 : 0;
+
+    const ev = game.events;
+    this.unsubs.push(
+      ev.on("terrain", (r) => {
+        layers.terrain.updateVertexRect(r);
+        layers.textures.updateHeights(r);
+        const tr = { x0: r.x0 - 1, z0: r.z0 - 1, x1: r.x1, z1: r.z1 };
+        layers.trees.updateTileRect(tr);
+        layers.roads.updateTileRect(tr);
+        this.shadowDirty = true;
+      }),
+      ev.on("tiles", (r) => {
+        layers.terrain.updateTileRect(r);
+        layers.trees.updateTileRect(r);
+        this.shadowDirty = true;
+      }),
+      ev.on("roads", (r) => {
+        layers.roads.updateTileRect(r);
+        this.shadowDirty = true;
+      }),
+      ev.on("buildingAdded", (b) => {
+        layers.buildings.set(b, this.time);
+        layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time);
+        layers.effects.ring(b.x + b.w / 2, b.z + b.d / 2, b.baseHeight, Math.max(b.w, b.d) * 0.85, this.time, "#bff5dc");
+      }),
+      ev.on("buildingRemoved", (b) => {
+        layers.buildings.remove(b.id);
+        layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time, 1.4);
+      }),
+      ev.on("buildingChanged", (b) => {
+        layers.buildings.set(b, this.time - BUILD_ANIM * 0.45);
+        layers.effects.ring(b.x + b.w / 2, b.z + b.d / 2, b.baseHeight, Math.max(b.w, b.d) * 0.9, this.time, "#ffe39a");
+      }),
+      ev.on("region", () => {
+        layers.textures.updateLocks();
+        this.shadowDirty = true;
+      }),
+    );
+    this.shadowDirty = true;
+  }
+
+  detach(): void {
+    for (const u of this.unsubs) u();
+    this.unsubs = [];
+    const L = this.layers;
+    if (L) {
+      this.scene.remove(L.terrain.group, L.water.mesh, L.trees.group, L.roads.group, L.buildings.group, L.ghost.mesh, L.tiles.mesh, L.hover.mesh, L.effects.group);
+      L.terrain.dispose();
+      L.water.dispose();
+      L.trees.dispose();
+      L.roads.dispose();
+      L.buildings.dispose();
+      L.ghost.dispose();
+      L.tiles.dispose();
+      L.hover.dispose();
+      L.effects.dispose();
+      L.textures.dispose();
+    }
+    this.shared.uLockTex.value = null;
+    this.layers = null;
+    this.game = null;
+  }
+
+  setMenuMode(menu: boolean): void {
+    this.camera.orbitSpeed = menu ? 0.05 : 0;
+  }
+
+  // ───────────── Döngü ─────────────
+
+  private loop = (ts: number): void => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const now = ts / 1000;
+    const dt = this.last ? Math.min(0.1, Math.max(0, now - this.last)) : 1 / 60;
+    this.last = now;
+    this.time += dt;
+    this.shared.uTime.value = this.time;
+    this.camera.update(dt);
+    for (const f of this.frameListeners) f(dt);
+    const L = this.layers;
+    if (L) {
+      if (L.buildings.flush()) this.shadowDirty = true;
+      L.buildings.parts.update(this.time);
+      L.effects.update(this.time);
+      if (L.buildings.isAnimating(this.time)) this.shadowDirty = true;
+    }
+    if (this.camera.changed) {
+      this.fitShadow();
+      this.camera.changed = false;
+      this.shadowDirty = true;
+    }
+    this.renderer.shadowMap.needsUpdate = this.shadowDirty && this.sun.castShadow;
+    this.shadowDirty = false;
+    this.renderer.render(this.scene, this.camera.camera);
+  };
+
+  /** Gölge kamerasını görünen alana oturtur; titremeyi önlemek için doku hücresine hizalar. */
+  private fitShadow(): void {
+    const cam = this.sun.shadow.camera;
+    const v = this.camera.viewSize;
+    const half = Math.min(180, Math.max(v * this.camera.aspect, v / Math.sin(ELEVATION)) * 0.62 + 3);
+    const texel = (2 * half) / this.sun.shadow.mapSize.x;
+    const t = this.camera.target;
+    // Işık uzayında hizalama
+    const right = new THREE.Vector3().crossVectors(SUN_DIR, new THREE.Vector3(0, 1, 0)).normalize();
+    const up = new THREE.Vector3().crossVectors(right, SUN_DIR).normalize();
+    const r = Math.round(t.dot(right) / texel) * texel;
+    const u = Math.round(t.dot(up) / texel) * texel;
+    const f = t.dot(SUN_DIR);
+    const center = new THREE.Vector3().addScaledVector(right, r).addScaledVector(up, u).addScaledVector(SUN_DIR, f);
+    cam.left = -half;
+    cam.right = half;
+    cam.top = half;
+    cam.bottom = -half;
+    cam.near = 1;
+    cam.far = 420;
+    this.sun.position.copy(center).addScaledVector(SUN_DIR, 200);
+    this.sun.target.position.copy(center);
+    this.sun.target.updateMatrixWorld();
+    this.sun.updateMatrixWorld();
+    cam.updateProjectionMatrix();
+    this.sun.shadow.normalBias = texel * 1.6;
+  }
+
+  // ───────────── Seçme (ışın) ─────────────
+
+  private surface(x: number, z: number): number {
+    const w = this.world;
+    if (!w || x < 0 || z < 0 || x >= w.width || z >= w.height) return SEA_LEVEL;
+    return Math.max(SEA_LEVEL, w.surfaceHeight(x, z));
+  }
+
+  private intersectTerrain(ray: THREE.Ray): { point: THREE.Vector3; t: number } | null {
+    const o = ray.origin;
+    const d = ray.direction;
+    if (d.y >= -1e-4) return null;
+    let t = Math.max(0, (MAX_HEIGHT + 0.5 - o.y) / d.y);
+    let prev = t;
+    const step = 0.18;
+    for (let i = 0; i < 600; i++) {
+      const y = o.y + d.y * t;
+      const x = o.x + d.x * t;
+      const z = o.z + d.z * t;
+      if (y <= this.surface(x, z)) {
+        let a = prev;
+        let b = t;
+        for (let k = 0; k < 12; k++) {
+          const m = (a + b) / 2;
+          if (o.y + d.y * m <= this.surface(o.x + d.x * m, o.z + d.z * m)) b = m;
+          else a = m;
+        }
+        return { point: new THREE.Vector3(o.x + d.x * b, o.y + d.y * b, o.z + d.z * b), t: b };
+      }
+      prev = t;
+      t += step;
+    }
+    return null;
+  }
+
+  /** Ekran pikselinin altındaki kare ve yapı. */
+  pick(px: number, py: number, withBuildings = true): PickResult {
+    const L = this.layers;
+    const w = this.world;
+    if (!L || !w) return { tile: null, point: null, buildingId: null };
+    const ray = this.camera.rayAt(px, py, this.pickRay);
+    const hit = this.intersectTerrain(ray);
+    let buildingId: number | null = null;
+    if (withBuildings) {
+      const b = L.buildings.pick(ray);
+      if (b && (!hit || b.distance <= hit.t + 0.05)) buildingId = b.id;
+    }
+    let tile: PickResult["tile"] = null;
+    if (hit) {
+      const x = Math.floor(hit.point.x);
+      const z = Math.floor(hit.point.z);
+      if (w.inBounds(x, z)) tile = { x, z };
+    }
+    return { tile, point: hit?.point ?? null, buildingId };
+  }
+
+  /** Dünya noktasının ekrandaki yeri (CSS pikseli). */
+  project(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    const v = new THREE.Vector3(x, y, z).project(this.camera.camera);
+    return {
+      x: ((v.x + 1) / 2) * this.camera.viewportWidth,
+      y: ((1 - v.y) / 2) * this.camera.viewportHeight,
+      visible: v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1,
+    };
+  }
+
+  // ───────────── Önizlemeler ─────────────
+
+  showGhost(def: BuildingDef, p: ModelPlacement, state: GhostState): void {
+    this.layers?.ghost.show(def, p, state);
+  }
+
+  hideGhost(): void {
+    this.layers?.ghost.hide();
+  }
+
+  setToolTiles(tiles: readonly OverlayTile[]): void {
+    this.layers?.tiles.set(tiles);
+  }
+
+  setHoverTiles(tiles: readonly OverlayTile[]): void {
+    this.layers?.hover.set(tiles);
+  }
+
+  /** mode: 0 kapalı, 1 yükselt, 2 alçalt, 3 nötr, 4 tehlike. */
+  setBrush(x: number, z: number, radius: number, mode: number): void {
+    this.layers?.terrain.uniforms.uBrush.value.set(x, z, radius, mode);
+  }
+
+  setGrid(on: boolean): void {
+    if (this.layers) this.layers.terrain.uniforms.uGrid.value = on ? 1 : 0;
+  }
+
+  setCursor(x: number, z: number): void {
+    this.layers?.terrain.uniforms.uCursor.value.set(x, z);
+  }
+
+  setRegionHighlight(id: number): void {
+    if (!this.layers) return;
+    this.layers.terrain.uniforms.uRegionHi.value = id;
+    this.layers.water.setRegionHighlight(id);
+  }
+
+  setBorders(strength: number): void {
+    this.layers?.water.setBorders(strength);
+  }
+
+  setSelected(id: number): void {
+    this.layers?.buildings.setSelected(id);
+  }
+
+  setHoverBuilding(id: number): void {
+    this.layers?.buildings.setHover(id);
+  }
+
+  setDanger(id: number): void {
+    this.layers?.buildings.setDanger(id);
+  }
+
+  buildingBox(id: number): THREE.Box3 | null {
+    return this.layers?.buildings.bboxOf(id) ?? null;
+  }
+
+  // ───────────── Küçük resimler ─────────────
+
+  /**
+   * Yapı menüsü için küçük resim: modeli ayrı bir sahnede, ayrı bir hedefe çizer ve
+   * PNG adresi döndürür. Sonuç önbellekte tutulur.
+   */
+  /**
+   * Yapının küçük resmini ayrı bir sahnede çizer. Pikseller GPU'dan eşzamansız okunur;
+   * böylece ana döngü beklemez (eşzamanlı okuma kareyi durdurur).
+   */
+  async thumbnail(defId: string, size = 160): Promise<string> {
+    const cached = this.thumbCache.get(defId);
+    if (cached) return cached;
+    const def = getBuildingDef(defId);
+    const [w, d] = rotatedSize(def, 0);
+    const dummy = new World(w + 2, d + 2, 0);
+    dummy.heights.fill(0.3);
+    const shared = createSharedUniforms();
+    shared.uTime.value = 1000;
+    shared.uCloudAmt.value = 0;
+    shared.uMapSize.value.set(1e5, 1e5);
+    const own = createBuildingUniforms();
+    const mat = createBuildingMaterial(shared, own);
+    const model = buildModel(def, { x: 1, z: 1, rot: 0, level: 1, seed: hashString(def.id), baseHeight: 0.3 }, dummy);
+    const g = model.toGeometry();
+    const n = model.vertexCount;
+    g.setAttribute("aBid", new THREE.Float32BufferAttribute(new Float32Array(n).fill(-1), 1));
+    const bld = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) bld[i * 2] = -1000;
+    g.setAttribute("aBuild", new THREE.Float32BufferAttribute(bld, 2));
+    const mesh = new THREE.Mesh(g, mat);
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    scene.add(new THREE.HemisphereLight(SKY.hemiSky, SKY.hemiGround, 1.7));
+    const sun = new THREE.DirectionalLight(SKY.sun, 2.1);
+    sun.position.copy(SUN_DIR).multiplyScalar(50);
+    scene.add(sun);
+    // Kamera: modelin kutusuna sığdır
+    const box = model.bbox.clone();
+    const center = box.getCenter(new THREE.Vector3());
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+    const az = Math.PI / 4;
+    const el = THREE.MathUtils.degToRad(32);
+    cam.position.set(center.x + Math.sin(az) * Math.cos(el) * 60, center.y + Math.sin(el) * 60, center.z + Math.cos(az) * Math.cos(el) * 60);
+    cam.lookAt(center);
+    cam.updateMatrixWorld();
+    const inv = cam.matrixWorldInverse;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const p = new THREE.Vector3();
+    for (let i = 0; i < 8; i++) {
+      p.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(inv);
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+    const half = Math.max(maxX - minX, maxY - minY) / 2 * 1.06;
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    cam.left = cx - half;
+    cam.right = cx + half;
+    cam.top = cy + half;
+    cam.bottom = cy - half;
+    cam.updateProjectionMatrix();
+
+    const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevClear = this.renderer.getClearColor(new THREE.Color());
+    const prevAlpha = this.renderer.getClearAlpha();
+    const prevShadow = this.renderer.shadowMap.enabled;
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.setRenderTarget(rt);
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.clear();
+    this.renderer.render(scene, cam);
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.setClearColor(prevClear, prevAlpha);
+    this.renderer.shadowMap.enabled = prevShadow;
+    g.dispose();
+    mat.dispose();
+    const px = new Uint8Array(size * size * 4);
+    try {
+      await this.renderer.readRenderTargetPixelsAsync(rt, 0, 0, size, size, px);
+    } finally {
+      rt.dispose();
+    }
+    if (this.disposed) return "";
+
+    // Doğrusal → sRGB ve dikey çevirme
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    const img = ctx.createImageData(size, size);
+    const toSrgb = (c: number) => {
+      const v = c / 255;
+      const s = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+      return Math.round(Math.min(1, Math.max(0, s)) * 255);
+    };
+    const lut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) lut[i] = toSrgb(i);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const si = ((size - 1 - y) * size + x) * 4;
+        const di = (y * size + x) * 4;
+        const a = px[si + 3];
+        // Kenar piksellerinde renk alfa ile çarpılmış gelir (MSAA); önce geri böl.
+        const k = a > 0 && a < 255 ? 255 / a : 1;
+        img.data[di] = lut[Math.min(255, Math.round(px[si] * k))];
+        img.data[di + 1] = lut[Math.min(255, Math.round(px[si + 1] * k))];
+        img.data[di + 2] = lut[Math.min(255, Math.round(px[si + 2] * k))];
+        img.data[di + 3] = a;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const url = canvas.toDataURL("image/png");
+    this.thumbCache.set(defId, url);
+    this.shadowDirty = true;
+    return url;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.resizeObserver.disconnect();
+    this.detach();
+    this.renderer.dispose();
+  }
+}

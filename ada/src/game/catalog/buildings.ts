@@ -1,0 +1,602 @@
+/**
+ * Yapı kataloğu: her yapının maliyeti, bakımı, kapasitesi ve yerleşim kuralı.
+ *
+ * Kapasite alanları (sakin, iş, ziyaretçi, öğrenci, hasta, hizmet alanı, elektrik, su)
+ * yapının tanımıdır; vatandaş ve hizmet simülasyonu (Aşama 2) bu değerleri kullanacak.
+ * Birimler: elektrik kW (+ üretir, − tüketir), su m³/gün (+ üretir, − tüketir),
+ * bakım ₺/ay, hizmet alanı kare yarıçapı.
+ */
+
+export type CategoryId = "residential" | "commercial" | "public" | "transport" | "social" | "energy";
+
+export interface Category {
+  id: CategoryId;
+  name: string;
+  eyebrow: string;
+  color: string;
+}
+
+export const CATEGORIES: readonly Category[] = [
+  { id: "residential", name: "Konut", eyebrow: "Homes", color: "#7fd1ae" },
+  { id: "commercial", name: "Ticaret", eyebrow: "Trade", color: "#f4c15d" },
+  { id: "public", name: "Kamu", eyebrow: "Civic", color: "#79aef2" },
+  { id: "transport", name: "Ulaşım", eyebrow: "Transit", color: "#c9c3b8" },
+  { id: "social", name: "Sosyal", eyebrow: "Leisure", color: "#f29bb8" },
+  { id: "energy", name: "Enerji ve altyapı", eyebrow: "Utilities", color: "#a9dc6b" },
+];
+
+export type PlacementKind = "land" | "coast" | "beach" | "nearWater" | "roadside";
+
+export interface Stats {
+  residents?: number;
+  jobs?: number;
+  visitors?: number;
+  students?: number;
+  patients?: number;
+  serviceRadius?: number;
+  power?: number;
+  water?: number;
+}
+
+export interface UpgradeDef {
+  name: string;
+  description: string;
+  cost: number;
+  upkeepDelta: number;
+  stats: Stats;
+}
+
+export interface BuildingDef {
+  id: string;
+  name: string;
+  category: CategoryId;
+  description: string;
+  /** [genişlik (x), derinlik (z)] — döndürme 0'da ön cephe +z yönüne bakar. */
+  size: readonly [number, number];
+  cost: number;
+  upkeep: number;
+  stats: Stats;
+  placement: PlacementKind;
+  /** Düzleştirilebilecek en büyük yükseklik farkı (dünya birimi). */
+  maxFlatten: number;
+  upgrades: UpgradeDef[];
+}
+
+const def = (d: Omit<BuildingDef, "maxFlatten" | "upgrades" | "placement"> & Partial<BuildingDef>): BuildingDef => ({
+  placement: "land",
+  maxFlatten: d.size[0] * d.size[1] <= 1 ? 0.8 : 1.0,
+  upgrades: [],
+  ...d,
+});
+
+export const BUILDINGS: readonly BuildingDef[] = [
+  // ───────────── KONUT ─────────────
+  def({
+    id: "house",
+    name: "Küçük ev",
+    category: "residential",
+    description: "Bahçeli, kiremit çatılı müstakil ev. Adanın ilk sakinleri için.",
+    size: [1, 1],
+    cost: 6_000,
+    upkeep: 120,
+    stats: { residents: 4, power: -5, water: -1.2 },
+    upgrades: [
+      { name: "Yan ek bina", description: "Bir oda ve kapalı veranda eklenir.", cost: 4_000, upkeepDelta: 40, stats: { residents: 2 } },
+      { name: "Çatı katı ve güneş paneli", description: "İkinci kat ve çatıda paneller.", cost: 7_000, upkeepDelta: 50, stats: { residents: 2, power: 3 } },
+    ],
+  }),
+  def({
+    id: "apartment",
+    name: "Apartman",
+    category: "residential",
+    description: "Balkonlu, beş katlı apartman. Orta yoğunluklu mahallelerin bel kemiği.",
+    size: [2, 2],
+    cost: 38_000,
+    upkeep: 650,
+    stats: { residents: 48, power: -60, water: -14 },
+    upgrades: [
+      { name: "İki kat daha", description: "Bina yedi kata çıkar.", cost: 22_000, upkeepDelta: 220, stats: { residents: 18, power: -20, water: -5 } },
+      { name: "Çatı terası", description: "Dokuz kat ve ortak çatı terası.", cost: 26_000, upkeepDelta: 240, stats: { residents: 18, power: -20, water: -5 } },
+    ],
+  }),
+  def({
+    id: "luxury",
+    name: "Lüks konut",
+    category: "residential",
+    description: "Teraslı, geniş camlı, kademeli modern konut.",
+    size: [2, 2],
+    cost: 85_000,
+    upkeep: 1_300,
+    stats: { residents: 20, power: -45, water: -10 },
+    upgrades: [
+      { name: "Çatı bahçesi ve havuz", description: "Üst terasa havuz ve bahçe.", cost: 30_000, upkeepDelta: 300, stats: { residents: 4, power: -10, water: -4 } },
+    ],
+  }),
+  def({
+    id: "skyscraper",
+    name: "Gökdelen",
+    category: "residential",
+    description: "Kademeli cam kule. Az alanda çok konut.",
+    size: [2, 2],
+    cost: 420_000,
+    upkeep: 6_500,
+    stats: { residents: 320, power: -420, water: -90 },
+    maxFlatten: 0.9,
+    upgrades: [
+      { name: "On kat daha", description: "Kule yükselir.", cost: 160_000, upkeepDelta: 2_000, stats: { residents: 120, power: -150, water: -30 } },
+      { name: "Taç ve gözlem katı", description: "Işıklı taç ve sivri kule.", cost: 120_000, upkeepDelta: 1_400, stats: { residents: 80, power: -110, water: -20 } },
+    ],
+  }),
+  def({
+    id: "villa",
+    name: "Sahil villası",
+    category: "residential",
+    description: "Beyaz badanalı, denize bakan teraslı villa. Denize en fazla 3 kare uzakta kurulur.",
+    size: [2, 2],
+    cost: 70_000,
+    upkeep: 900,
+    stats: { residents: 6, power: -18, water: -6 },
+    placement: "nearWater",
+    upgrades: [
+      { name: "Sonsuzluk havuzu", description: "Bahçeye havuz ve pergola.", cost: 18_000, upkeepDelta: 160, stats: { water: -3 } },
+    ],
+  }),
+  def({
+    id: "housing_block",
+    name: "Toplu konut",
+    category: "residential",
+    description: "Uzun, sade blok. Uygun fiyatlı çok sayıda konut.",
+    size: [3, 2],
+    cost: 120_000,
+    upkeep: 1_800,
+    stats: { residents: 150, power: -160, water: -40 },
+    upgrades: [
+      { name: "İki kat daha", description: "Blok sekiz kata çıkar.", cost: 45_000, upkeepDelta: 500, stats: { residents: 40, power: -40, water: -10 } },
+    ],
+  }),
+
+  // ───────────── TİCARET ─────────────
+  def({
+    id: "shop",
+    name: "Küçük mağaza",
+    category: "commercial",
+    description: "Tenteli mahalle dükkânı. Altta vitrin, üstte depo.",
+    size: [1, 1],
+    cost: 9_000,
+    upkeep: 180,
+    stats: { jobs: 6, visitors: 120, power: -8, water: -1 },
+    upgrades: [
+      { name: "Üst kat", description: "Dükkân büyür, ikinci kat eklenir.", cost: 7_000, upkeepDelta: 80, stats: { jobs: 3, visitors: 60, power: -4 } },
+    ],
+  }),
+  def({
+    id: "mall",
+    name: "Alışveriş merkezi",
+    category: "commercial",
+    description: "Cam atriumlu, çatısı ışıklıklı büyük alışveriş merkezi.",
+    size: [4, 3],
+    cost: 260_000,
+    upkeep: 4_200,
+    stats: { jobs: 140, visitors: 2_400, power: -380, water: -30 },
+    maxFlatten: 1.2,
+    upgrades: [
+      { name: "Sinema katı", description: "Çatıya eğlence katı eklenir.", cost: 90_000, upkeepDelta: 1_200, stats: { jobs: 40, visitors: 900, power: -120 } },
+    ],
+  }),
+  def({
+    id: "restaurant",
+    name: "Restoran",
+    category: "commercial",
+    description: "Şemsiyeli terası olan aile restoranı.",
+    size: [2, 1],
+    cost: 22_000,
+    upkeep: 420,
+    stats: { jobs: 14, visitors: 160, power: -20, water: -6 },
+  }),
+  def({
+    id: "cafe",
+    name: "Kafe",
+    category: "commercial",
+    description: "Kaldırıma taşan masalarıyla köşe kafesi.",
+    size: [1, 1],
+    cost: 12_000,
+    upkeep: 220,
+    stats: { jobs: 6, visitors: 90, power: -8, water: -3 },
+  }),
+  def({
+    id: "office",
+    name: "Ofis binası",
+    category: "commercial",
+    description: "Cam bantlı orta yükseklikte ofis binası.",
+    size: [2, 2],
+    cost: 95_000,
+    upkeep: 1_500,
+    stats: { jobs: 90, power: -140, water: -12 },
+    upgrades: [
+      { name: "Üç kat daha", description: "Bina yükselir.", cost: 45_000, upkeepDelta: 600, stats: { jobs: 30, power: -45, water: -4 } },
+      { name: "Üç kat ve çatı bahçesi", description: "Bina yükselir, çatıya bahçe yapılır.", cost: 52_000, upkeepDelta: 650, stats: { jobs: 30, power: -45, water: -4 } },
+    ],
+  }),
+  def({
+    id: "business_center",
+    name: "İş merkezi",
+    category: "commercial",
+    description: "Ortak podyum üzerinde iki kule, aralarında gökyüzü köprüsü.",
+    size: [3, 3],
+    cost: 340_000,
+    upkeep: 5_200,
+    stats: { jobs: 320, power: -520, water: -40 },
+    upgrades: [
+      { name: "Kuleleri yükselt", description: "Her iki kule de yükselir.", cost: 150_000, upkeepDelta: 1_800, stats: { jobs: 120, power: -160, water: -12 } },
+    ],
+  }),
+  def({
+    id: "hotel",
+    name: "Otel",
+    category: "commercial",
+    description: "Balkonlu, havuzlu otel. Adaya gelen ziyaretçiler burada kalır.",
+    size: [2, 3],
+    cost: 180_000,
+    upkeep: 2_600,
+    stats: { jobs: 60, visitors: 220, power: -210, water: -70 },
+    upgrades: [
+      { name: "Dört kat daha", description: "Daha fazla oda.", cost: 70_000, upkeepDelta: 800, stats: { jobs: 20, visitors: 90, power: -70, water: -25 } },
+    ],
+  }),
+
+  // ───────────── KAMU ─────────────
+  def({
+    id: "town_hall",
+    name: "Belediye",
+    category: "public",
+    description: "Sütunlu girişi ve saat kulesiyle ada yönetiminin merkezi.",
+    size: [3, 3],
+    cost: 150_000,
+    upkeep: 2_400,
+    stats: { jobs: 45, serviceRadius: 22, power: -60, water: -8 },
+  }),
+  def({
+    id: "hospital",
+    name: "Hastane",
+    category: "public",
+    description: "Helikopter pistli genel hastane.",
+    size: [3, 3],
+    cost: 240_000,
+    upkeep: 4_800,
+    stats: { jobs: 110, patients: 120, serviceRadius: 18, power: -300, water: -60 },
+    upgrades: [
+      { name: "Yeni kanat", description: "Yatak kapasitesi artar.", cost: 90_000, upkeepDelta: 1_600, stats: { jobs: 40, patients: 80, power: -100, water: -20 } },
+    ],
+  }),
+  def({
+    id: "fire_station",
+    name: "İtfaiye",
+    category: "public",
+    description: "Üç garaj kapılı, hortum kuleli itfaiye istasyonu.",
+    size: [2, 2],
+    cost: 60_000,
+    upkeep: 1_300,
+    stats: { jobs: 24, serviceRadius: 14, power: -30, water: -20 },
+  }),
+  def({
+    id: "police",
+    name: "Polis merkezi",
+    category: "public",
+    description: "Anten direkli karakol.",
+    size: [2, 2],
+    cost: 60_000,
+    upkeep: 1_300,
+    stats: { jobs: 28, serviceRadius: 14, power: -35, water: -5 },
+  }),
+  def({
+    id: "primary_school",
+    name: "İlkokul",
+    category: "public",
+    description: "Renkli cepheli, oyun bahçeli ilkokul.",
+    size: [3, 2],
+    cost: 70_000,
+    upkeep: 1_400,
+    stats: { jobs: 22, students: 300, serviceRadius: 12, power: -40, water: -10 },
+  }),
+  def({
+    id: "high_school",
+    name: "Lise",
+    category: "public",
+    description: "Basketbol sahalı, L biçimli lise binası.",
+    size: [3, 3],
+    cost: 110_000,
+    upkeep: 2_100,
+    stats: { jobs: 40, students: 600, serviceRadius: 18, power: -70, water: -15 },
+  }),
+  def({
+    id: "university",
+    name: "Üniversite",
+    category: "public",
+    description: "Kubbeli ana salon, kütüphane ve ağaçlı avlusuyla kampüs.",
+    size: [4, 4],
+    cost: 380_000,
+    upkeep: 6_000,
+    stats: { jobs: 160, students: 2_400, serviceRadius: 40, power: -400, water: -60 },
+    maxFlatten: 1.2,
+    upgrades: [
+      { name: "Araştırma merkezi", description: "Kampüse cam bir araştırma binası eklenir.", cost: 140_000, upkeepDelta: 2_000, stats: { jobs: 60, students: 600, power: -150 } },
+    ],
+  }),
+  def({
+    id: "library",
+    name: "Kütüphane",
+    category: "public",
+    description: "Yüksek pencereli, alınlıklı kütüphane.",
+    size: [2, 2],
+    cost: 55_000,
+    upkeep: 900,
+    stats: { jobs: 12, visitors: 400, serviceRadius: 14, power: -30, water: -3 },
+  }),
+  def({
+    id: "courthouse",
+    name: "Adliye",
+    category: "public",
+    description: "Geniş merdivenli, sütunlu adalet sarayı.",
+    size: [3, 2],
+    cost: 160_000,
+    upkeep: 2_400,
+    stats: { jobs: 60, serviceRadius: 30, power: -70, water: -8 },
+  }),
+
+  // ───────────── ULAŞIM ─────────────
+  def({
+    id: "ferry_terminal",
+    name: "Feribot terminali",
+    category: "transport",
+    description: "Dalga çatılı terminal ve denize uzanan iskele. Ön cephesi denize bakmalı.",
+    size: [2, 2],
+    cost: 90_000,
+    upkeep: 1_500,
+    stats: { jobs: 16, visitors: 600, power: -40, water: -4 },
+    placement: "coast",
+    maxFlatten: 1.2,
+  }),
+  def({
+    id: "port",
+    name: "Liman",
+    category: "transport",
+    description: "Vinçli rıhtım, konteyner sahası ve depo. Ön cephesi denize bakmalı.",
+    size: [3, 3],
+    cost: 210_000,
+    upkeep: 3_400,
+    stats: { jobs: 120, power: -260, water: -10 },
+    placement: "coast",
+    maxFlatten: 1.3,
+    upgrades: [
+      { name: "İkinci vinç", description: "Rıhtıma ikinci bir portal vinç.", cost: 80_000, upkeepDelta: 1_000, stats: { jobs: 40, power: -90 } },
+    ],
+  }),
+  def({
+    id: "bus_stop",
+    name: "Otobüs durağı",
+    category: "transport",
+    description: "Bekleme kulübesi ve tabela. Önünde yol olmalı.",
+    size: [1, 1],
+    cost: 3_000,
+    upkeep: 60,
+    stats: { visitors: 120, serviceRadius: 6 },
+    placement: "roadside",
+  }),
+  def({
+    id: "train_station",
+    name: "Tren istasyonu",
+    category: "transport",
+    description: "Kemerli çatılı istasyon binası ve sundurmalı peronlar.",
+    size: [4, 2],
+    cost: 180_000,
+    upkeep: 2_800,
+    stats: { jobs: 30, visitors: 3_000, power: -150, water: -6 },
+    maxFlatten: 1.2,
+  }),
+  def({
+    id: "metro_station",
+    name: "Metro istasyonu",
+    category: "transport",
+    description: "Cam saçaklı metro girişi ve havalandırma kulesi.",
+    size: [2, 1],
+    cost: 140_000,
+    upkeep: 2_200,
+    stats: { jobs: 18, visitors: 4_000, power: -120, water: -2 },
+  }),
+  def({
+    id: "airport",
+    name: "Havalimanı",
+    category: "transport",
+    description: "Pist, kavisli terminal, kontrol kulesi ve apron. Geniş düz alan ister.",
+    size: [8, 5],
+    cost: 900_000,
+    upkeep: 12_000,
+    stats: { jobs: 380, visitors: 6_000, power: -900, water: -50 },
+    maxFlatten: 1.6,
+  }),
+
+  // ───────────── SOSYAL ─────────────
+  def({
+    id: "park",
+    name: "Park",
+    category: "social",
+    description: "Göletli, banklı, ağaçlı mahalle parkı.",
+    size: [2, 2],
+    cost: 8_000,
+    upkeep: 150,
+    stats: { visitors: 300, serviceRadius: 8 },
+  }),
+  def({
+    id: "beach",
+    name: "Plaj",
+    category: "social",
+    description: "Şemsiyeler, şezlonglar ve cankurtaran kulesi. Kumsalda, denize değerek kurulur.",
+    size: [2, 2],
+    cost: 15_000,
+    upkeep: 260,
+    stats: { visitors: 500, serviceRadius: 10, jobs: 4 },
+    placement: "beach",
+  }),
+  def({
+    id: "stadium",
+    name: "Stadyum",
+    category: "social",
+    description: "Oval tribünlü, ışık kuleli büyük stadyum.",
+    size: [5, 5],
+    cost: 520_000,
+    upkeep: 7_800,
+    stats: { jobs: 70, visitors: 18_000, power: -600, water: -40 },
+    maxFlatten: 1.3,
+  }),
+  def({
+    id: "sports_hall",
+    name: "Spor salonu",
+    category: "social",
+    description: "Tonoz çatılı kapalı salon ve açık saha.",
+    size: [3, 2],
+    cost: 75_000,
+    upkeep: 1_200,
+    stats: { jobs: 14, visitors: 800, power: -70, water: -20 },
+  }),
+  def({
+    id: "cinema",
+    name: "Sinema",
+    category: "social",
+    description: "Işıklı saçaklı, afiş panolu sinema.",
+    size: [2, 2],
+    cost: 65_000,
+    upkeep: 1_000,
+    stats: { jobs: 16, visitors: 900, power: -90, water: -4 },
+  }),
+  def({
+    id: "museum",
+    name: "Müze",
+    category: "social",
+    description: "Konsol çıkmalı, eğik ışıklıklı çağdaş müze.",
+    size: [3, 3],
+    cost: 130_000,
+    upkeep: 1_900,
+    stats: { jobs: 26, visitors: 1_500, power: -80, water: -4 },
+  }),
+  def({
+    id: "amusement",
+    name: "Eğlence merkezi",
+    category: "social",
+    description: "Dönme dolap, atlıkarınca ve renkli çadırlar.",
+    size: [4, 4],
+    cost: 260_000,
+    upkeep: 4_100,
+    stats: { jobs: 60, visitors: 5_000, power: -350, water: -30 },
+    maxFlatten: 1.2,
+  }),
+  def({
+    id: "plaza",
+    name: "Meydan",
+    category: "social",
+    description: "Desenli taş zeminli, çeşmeli kent meydanı.",
+    size: [3, 3],
+    cost: 30_000,
+    upkeep: 400,
+    stats: { visitors: 1_000, serviceRadius: 10 },
+  }),
+
+  // ───────────── ENERJİ VE ALTYAPI ─────────────
+  def({
+    id: "power_plant",
+    name: "Elektrik santrali",
+    category: "energy",
+    description: "Doğal gaz çevrim santrali: türbin binası, bacalar ve soğutma kulesi.",
+    size: [4, 3],
+    cost: 280_000,
+    upkeep: 5_600,
+    stats: { jobs: 60, power: 60_000, water: -120 },
+    maxFlatten: 1.2,
+    upgrades: [
+      { name: "İkinci ünite", description: "Bir soğutma kulesi ve baca daha.", cost: 140_000, upkeepDelta: 2_400, stats: { jobs: 20, power: 40_000, water: -80 } },
+    ],
+  }),
+  def({
+    id: "solar_farm",
+    name: "Güneş enerjisi",
+    category: "energy",
+    description: "Sıra sıra eğik güneş panelleri.",
+    size: [3, 3],
+    cost: 120_000,
+    upkeep: 900,
+    stats: { jobs: 4, power: 8_000 },
+  }),
+  def({
+    id: "wind_turbine",
+    name: "Rüzgâr türbini",
+    category: "energy",
+    description: "Üç kanatlı rüzgâr türbini. Rüzgârla döner.",
+    size: [1, 1],
+    cost: 38_000,
+    upkeep: 400,
+    stats: { jobs: 1, power: 2_500 },
+  }),
+  def({
+    id: "water_treatment",
+    name: "Su arıtma tesisi",
+    category: "energy",
+    description: "Dairesel çöktürme havuzları ve pompa binası.",
+    size: [3, 3],
+    cost: 150_000,
+    upkeep: 2_900,
+    stats: { jobs: 30, water: 6_000, power: -180 },
+  }),
+  def({
+    id: "waste",
+    name: "Atık yönetimi",
+    category: "energy",
+    description: "Geri dönüşüm hangarı, ayrıştırma bantları ve konteynerler.",
+    size: [3, 3],
+    cost: 130_000,
+    upkeep: 2_600,
+    stats: { jobs: 40, serviceRadius: 30, power: -150, water: -10 },
+  }),
+  def({
+    id: "water_tower",
+    name: "Su deposu",
+    category: "energy",
+    description: "Ayaklı su kulesi. Şebeke basıncını dengeler.",
+    size: [1, 1],
+    cost: 25_000,
+    upkeep: 300,
+    stats: { jobs: 1, water: 500, power: -5 },
+  }),
+];
+
+export const BUILDINGS_BY_ID: ReadonlyMap<string, BuildingDef> = new Map(BUILDINGS.map((b) => [b.id, b]));
+
+export function getBuildingDef(id: string): BuildingDef {
+  const d = BUILDINGS_BY_ID.get(id);
+  if (!d) throw new Error(`Bilinmeyen yapı: ${id}`);
+  return d;
+}
+
+export function buildingsInCategory(category: CategoryId): BuildingDef[] {
+  return BUILDINGS.filter((b) => b.category === category);
+}
+
+/** Bir yapının verilen seviyedeki istatistikleri (taban + yükseltmeler). */
+export function statsAtLevel(d: BuildingDef, level: number): Stats {
+  const out: Stats = { ...d.stats };
+  for (let i = 0; i < level - 1 && i < d.upgrades.length; i++) {
+    const s = d.upgrades[i].stats;
+    for (const key of Object.keys(s) as (keyof Stats)[]) {
+      out[key] = (out[key] ?? 0) + (s[key] ?? 0);
+    }
+  }
+  return out;
+}
+
+export function upkeepAtLevel(d: BuildingDef, level: number): number {
+  let u = d.upkeep;
+  for (let i = 0; i < level - 1 && i < d.upgrades.length; i++) u += d.upgrades[i].upkeepDelta;
+  return u;
+}
+
+export function maxLevel(d: BuildingDef): number {
+  return d.upgrades.length + 1;
+}
