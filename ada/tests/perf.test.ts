@@ -7,7 +7,8 @@ import { flatGame } from "./helpers";
  * Saatlik simülasyon adımının süresi. İsteğe bağlı ölçümdür (`npm run bench`); normal test
  * koşusunda atlanır, çünkü süre makineye bağlıdır. Düz bir haritaya yol ızgarası, apartman,
  * ofis, hizmet ve altyapıdan oluşan bir kent kurulur, kent dolana kadar ilerletilir, sonra
- * 48 saatlik adımın ortanca ve en kötü süresi yazdırılır.
+ * 48 saatlik adımın ortanca ve en kötü süresi yazdırılır. Gün sonunu içeren adım (trafik
+ * ataması, hat geliri, tıkanıklık çarpanları) ayrıca yazılır; "olağan saat" onun dışındakilerdir.
  *
  * Kent düzeni: dört satırlık şeritler (üç satır yapı + bir satır yol); yapıların ön cephesi
  * yola bakar. Her 24 karede bir dikey yol şeritleri birbirine bağlar. Elektrik hattı ve su
@@ -95,17 +96,29 @@ describe.skipIf(!enabled)("saatlik simülasyon adımı (ölçüm)", () => {
         g.sim.refresh();
         g.sim.advanceDays(20); // kent dolar
         const times: number[] = [];
+        const hours: number[] = [];
+        const dayEnds: number[] = [];
         for (let i = 0; i < 48; i++) {
+          const day = Math.floor(g.sim.time.minutes / 1440);
           const a = performance.now();
           g.sim.advanceHours(1);
-          times.push(performance.now() - a);
+          const ms = performance.now() - a;
+          times.push(ms);
+          if (Math.floor(g.sim.time.minutes / 1440) !== day) dayEnds.push(ms);
+          else hours.push(ms);
         }
-        times.sort((a, b) => a - b);
+        const sorted = (v: number[]) => [...v].sort((a, b) => a - b);
+        const all = sorted(times);
+        const usual = sorted(hours);
         const t = g.sim.totals;
+        const o = g.sim.traffic.overview(8);
         expect(t.population).toBeGreaterThan(0);
+        expect(dayEnds.length).toBe(2);
         console.log(
-          `${label}: ${placed} yapı (kurulum ${built.toFixed(0)} ms), ${t.population} kişi, ${t.households} hane, ${t.employed}/${t.jobs} iş · ` +
-            `saatlik adım ortanca ${times[24].toFixed(2)} ms, en kötü ${times[47].toFixed(2)} ms`,
+          `${label}: ${placed} yapı (kurulum ${built.toFixed(0)} ms), ${t.population} kişi, ${t.households} hane, ${t.employed}/${t.jobs} iş, ` +
+            `${Math.round(o.trips)} günlük yolculuk · saatlik adım ortanca ${all[24].toFixed(2)} ms, en kötü ${all[47].toFixed(2)} ms · ` +
+            `olağan saat ortanca ${usual[Math.floor(usual.length / 2)].toFixed(2)} ms, en kötü ${usual[usual.length - 1].toFixed(2)} ms · ` +
+            `gün sonu ${dayEnds.map((v) => v.toFixed(1)).join(" / ")} ms`,
         );
       },
       600_000,

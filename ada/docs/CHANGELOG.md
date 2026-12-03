@@ -1,5 +1,89 @@
 # ADA — Sürüm notları
 
+## 0.3.0 — Aşama 3: Ulaşım, trafik ve bağlantılı şehirler (2026-12-03)
+
+Ayrıntılar: [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md) · kayıt biçimi: [`SAVE_FORMAT.md`](SAVE_FORMAT.md)
+
+### Eklenenler
+
+- **Yol türleri:** yerel yol, şehir yolu, ana arter, geniş bulvar ve otoyol; her birinin hızı,
+  şerit sayısı, kapasitesi, bedeli ve bakımı ayrı. Yol aracında tür seçilir; var olan yolun
+  üstünden sürüklemek türünü değiştirir (yükseltmede fark ödenir). Yol kaldırırken ağ
+  bölünecekse önizleme kopacak yapıları söyler.
+- **Köprüler:** kiriş (8 kare), kemer (14) ve asma (26) köprü; düz çizgi, iki ucu karada, suyun
+  üstünden. Köprünün altındaki boşluk feribotun geçip geçemeyeceğini belirler.
+- **Yol grafiği ve rota motoru:** yol karelerinden türetilen kavşak/kesim grafiği, yapıların yol
+  giriş noktaları, süre modelleri (otomobil, otobüs, yürüme), A* ve hedefe köklü Dijkstra
+  ağaçları, bellek sınırlı rota önbelleği.
+- **Yolla erişim:** iş eşleştirmesi ve hizmet kapsamı kuş uçuşu yerine yol ağında dakikayla
+  ölçülür. Yolu olmayan yapı hiçbir yere ulaşmaz; işe ulaşamayan çalışanlar ayrıca sayılır ve
+  şehir panelinde "İşe ulaşamayan" satırında görünür.
+  Hizmet kapsamı iki adımlı yüzen alan yöntemiyle, yol süresine göre ağırlıklı hesaplanır.
+- **Yolculuklar ve trafik:** kentin gerçek durumundan iş, okul, hastane, alışveriş, eğlence,
+  turist, ticari araç ve hizmet aracı yolculukları; yürüme, otomobil, taksi ve toplu taşıma
+  arasında seçim; çok yollu (Dial) atama, BPR gecikmesi, saatlik yolculuk profilleri, gün sonu
+  tıkanıklık çarpanları ve 30 günlük trafik geçmişi.
+- **Otobüs:** otobüs durağıyla hat aracı (gidiş-dönüş ya da halka, 2–24 durak), sefer aralığı
+  (5–60 dk), sefer saatleri 06.00–23.00, gereken araç sayısı, kapasite ve binemeyen yolcu,
+  kalabalık cezası, bilet ücreti, işletme gideri.
+- **Feribot:** feribot terminalleri arasında deniz yolu (8 yönlü A*), oyuncunun eklediği ara
+  noktalar, köprü altı yüksekliği; adalar arası işe gidiş ve yolculuk.
+- **Ekonomi:** yol ve köprü bakımı türe göre; durak ve terminal bakımı, ulaşım altyapısı
+  bakımı; otobüs ve feribot bilet geliri ve işletme gideri (gün sonunda hesaplanır, ay sonunda
+  kalem kalem işlenir).
+- **Arayüz:** üst çubukta Ulaşım göstergesi ve paneli (bugünkü yolculuklar, biçimlere göre
+  dağılım, yoldaki araç, hat listesi, bilet ücretleri); yol ayrıntısı (tür, kapasite, saatin
+  iki yönlü trafiği, hız, gecikme); hat ayrıntısı; istatistiklerde Ulaşım sekmesi (30 günlük
+  grafikler, en yoğun yollar, hat tablosu, karşılanamayan yolculuklar); yapı ayrıntısında yol
+  bağlantısı, hizmet yapılarında ulaştığı konut sayısı; araç çubuğunda Hat aracı.
+- **Yedi ulaşım bilgi katmanı:** yol ağı, yol bağlantıları, trafik yoğunluğu, yol
+  erişilebilirliği, otobüs hatları, feribot hatları, hizmet erişim süreleri; her biri sayılı
+  lejantla.
+- **Görünüm:** yol türüne göre genişlik, şerit çizgisi, kaldırım ve kavşaklar; kiriş, kemer ve
+  asma köprü modelleri; simülasyonun akımlarından doğan otomobil, taksi, servis aracı, kamyon,
+  polis, itfaiye, ambulans ve çöp kamyonu; duraklarda duran ve doluluğunu gösteren otobüsler;
+  terminalden çıkıp yanaşan feribotlar; gece-gündüz ışığı, gece pencereler ve farlar. Hepsi
+  kodla üretilir; Ayarlar'da "Gece ve gündüz" ve "Araçlar" kapatılabilir (simülasyon değişmez).
+- **Kayıt sürümü 3:** yol türleri, köprüler, hatlar, bilet ücretleri, kalabalık cezaları,
+  hatların son günü, tıkanıklık çarpanları ve trafik geçmişi.
+- **Testler:** `transport-graph`, `commute`, `traffic`, `transit`, `ferry`, `transport-layers`,
+  `vehicles`, `save-v3` birim testleri (gerçek Aşama 2 kaydıyla); 19 adımlı uçtan uca ulaşım
+  senaryosu masaüstünde fareyle ve telefonda dokunmayla; yerleşim testi ulaşım paneli, 13 katman,
+  Ulaşım sekmesi, ayrıntı paneli ve düğmelerin gerçekten dokunulabilirliğiyle genişletildi.
+  Aşama 2'nin yaşayan şehir senaryosu yeni kurala uyarlandı: mahalle önce yolsuz kurulur, kimsenin
+  işe gidemediği şehir panelinde sayısıyla görülür, evle türbin arasına fareyle yol çekilince işe
+  girilir.
+
+### Değişenler
+
+- Hizmet ve iş uzaklığı artık yol süresidir (Aşama 2'de kuş uçuşuydu): yola bağlı olmayan
+  yapılar hizmet ve iş alamaz.
+- Ziyaretçi, öğrenci ve hasta kapasiteleri yolculuk talebinde kullanıldığı için, kullanıldıkları
+  yapıların panellerinde yeniden gösterilir.
+- Telefonda: sekiz araç alt çubuğa kaydırmadan sığar; üst çubuktaki göstergeler sığmazsa kendi
+  hücresinde yatay kayar (önceden sağdaki kaydet/menü düğmelerinin altına giriyordu); alttan
+  açılan ayrıntı paneli kamera düğmelerinin önündedir (Kapat düğmesi örtülmez); hat çizerken ya
+  da düzenlerken Ulaşım paneli kapanır ki duraklar haritada seçilebilsin. Ayrıntı panelindeki
+  "haritada göster" düğmeleri (hizmet erişimi, trafik katmanı) paneli başlığına kadar küçültür;
+  küçültülmüş panelin üstünde katmanın lejantı görünür (önceden açık panel lejantı gizliyordu).
+- Yardım penceresi Aşama 3'ü, yol ve hat araçlarını anlatır.
+
+### Performans ve boyut
+
+- `npm run bench` (yol ızgaralı kent, 72.000 kişi): olağan saat ortanca 23–29 ms, en kötü 34–43 ms;
+  aynı kent Aşama 2 kodunda aynı oturumda 28–30 ms / 42–46 ms (fark ölçüm gürültüsü içinde). Gün
+  sonu adımı (günün trafik ataması) 65–84 ms, Aşama 2'nin gün sonundan ~40–55 ms fazla; günde bir
+  kez gelir. Simülasyon ana iş parçacığında kaldı (ayrıntı `GAME_SYSTEMS.md` → Performans).
+- Derlenmiş ana paket 1.366 kB (gzip 398 kB; Aşama 2'de ~1,2 MB / ~335 KB); Vite'ın 1.200 kB uyarı
+  sınırını aşıyor (`TODO.md`).
+
+### Uyumluluk
+
+- Aşama 1 (sürüm 1) ve Aşama 2 (sürüm 2) kayıtları ve dışa aktarma dosyaları açılır: bütün
+  yollar şehir yolu olur, köprü ve hat yoktur; haneler, işler, vergiler ve raporlar korunur.
+  Eski bir kayıt açılınca oyun yeni kuralı (işe ve hizmete yoldan gidilir) bir kez söyler;
+  kayıt, kaydedilince sürüm 3 olarak yazılır. Hiçbir kayıt sessizce silinmez.
+
 ## 0.2.0 — Aşama 2: Yaşayan Şehir (2026-12-02)
 
 ### Eklenenler

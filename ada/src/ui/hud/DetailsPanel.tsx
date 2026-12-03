@@ -14,6 +14,7 @@ import { serviceLimitMinutes } from "../../game/transport/accessibility";
 import { PLACEMENT_LABEL } from "./BuildMenu";
 import { kw, m3, pct } from "./Panels";
 import { useThumbnail } from "./thumbnails";
+import { SheetCollapse, useRevealMap } from "./sheet";
 import { LineDetails, RoadDetails } from "./TransportPanels";
 
 const FACING = ["Güney", "Doğu", "Kuzey", "Batı"];
@@ -37,6 +38,7 @@ function ServiceReachFacts({ id, radius }: { id: number; radius: number }) {
   const reach = session.game?.sim.services.reachOf(id) ?? null;
   const limit = reach?.limit ?? serviceLimitMinutes(radius);
   const showing = layer === "serviceTime";
+  const revealMap = useRevealMap();
   return (
     <>
       <Fact label="Hizmet alanı" value={`yol üzerinden ${formatNumber(limit, 1)} dk`} />
@@ -46,7 +48,16 @@ function ServiceReachFacts({ id, radius }: { id: number; radius: number }) {
         <Fact label="Ulaştığı konut" value={reach ? formatNumber(reach.homes.length) : "çalışmıyor"} testId="service-reach" />
       )}
       <li className="fact-action">
-        <button type="button" className={`btn small${showing ? " on" : ""}`} onClick={() => session.showServiceReach(id)} aria-pressed={showing} data-testid="service-reach-show">
+        <button
+          type="button"
+          className={`btn small${showing ? " on" : ""}`}
+          onClick={() => {
+            session.showServiceReach(id);
+            revealMap();
+          }}
+          aria-pressed={showing}
+          data-testid="service-reach-show"
+        >
           <Icon name="clock" size={16} /> Ulaştığı konutları haritada göster
         </button>
       </li>
@@ -209,7 +220,9 @@ function BuildingDetails({ id }: { id: number }) {
         </li>
         <li>
           <span>Yol bağlantısı</span>
-          <strong className={road ? "plus" : "minus"}>{road ? "Var" : "Yok"}</strong>
+          <strong className={road ? "plus" : "minus"} data-testid="building-road">
+            {road ? "Var" : "Yok"}
+          </strong>
         </li>
         <li>
           <span>Bugüne kadar harcanan</span>
@@ -379,15 +392,17 @@ export function DetailsPanel() {
       <button type="button" className="sheet-handle" onClick={() => setCollapsed(small ? null : key)} aria-label={small ? "Paneli aç" : "Paneli küçült"} aria-expanded={!small} data-testid="details-handle">
         <span aria-hidden="true" />
       </button>
-      {buildingId ? (
-        <BuildingDetails id={buildingId} />
-      ) : lineId !== null ? (
-        <LineDetails id={lineId} />
-      ) : roadTile !== null ? (
-        <RoadDetails tile={roadTile} />
-      ) : regionId !== null ? (
-        <RegionDetails id={regionId} />
-      ) : null}
+      <SheetCollapse.Provider value={() => setCollapsed(key)}>
+        {buildingId ? (
+          <BuildingDetails id={buildingId} />
+        ) : lineId !== null ? (
+          <LineDetails id={lineId} />
+        ) : roadTile !== null ? (
+          <RoadDetails tile={roadTile} />
+        ) : regionId !== null ? (
+          <RegionDetails id={regionId} />
+        ) : null}
+      </SheetCollapse.Provider>
     </aside>
   );
 }

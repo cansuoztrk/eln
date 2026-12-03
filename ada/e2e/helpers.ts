@@ -21,10 +21,90 @@ interface AdaTestHook {
   placement(defId: string, cx: number, cz: number): Placement;
   tryPlacements(list: { defId: string; cx: number; cz: number }[]): Placement[];
   networkProblem(kind: "power" | "water", x: number, z: number): string | null;
+  roadProblem(x: number, z: number): string | null;
   buildingAt(x: number, z: number): number;
   cameraTile(): { x: number; z: number } | null;
   look(x: number, z: number, viewSize?: number): void;
   state(): Record<string, unknown> | null;
+  transport(): TransportInfo | null;
+  vehicles(): VehicleInfo | null;
+  night(): number;
+  planTransportTown(): TownPlan | null;
+  isWater(x: number, z: number): boolean;
+}
+
+export interface TownSpot {
+  cx: number;
+  cz: number;
+}
+
+export interface TownSegment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+}
+
+/** Ulaşım senaryosu için kancanın bulduğu kıyı yerleşimi (src/session/townPlan.ts). */
+export interface TownPlan {
+  houses: TownSpot[];
+  turbine: TownSpot;
+  pump: TownSpot;
+  office: TownSpot;
+  hospital: TownSpot;
+  stops: TownSpot[];
+  terminals: TownSpot[];
+  road: TownSegment;
+  connector: TownSegment;
+  center: { x: number; z: number };
+}
+
+export interface LineInfo {
+  id: number;
+  mode: "bus" | "ferry";
+  stops: number;
+  ok: boolean;
+  vehicles: number;
+  cycle: number;
+  problems: string[];
+  lastDay: { riders: number; carried: number; revenue: number; cost: number } | null;
+}
+
+export interface TransportInfo {
+  hour: number;
+  lines: LineInfo[];
+  trips: number;
+  byMode: { walk: number; car: number; taxi: number; transit: number };
+  avgMinutes: number;
+  vehicleTrips: number;
+  flow: number;
+  vehicleKm: number;
+  congested: number;
+  unreachable: number;
+  commuteTrips: number;
+  services: { id: number; defId: string; homes: number }[];
+  history: number;
+  lastDay: Record<string, number> | null;
+}
+
+export interface LineVehicle {
+  line: number;
+  kind: "bus" | "ferry";
+  x: number;
+  z: number;
+  moving: boolean;
+  leg: number;
+  fill: number;
+}
+
+export interface VehicleInfo {
+  road: number;
+  byKind: Record<string, number>;
+  spawned: number;
+  lines: LineVehicle[];
+  sample: { kind: string; x: number; z: number; v: number }[];
+  drawn: number;
+  beams: number;
 }
 
 declare global {
@@ -57,6 +137,8 @@ export interface HookState {
   capacity: number;
   employed: number;
   workforce: number;
+  /** İşsiz olup yol ya da hatla hiçbir çalışan iş yerine ulaşamayan çalışanlar. */
+  unreachable: number;
   happiness: number | null;
   powerUse: number;
   waterUse: number;
@@ -67,6 +149,9 @@ export interface HookState {
   buildings: number;
   powerTiles: number;
   pipeTiles: number;
+  roadTiles: number;
+  roadTypes: Record<string, number>;
+  bridgeTiles: number;
 }
 
 export async function hookState(page: Page): Promise<HookState> {
@@ -77,9 +162,10 @@ export async function hookState(page: Page): Promise<HookState> {
 
 /**
  * Ana menüden yeni bir oyun kurar; ilk oyunda açılan kontroller penceresini kapatır. Tohum
- * verilirse harita her koşuda aynıdır (test tekrarlanabilir olsun diye).
+ * verilirse harita her koşuda aynıdır (test tekrarlanabilir olsun diye). Zorluk adı verilirse
+ * ("Rahat", "Dengeli", …) o seçilir; verilmezse oyunun varsayılanı kalır.
  */
-export async function startNewGame(page: Page, name: string, seed?: number): Promise<void> {
+export async function startNewGame(page: Page, name: string, seed?: number, difficulty?: string): Promise<void> {
   await expect(page.getByRole("button", { name: /Yeni oyun/ })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: /Yeni oyun/ }).click();
   const start = page.getByTestId("start-game");
@@ -88,6 +174,11 @@ export async function startNewGame(page: Page, name: string, seed?: number): Pro
   if (seed !== undefined) {
     await page.getByLabel("Harita tohumu").fill(String(seed));
     await expect(start).toBeEnabled({ timeout: 30_000 });
+  }
+  if (difficulty !== undefined) {
+    const choice = page.getByRole("button", { name: new RegExp(`^${difficulty}`) });
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
   }
   await start.click();
   await expect(page.getByTestId("money")).toBeVisible({ timeout: 30_000 });
@@ -101,10 +192,11 @@ export async function startNewGame(page: Page, name: string, seed?: number): Pro
  * hat/boru, rüzgâr türbini (hx+5,hz) ve türbine bitişik su pompası (hx+6..hx+7). Bütün
  * yerleşimler inşa aracının kendi denetiminden geçer; hafriyat küçük olmalı ve ağaç kesilmemeli.
  * Türbin ile pompa zemin köşelerini paylaştığı için üçü son olarak oyunun bir kopyasında sırayla
- * kurulup denenir (önce kurulan yapının tabanı kilitlenir; sonraki ona uymalı).
+ * kurulup denenir (önce kurulan yapının tabanı kilitlenir; sonraki ona uymalı). `road` ile o dört
+ * kareye yol da kurulabilmeli (yol aracının kare denetimi).
  */
-export async function findNeighbourhood(page: Page): Promise<{ hx: number; hz: number }> {
-  const spot = await page.evaluate(() => {
+export async function findNeighbourhood(page: Page, { road = false } = {}): Promise<{ hx: number; hz: number }> {
+  const spot = await page.evaluate((road) => {
     const t = window.__adaTest!;
     const cam = t.cameraTile()!;
     // Üretilmiş arazide her yerleşim biraz düzleme ister; küçük hafriyat kabul, ağaç kesimi yok.
@@ -122,6 +214,7 @@ export async function findNeighbourhood(page: Page): Promise<{ hx: number; hz: n
           let lineOk = true;
           for (let i = 1; i <= 4; i++) {
             if (t.networkProblem("power", hx + i, hz) || t.networkProblem("water", hx + i, hz) || t.buildingAt(hx + i, hz)) lineOk = false;
+            if (road && t.roadProblem(hx + i, hz)) lineOk = false;
           }
           if (!lineOk) continue;
           if (!flatAt("wind_turbine", hx + 5, hz)) continue;
@@ -139,7 +232,7 @@ export async function findNeighbourhood(page: Page): Promise<{ hx: number; hz: n
       }
     }
     return null;
-  });
+  }, road);
   expect(spot, "başlangıç adasında mahalle için düz yer bulunamadı").not.toBeNull();
   return spot!;
 }
@@ -183,6 +276,19 @@ export async function placeWithMouse(page: Page, category: string, defId: string
 export async function dragNetwork(page: Page, kind: "power" | "water", a: { x: number; z: number }, b: { x: number; z: number }): Promise<void> {
   await page.getByTestId("tool-network").click();
   await page.getByTestId(`network-${kind}`).click();
+  await dragTiles(page, a, b);
+}
+
+/** Yol aracıyla iki kare arasında sürükleyerek şehir yolu çizer. */
+export async function dragRoad(page: Page, a: { x: number; z: number }, b: { x: number; z: number }): Promise<void> {
+  await page.getByTestId("tool-road").click();
+  await page.getByTestId("road-mode-build").click();
+  await page.getByTestId("road-type-street").click();
+  await dragTiles(page, a, b);
+}
+
+/** Seçili araçla bir kareden ötekine fareyle sürükler. */
+async function dragTiles(page: Page, a: { x: number; z: number }, b: { x: number; z: number }): Promise<void> {
   const p0 = await tilePoint(page, a.x, a.z);
   const p1 = await tilePoint(page, b.x, b.z);
   await page.mouse.move(p0.x, p0.y, { steps: 3 });

@@ -1,13 +1,14 @@
-import { getBuildingDef } from "../game/catalog/buildings";
 import { isBridgeTypeId, type BridgeTypeId } from "../game/catalog/transport";
-import type { Rotation } from "../game/core/math";
 import type { Game } from "../game/game";
-import { anchorFromCenter, autoRotation } from "../game/rules/placement";
 import { networkTileProblem } from "../game/rules/networks";
+import { roadTileProblem } from "../game/rules/roads";
 import { deserializeGame, serializeGame } from "../game/save/serialize";
 import type { NetworkKind } from "../game/sim/networks";
 import { useUI } from "../store/ui";
 import type { GameSession } from "./GameSession";
+import { planTown, toolPlacement, type Placement, type TownPlan } from "./townPlan";
+
+export type { Placement, TownPlan, TownSegment, TownSpot } from "./townPlan";
 
 /**
  * Uçtan uca testler için küçük bir kanca. Yalnızca adres `?test` içerdiğinde kurulur;
@@ -34,6 +35,8 @@ export interface AdaTestHook {
   tryPlacements(list: { defId: string; cx: number; cz: number }[]): Placement[];
   /** Hat ya da boru bu kareye döşenebilir mi (null: evet). */
   networkProblem(kind: NetworkKind, x: number, z: number): string | null;
+  /** Bu kareye yol kurulabilir mi (null: evet); yol aracının kare denetimiyle aynı. */
+  roadProblem(x: number, z: number): string | null;
   /** Karedeki yapının kimliği (0: yok). */
   buildingAt(x: number, z: number): number;
   /** Kameranın baktığı kare. */
@@ -55,18 +58,16 @@ export interface AdaTestHook {
   vehicles(): Record<string, unknown> | null;
   /** Ekrandaki gece payı (0 gündüz, 1 gece; yalnızca görünüm). */
   night(): number;
-}
-
-export interface Placement {
-  ok: boolean;
-  x: number;
-  z: number;
-  w: number;
-  d: number;
-  rot: Rotation;
-  earthwork: number;
-  trees: number;
-  reason: string | null;
+  /**
+   * Uçtan uca ulaşım senaryosu için kameraya en yakın kıyı yerleşimi: kıyıya paralel ana yol,
+   * arkasında konutlar, enerji/su, ikinci sırada bağlantı yoluyla bağlanan ofis ve hastane, kıyı
+   * tarafında iki otobüs durağı ve iki uçta birer feribot terminali. Bütün adımlar oyunun bir
+   * kopyasında testteki sırayla denenir (yerleşim, yol, hat, çalışırlık, iki hattın çözümü);
+   * asıl oyuna dokunmaz. Test aynı adımları fare ya da dokunmayla, oyuncunun araçlarıyla yapar.
+   */
+  planTransportTown(): TownPlan | null;
+  /** Kare su mu (feribotun denizde olduğunu denetlemek için). */
+  isWater(x: number, z: number): boolean;
 }
 
 declare global {
@@ -81,12 +82,8 @@ function noGame(x: number, z: number): Placement {
 
 /** İnşa aracının bu kareye gelince yapacağı yerleşim: aynı yönlendirme, aynı köşe hesabı, aynı denetim. */
 function placementOf(g: Game, defId: string, cx: number, cz: number): Placement {
-  const def = getBuildingDef(defId);
   const ui = useUI.getState();
-  const rot = ui.settings.autoRotate ? autoRotation(g.world, def, cx, cz, ui.buildRot) : ui.buildRot;
-  const { x, z } = anchorFromCenter(def, rot, cx, cz);
-  const c = g.checkBuilding(defId, x, z, rot);
-  return { ok: c.ok, x, z, w: c.w, d: c.d, rot, earthwork: c.earthworkCost, trees: c.treesCleared, reason: c.reason ?? null };
+  return toolPlacement(g, defId, cx, cz, ui.settings.autoRotate, ui.buildRot);
 }
 
 export function installTestHook(session: GameSession): void {
@@ -121,6 +118,10 @@ export function installTestHook(session: GameSession): void {
     networkProblem(kind, x, z) {
       const g = session.game;
       return g ? networkTileProblem(g.world, kind, x, z) : "oyun yok";
+    },
+    roadProblem(x, z) {
+      const g = session.game;
+      return g ? roadTileProblem(g.world, x, z) : "oyun yok";
     },
     buildingAt(x, z) {
       const g = session.game;
@@ -185,6 +186,7 @@ export function installTestHook(session: GameSession): void {
         capacity: t.capacity,
         employed: t.employed,
         workforce: t.workforce,
+        unreachable: t.unreachable,
         happiness: t.happiness,
         powerUse: t.power.use,
         waterUse: t.water.use,
@@ -245,6 +247,17 @@ export function installTestHook(session: GameSession): void {
         history: sim.traffic.history.length,
         lastDay: last,
       };
+    },
+    planTransportTown() {
+      const g = session.game;
+      const e = session.engine;
+      if (!g || !e) return null;
+      const ui = useUI.getState();
+      return planTown(g, Math.floor(e.camera.target.x), Math.floor(e.camera.target.z), { autoRotate: ui.settings.autoRotate, buildRot: ui.buildRot });
+    },
+    isWater(x, z) {
+      const w = session.game?.world;
+      return !!w && w.inBounds(x, z) && w.isWater(x, z);
     },
     vehicles() {
       return (session.engine?.vehicleStats() as Record<string, unknown> | null | undefined) ?? null;

@@ -38,33 +38,94 @@ yalnızca çalışan düğmeler ve gerçek değerler bulunur.
   15 adımlı uçtan uca şehir testi, masaüstü ve telefon yerleşim testi, performans ölçümü
   (`npm run bench`), belgeler
 
-## Aşama 3 — Ulaşım
+## Aşama 3 — Ulaşım, trafik ve bağlantılı şehirler (tamamlandı, sürüm 0.3)
 
-- [ ] Feribot hatları (iskeleler arası), adalar arası köprüler
-- [ ] Otobüs, tren ve metro hatları
-- [ ] Araç ve yaya trafiği, yolculuklar (katalogdaki ziyaretçi kapasiteleri burada kullanılacak)
-- [ ] Hizmet ve iş uzaklığının kuş uçuşu yerine yol ağından ölçülmesi (hizmet kapsamı
-  uzaklığı değiştirilebilir `Accessibility` modelinde; iş eşleştirmesi de ona bağlanmalı)
+Ayrıntılar: [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md) · kayıt: [`SAVE_FORMAT.md`](SAVE_FORMAT.md)
 
-## Aşama 4 — Atmosfer
+- [x] **3.0 Başlangıç denetimi:** mimari incelemesi ve performans referansı (Aşama 2 kodunda
+  72.000 kişide saat başı adım ortanca 26,1 ms, en kötü 41,7 ms)
+- [x] **3.1 Yol ağı:** beş yol türü (yerel yol, şehir yolu, ana arter, geniş bulvar, otoyol), tür
+  değiştirme ve yükseltme, üç köprü türü (kiriş, kemer, asma), yol karelerinden türetilen grafik
+  (kavşak, çıkmaz, kesim), yapıların yol giriş noktaları, yol kaldırınca kopacak yapıların önizlemesi
+- [x] **3.2 Rota motoru:** süre modelleri (otomobil, otobüs, yürüme), A*, hedefe köklü Dijkstra
+  ağaçları ve bellek sınırlı önbellek, rota başarısızlık nedenleri
+- [x] **3.3 Hizmet ve iş erişimi:** hizmet alanı ve iş eşleştirmesi kuş uçuşu yerine yol ağında
+  dakikayla ölçülür; yolu olmayan yapı hiçbir yere ulaşmaz; feribot iş yolculuğuna sayılır,
+  hizmet erişimine sayılmaz
+- [x] **3.4 Trafik:** gerçek talepten yolculuklar (iş, okul, hastane, alışveriş, eğlence, turist,
+  ticari ve hizmet araçları), yürüme/otomobil/taksi/toplu taşıma seçimi, çok yollu atama, BPR
+  gecikmesi, gün sonu tıkanıklık çarpanları, 30 günlük trafik geçmişi
+- [x] **3.5 Otobüs:** duraklar, hat aracı (gidiş-dönüş ya da halka), sefer aralığı, sefer saatleri,
+  araç sayısı, kapasite ve binemeyen yolcu, kalabalık cezası, bilet geliri ve işletme gideri
+- [x] **3.6 Feribot:** terminaller, deniz yolu ızgarası, ara noktalar, köprü altı yüksekliği,
+  adalar arası yolculuk ve iş
+- [x] **3.7 Arayüz ve görünüm:** yol/köprü ve hat araçları, yol ve hat ayrıntıları, Ulaşım paneli,
+  istatistiklerde Ulaşım sekmesi, yedi ulaşım bilgi katmanı; yol türlerinin ve köprülerin kodla
+  çizimi, kaldırımlar, kavşaklar; simülasyonun akımlarından doğan otomobil, taksi, servis aracı,
+  kamyon, acil ve belediye araçları, otobüs ve feribotlar; gece-gündüz ışığı ve farlar (yalnızca
+  görünüm)
+- [x] **3.8 Kayıt, test, performans:** kayıt sürümü 3 (sürüm 1–2 kayıtları açılır), ulaşım birim
+  testleri, 19 adımlı uçtan uca ulaşım senaryosu (masaüstü ve telefon), gün sonu ölçümü ve
+  iyileştirmesi
 
-- [ ] Gece-gündüz döngüsü (yapı pencerelerinin gece ışıkları gölgelendiricide hazır)
-- [ ] Hava durumu
+## Sıradaki aşamalar
+
+Aşama 3'te bilerek yapılmayanlar, birbirine dayandıkları sırayla. Ulaşımla ilgili olanlar
+Aşama 3'ün ortak mimarisini (`MODES`, `CostModel`, `planLine`, durak ağı) kullanır; nereden
+başlanacağı [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md#yeni-bir-ulaşım-türü-eklemek)'de.
+
+### Aşama 4 — Raylı sistemler ve hava yolu
+
+- [ ] Tramvay (yol üstünde; yeni bir süre modeli ve araç)
+- [ ] Metro (yer altı ray katmanı, istasyonlar, ray grafiği)
+- [ ] Banliyö treni (adalar arası ray, ray köprüleri)
+- [ ] Hızlı tren
+- [ ] Havalimanı ve adalar arası hava yolu hatları
+- [ ] Gelişmiş tren sinyalizasyonu (blok kesimler, hat kapasitesi) — raylı hatlar oturduktan sonra
+
+### Aşama 5 — Trafik yönetimi
+
+- [ ] Trafik ışıkları ve kavşak türleri (bugün kavşak gecikmesi sabit bir süredir)
+- [ ] Karmaşık kavşaklarda ışık süresi optimizasyonu
+- [ ] Otoyol bağlantı rampaları ve katlı kavşaklar
+- [ ] Taksi filosu ve durakları (taksi bugün yalnızca ulaşım biçimi seçiminde ve görsel araç olarak var)
+
+### Aşama 6 — Yük ve lojistik
+
+- [ ] Gelişmiş kargo ve lojistik ekonomisi: sanayi tedarik zinciri, liman ve yük gemileri, yük
+  treni, depolar (yük aracı talebi bugün yalnızca trafikte sayılır)
+
+### Aşama 7 — Atmosfer ve olaylar
+
+- [x] Gece-gündüz döngüsü (Aşama 3'te; yalnızca görünüm, simülasyonu etkilemez)
+- [ ] Hava durumu (ör. fırtınada feribot seferleri, yağmurda yol hızı)
+- [ ] Doğal afetler (acil hizmetler yol ağı üzerinden ulaşır)
 - [ ] Olaylar, görevler, başarımlar
 - [ ] Kodla üretilen sesler ve müzik (hazır ses dosyası yok)
+
+### Aşama 8 — Paylaşım
+
+- [ ] Online şehir paylaşımı
+- [ ] Çok oyunculu mod
+
+Bu ikisi bir sunucu ister; bugünkü "dış ağ isteği yok" kuralının bilinçli olarak değiştirilmesini
+gerektirir (ayrı bir karar).
 
 ## Bilinen sınırlamalar
 
 - WebGL 2 gerekir; yoksa açılışta açık bir hata iletisi gösterilir.
 - Geri al / yinele yok.
 - Kayıtlar tarayıcıda; tarayıcı verisi silinirse kaybolur (dosyaya aktarma önerilir).
-- Uzaklıklar kuş uçuşu ölçülür; yol ağı, yolculuk ve trafik Aşama 3'tedir. Hizmet ve iş
-  seçimi bu yüzden yol bağlantısından bağımsızdır (yolsuz konut yalnızca konut niteliğinde
-  ceza alır).
-- Ulaşım yapıları (iskele, liman, istasyon, havalimanı) iş yeri olarak çalışır, bakım öder,
-  elektrik ve su tüketir; henüz yolcu ya da yük taşımaz.
-- Çok büyük bir kentte (~72.000 kişi) saat başı adım ~30 ms sürer: 3× hızda birkaç saniyede
-  bir, bir karelik takılma. Ölçüm ve öneriler [`GAME_SYSTEMS.md`](GAME_SYSTEMS.md#performans).
-- Derlenmiş paket yaklaşık 1,2 MB (gzip ~335 KB), büyük kısmı three.js.
+- Liman, tren istasyonu, metro istasyonu ve havalimanı iş yeri olarak çalışır, bakım öder,
+  elektrik ve su tüketir; yolcu ya da yük taşımaz (Aşama 4 ve 6). Hatlar yalnızca otobüs
+  durağı ve feribot terminaliyle kurulur.
+- Trafik saatlik ortalama akımdır (araç araç simülasyon değil); haritadaki araçlar bu akımlardan
+  doğan görsel örneklerdir ve simülasyonu değiştirmez. Aynı anda en çok 700 araç (küçük ekranda
+  280) çizilir; çok uzaktan bakınca otomobiller gizlenir, otobüs ve feribotlar sade biçimde kalır.
+- Kavşak gecikmesi kol sayısına ve yol türüne bağlı sabit bir süredir (trafik ışığı ya da öncelik
+  kuralı yok); şerit değiştirme, otopark kapasitesi ve tek yönlü yol yok.
+- Performans ölçümleri ve çok büyük kentteki saat başı adım süresi:
+  [`GAME_SYSTEMS.md`](GAME_SYSTEMS.md#performans).
+- Derlenmiş paketin büyük kısmı three.js'tir (boyut: [`CHANGELOG.md`](CHANGELOG.md)).
 
 Ayrıntılı açık işler: [`TODO.md`](TODO.md) · sürüm notları: [`CHANGELOG.md`](CHANGELOG.md)

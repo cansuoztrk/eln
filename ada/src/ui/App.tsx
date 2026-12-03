@@ -26,10 +26,16 @@ function Hud() {
         <BuildMenu />
         <ToolOptions />
       </div>
-      <DetailsPanel />
-      <LayerMenu />
-      <Legend />
+      {/* Kamera paneli ayrıntılardan önce: telefonda alttan açılan ayrıntı paneli uzayınca
+          sağ üstteki kamera düğmelerinin üstüne biner (Kapat düğmesi örtülmesin). */}
       <CameraDock />
+      {/* Masaüstünde kutusuz (display: contents); telefonda alttan bir yığın: lejant, küçültülmüş
+          ayrıntı panelinin hemen üstünde durur. */}
+      <div className="sheet-stack">
+        <Legend />
+        <DetailsPanel />
+      </div>
+      <LayerMenu />
       <StatusLine />
       <TouchPlaceBar />
       <Floaters />

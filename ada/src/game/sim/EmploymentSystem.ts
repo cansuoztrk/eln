@@ -90,7 +90,10 @@ export class EmploymentSystem {
     return { released, hired };
   }
 
-  /** Boş işlere yerleştirme (değişiklik olunca ve yeni gelen haneler için). */
+  /**
+   * Boş işlere yerleştirme (değişiklik olunca bütün hanelerle; göçte yalnızca yeni gelen
+   * hanelerle — kısmi liste yalnızca yeni haneler içindir).
+   */
   assign(households: readonly Household[]): number {
     const city = this.city;
     const net = this.net;
@@ -155,7 +158,10 @@ export class EmploymentSystem {
         if (!reach) unreachable += need;
       }
     }
+    // Bütün hanelerle yapılan eşleştirme sayıyı baştan kurar; yalnızca yeni gelen hanelerle yapılan
+    // eşleştirme (göç) onları ekler: önceki sayımda yoktular.
     if (households.length === city.households.size) this.unreachable = unreachable;
+    else this.unreachable += unreachable;
     return hired;
   }
 

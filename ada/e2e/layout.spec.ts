@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { buildNeighbourhood, hookState, startNewGame, watchErrors } from "./helpers";
+import { buildNeighbourhood, hookState, selectTile, startNewGame, watchErrors } from "./helpers";
 
 /**
  * Görsel yerleşim denetimi: masaüstünde ve telefonda üst çubuk, paneller, bilgi katmanı lejantı
@@ -16,9 +16,21 @@ interface Box {
 
 async function boxOf(loc: Locator, what: string): Promise<Box> {
   await expect(loc, `${what} görünmüyor`).toBeVisible();
-  const b = await loc.boundingBox();
-  expect(b, `${what} kutusu yok`).not.toBeNull();
-  return b!;
+  // Paneller açılırken kısa bir kayarak belirme canlandırması oynar (ör. 12 px aşağıdan); kutu
+  // durağan yerinde ölçülür. Sonsuz döngülü canlandırmalar beklenmez. Bekleme ve ölçüm tek
+  // çağrıdadır: yazılımla çizimde sayfaya her gidiş-dönüş bir kare kadar sürer.
+  const b = await loc.evaluate(async (el) => {
+    await Promise.all(
+      el
+        .getAnimations()
+        .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime ?? Infinity)))
+        .map((a) => a.finished.catch(() => undefined)),
+    );
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  expect(b.width > 0 && b.height > 0, `${what} kutusu yok`).toBe(true);
+  return b;
 }
 
 /** Öğe tamamen ekranın içinde. */
@@ -30,6 +42,21 @@ async function inViewport(page: Page, loc: Locator, what: string): Promise<Box> 
   expect(b.x + b.width, `${what} sağdan taşıyor (${b.x + b.width} > ${vp.width})`).toBeLessThanOrEqual(vp.width + 0.5);
   expect(b.y + b.height, `${what} alttan taşıyor (${b.y + b.height} > ${vp.height})`).toBeLessThanOrEqual(vp.height + 0.5);
   return b;
+}
+
+/**
+ * Öğe gerçekten dokunulabilir: gerekirse kendi kayan kabında görünür kılınır, sonra ortasındaki
+ * nokta başka bir arayüz parçasının altında kalmıyor (ör. kaydet/menü düğmeleri, kamera düğmeleri).
+ */
+async function reachable(loc: Locator, what: string): Promise<void> {
+  await expect(loc, `${what} görünmüyor`).toBeVisible();
+  const free = await loc.evaluate((el) => {
+    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !!hit && el.contains(hit);
+  });
+  expect(free, `${what} başka bir parçanın altında`).toBe(true);
 }
 
 function intersects(a: Box, b: Box): boolean {
@@ -74,13 +101,15 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function checkLayout(page: Page, label: string, viewSize: number, scrollers: readonly string[] = []): Promise<void> {
-  // Yazılımla (SwiftShader) çizimde her ekran görüntüsü birkaç saniye sürer.
-  test.setTimeout(480_000);
+  // Yazılımla (SwiftShader) çizimde her kare, dolayısıyla sayfaya her gidiş-dönüş yavaştır; 1440×900
+  // masaüstünde telefonun yaklaşık üç katı sürer (2026-12-03: ~6,3 ve ~2,2 dk). Sınır yalnızca
+  // takılmaya karşıdır.
+  test.setTimeout(900_000);
   const errors = watchErrors(page);
   await page.goto("/?test");
   await startNewGame(page, "Yerleşim", 20_260_101);
   await page.getByTestId("speed-0").click();
-  await buildNeighbourhood(page, viewSize);
+  const home = await buildNeighbourhood(page, viewSize);
   // Bir ay ve birkaç gün: ay raporu, grafikler ve nüfus oluşsun.
   await page.evaluate(() => window.__adaTest!.advanceDays(40));
   const s = await hookState(page);
@@ -91,12 +120,22 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
   // Üst çubuk: tarih, saat, hız, para, nüfus, mutluluk, altyapı, katman ve istatistik düğmeleri
   const banner = page.getByRole("banner");
   const top = await inViewport(page, banner, "üst çubuk");
-  for (const id of ["clock-date", "clock-time", "speed-0", "speed-1", "speed-2", "speed-3", "money", "population", "happiness", "infra-stat", "layers-btn", "stats-btn", "save-btn", "game-menu-btn"]) {
+  for (const id of ["clock-date", "clock-time", "speed-0", "speed-1", "speed-2", "speed-3", "money", "population", "happiness", "infra-stat", "transport-stat", "layers-btn", "stats-btn", "save-btn", "game-menu-btn"]) {
     await inViewport(page, page.getByTestId(id), id);
+    // Telefonda göstergeler şeridi kayabilir; her biri kaydırınca erişilebilir olmalı.
+    await reachable(page.getByTestId(id), id);
   }
   for (const id of ["clock-date", "money", "population-value", "happiness-value"]) await notClipped(page.getByTestId(id), id);
-  const toolbar = await inViewport(page, page.getByRole("navigation", { name: "Araçlar" }), "araç çubuğu");
+  const nav = page.getByRole("navigation", { name: "Araçlar" });
+  const toolbar = await inViewport(page, nav, "araç çubuğu");
   expect(intersects(top, toolbar), "üst çubuk araç çubuğunun üstüne biniyor").toBe(false);
+  // Araçların hepsi kaydırmadan görünür (telefonda sekiz araç tek satırda).
+  for (const tool of await nav.getByRole("button").all()) {
+    const b = await boxOf(tool, "araç düğmesi");
+    const name = (await tool.textContent())?.trim() ?? "?";
+    expect(b.x >= toolbar.x - 0.5 && b.x + b.width <= toolbar.x + toolbar.width + 0.5, `${name} aracı çubuğa sığmıyor`).toBe(true);
+    await notClipped(tool, `${name} aracı`);
+  }
   await noPageOverflow(page);
   await shot(page, `${label}-hud`);
 
@@ -105,6 +144,7 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
     ["money", "economy-panel"],
     ["population", "city-panel"],
     ["infra-stat", "infra-panel"],
+    ["transport-stat", "transport-panel"],
   ] as const) {
     await page.getByTestId(button).click();
     const p = page.getByTestId(panel);
@@ -122,7 +162,8 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
   }
 
   // Bilgi katmanları: menü ve her katmanın lejantı
-  for (const layer of ["power", "water", "coverage", "density", "occupancy", "happiness"]) {
+  // Şehir (Aşama 2) ve ulaşım (Aşama 3) katmanlarının hepsi.
+  for (const layer of ["power", "water", "coverage", "density", "occupancy", "happiness", "roads", "roadLinks", "traffic", "roadAccess", "busLines", "ferryLines", "serviceTime"]) {
     await page.getByTestId("layers-btn").click();
     const menu = page.getByTestId("layer-menu");
     await inViewport(page, menu, "katman menüsü");
@@ -134,7 +175,7 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
     expect(intersects(lb, toolbar), `${layer} lejantı araç çubuğunun üstüne biniyor`).toBe(false);
     expect(intersects(lb, top), `${layer} lejantı üst çubuğun üstüne biniyor`).toBe(false);
     await noInnerOverflow(legend, `${layer} lejantı`);
-    if (layer === "power" || layer === "coverage") await shot(page, `${label}-layer-${layer}`);
+    if (layer === "power" || layer === "coverage" || layer === "serviceTime") await shot(page, `${label}-layer-${layer}`);
   }
   await page.getByTestId("layers-btn").click();
   await page.getByTestId("layer-none").click();
@@ -144,7 +185,7 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
   // İstatistik penceresi: her sekme ekrana sığar, yatay taşmaz
   await page.getByTestId("stats-btn").click();
   const dialog = page.getByRole("dialog");
-  for (const tab of ["general", "economy", "energy", "water", "services", "population"]) {
+  for (const tab of ["general", "economy", "energy", "water", "services", "population", "transport"]) {
     await page.getByTestId(`stats-tab-${tab}`).click();
     const panel = page.getByTestId(`stats-panel-${tab}`);
     await expect(panel).toBeVisible();
@@ -161,6 +202,44 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
   }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+
+  // Ayrıntı paneli (telefonda alttan açılır): ekrana sığar, çubuklara binmez ve Kapat düğmesi
+  // başka bir parçanın (ör. sağ üstteki kamera düğmeleri) altında kalmaz.
+  await selectTile(page, home.hx, home.hz);
+  const details = page.getByRole("complementary", { name: "Ayrıntılar" });
+  const db = await inViewport(page, details, "ayrıntı paneli");
+  expect(intersects(db, toolbar), "ayrıntı paneli araç çubuğunun üstüne biniyor").toBe(false);
+  expect(intersects(db, top), "ayrıntı paneli üst çubuğun üstüne biniyor").toBe(false);
+  await noInnerOverflow(details, "ayrıntı paneli", scrollers);
+  const close = details.getByRole("button", { name: "Kapat" }).first();
+  await reachable(close, "ayrıntı panelinin Kapat düğmesi");
+  await shot(page, `${label}-details`);
+
+  // Açık bir katman ve ayrıntı paneli birlikte: lejant panelle, çubuklarla çakışmaz. Telefonda açık
+  // panel lejantın yerini kaplar; tutamaçla başlığına kadar küçültülünce lejant onun üstüne çıkar.
+  if (page.viewportSize()!.width <= 760) {
+    await details.getByTestId("details-handle").click();
+    await expect(details.getByTestId("details-handle")).toHaveAttribute("aria-expanded", "false");
+  }
+  await page.getByTestId("layers-btn").click();
+  await page.getByTestId("layer-power").click();
+  if (await page.getByTestId("layer-menu").isVisible()) await page.getByTestId("layers-btn").click();
+  await expect(page.getByTestId("layer-menu")).toHaveCount(0);
+  const legend = page.getByTestId("legend");
+  const lb = await inViewport(page, legend, "ayrıntı paneli açıkken lejant");
+  const sb = await inViewport(page, details, "lejantla birlikte ayrıntı paneli");
+  expect(intersects(lb, sb), "lejant ayrıntı panelinin üstüne biniyor").toBe(false);
+  expect(intersects(lb, toolbar), "lejant araç çubuğunun üstüne biniyor").toBe(false);
+  expect(intersects(sb, toolbar), "ayrıntı paneli araç çubuğunun üstüne biniyor").toBe(false);
+  expect(intersects(lb, top), "lejant üst çubuğun üstüne biniyor").toBe(false);
+  await reachable(close, "lejantla birlikte Kapat düğmesi");
+  await shot(page, `${label}-details-legend`);
+  await page.getByTestId("layers-btn").click();
+  await page.getByTestId("layer-none").click();
+  if (await page.getByTestId("layer-menu").isVisible()) await page.getByTestId("layers-btn").click();
+  await expect(legend).toHaveCount(0);
+  await close.click();
+  await expect(details).toHaveCount(0);
 
   expect(errors, errors.join("\n")).toEqual([]);
 }

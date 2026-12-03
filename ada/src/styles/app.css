@@ -2476,6 +2476,12 @@ ul.todo li::before {
   display: none;
 }
 
+/* Lejant ile ayrıntı panelinin ortak kabı: masaüstünde kutu üretmez, ikisi kendi yerinde durur.
+   Telefonda alttan bir yığındır (aşağıdaki ekran kuralları). */
+.sheet-stack {
+  display: contents;
+}
+
 .legend-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -3003,14 +3009,16 @@ ul.todo li::before {
   .toolbar {
     flex-direction: row;
     justify-content: space-between;
+    gap: 2px;
     overflow-x: auto;
-    padding: 5px;
+    padding: 4px;
   }
 
+  /* Sekiz araç 360 piksellik telefona da kaydırmadan sığar; daha dar ekranda çubuk yatay kayar. */
   .tool-btn {
     flex: 1;
     width: auto;
-    min-width: 50px;
+    min-width: 40px;
     height: 52px;
   }
 
@@ -3020,12 +3028,29 @@ ul.todo li::before {
     max-height: 48vh;
   }
 
-  .details {
+  /* Alttan açılan yığın: ayrıntı paneli araç çubuğunun hemen üstünde; panel başlığına kadar
+     küçültülünce açık katmanın lejantı onun üstünde görünür (ikisi birbirine binmez). */
+  .sheet-stack {
+    position: absolute;
     left: var(--gutter);
     right: var(--gutter);
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+  }
+
+  .sheet-stack > * {
+    pointer-events: auto;
+  }
+
+  .details {
+    position: relative;
+    left: auto;
+    right: auto;
     width: auto;
     top: auto;
-    bottom: calc(80px + env(safe-area-inset-bottom));
     max-height: 52vh;
     padding-top: 4px;
   }
@@ -3152,7 +3177,40 @@ ul.todo li::before {
     padding: 0 4px;
   }
 
+  /* Göstergeler dar telefonda tek satıra sığmayabilir (para, nüfus, mutluluk, altyapı, ulaşım):
+     şerit kendi hücresinde kalır, kaydet/menü düğmelerinin altına girmez; sığmazsa yatay kayar. */
+  .tb-center {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .tb-center::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Şeridin sağ kenarında solma: sığmayan göstergelerin devam ettiğini belli eder. Kenara yapışık
+     boş bir öğedir ve yalnızca şeridin sağ dolgusu kadar yer kaplar (son gösterge örtülmez). */
+  .tb-center {
+    padding-right: 18px;
+  }
+
+  .tb-center::after {
+    content: "";
+    position: sticky;
+    right: 0;
+    flex: none;
+    align-self: stretch;
+    width: 18px;
+    margin-right: -18px;
+    background: linear-gradient(90deg, rgba(12, 30, 48, 0), var(--panel-strong) 80%);
+    pointer-events: none;
+  }
+
   .tb-center .stat {
+    flex: none;
     gap: 5px;
     padding: 0 6px;
   }
@@ -3199,9 +3257,10 @@ ul.todo li::before {
   }
 
   .legend {
-    left: var(--gutter);
-    right: var(--gutter);
-    bottom: calc(80px + env(safe-area-inset-bottom));
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
     width: auto;
     max-height: 30vh;
     padding: 8px 10px;
@@ -3217,7 +3276,8 @@ ul.todo li::before {
     display: none;
   }
 
-  .hud:has(.details) .legend,
+  /* Açık ayrıntı paneli lejantın yerini kaplar; panel küçültülünce lejant onun üstüne çıkar. */
+  .hud:has(.details:not(.collapsed)) .legend,
   .hud:has(.build-menu) .legend,
   .hud:has(.tool-panel) .legend {
     display: none;

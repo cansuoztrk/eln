@@ -14,6 +14,7 @@ import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { formatKm, formatMinutes } from "../format";
 import { Meter, pct, Row } from "./Panels";
+import { useRevealMap } from "./sheet";
 
 /**
  * Ulaşım panelleri: yol kesimi, otobüs/feribot hattı ve şehrin ulaşım özeti. Bütün değerler
@@ -142,6 +143,7 @@ export function RoadDetails({ tile }: { tile: number }) {
   useUI((s) => s.worldRevision);
   const hour = useHour();
   const layer = useUI((s) => s.layer);
+  const revealMap = useRevealMap();
   const game = session.game;
   if (!game || !game.world.road[tile]) return null;
   const world = game.world;
@@ -265,7 +267,17 @@ export function RoadDetails({ tile }: { tile: number }) {
       )}
       {d.bridge && <BridgeInfo key={d.section} game={game} tiles={tiles} lines={lines} />}
       <div className="panel-actions">
-        <button type="button" className={`btn${layer === "traffic" ? " on" : ""}`} onClick={() => session.setLayer("traffic")} aria-pressed={layer === "traffic"}>
+        <button
+          type="button"
+          className={`btn${layer === "traffic" ? " on" : ""}`}
+          onClick={() => {
+            const opening = layer !== "traffic";
+            session.setLayer("traffic");
+            if (opening) revealMap();
+          }}
+          aria-pressed={layer === "traffic"}
+          data-testid="road-traffic-layer"
+        >
           <Icon name="car" /> Trafik katmanı
         </button>
       </div>
@@ -499,7 +511,7 @@ export function TransportPanel() {
             {MODE_KEYS.map((m) => (
               <Row key={m} label={`· ${MODE_NAMES[m]}`} value={formatNumber(Math.round(o.byMode[m]))} tone="muted" />
             ))}
-            <Row label="Yol araç seferi" value={formatNumber(Math.round(o.vehicleTrips))} />
+            <Row label="Yol araç seferi" value={formatNumber(Math.round(o.vehicleTrips))} testId="transport-vehicle-trips" />
             {o.unreachable > 0 && <Row label="Yapılamayan yolculuk (yol ya da hat yok)" value={formatNumber(Math.round(o.unreachable))} tone="warn" />}
           </>
         ) : (
@@ -508,7 +520,7 @@ export function TransportPanel() {
       </section>
       <section>
         <h4>Şu an (saat {hh})</h4>
-        <Row label="Yoldaki araç" value={`${formatNumber(Math.round(o.current.flow))} araç/sa`} />
+        <Row label="Yoldaki araç" value={`${formatNumber(Math.round(o.current.flow))} araç/sa`} testId="transport-flow" />
         <Row label="Ortalama hız" value={o.current.vehicleKm > 0 ? `${formatNumber(o.current.avgSpeed, 0)} km/sa` : "—"} />
         <Row label="Tıkalı yolda geçen araç-km" value={pct(o.current.congested)} tone={o.current.congested > 0.2 ? "warn" : undefined} />
         <Meter value={o.current.congested} tone={o.current.congested > 0.2 ? "bad" : o.current.congested > 0.05 ? "warn" : "good"} />
@@ -523,7 +535,15 @@ export function TransportPanel() {
               const day = transit.lastDay.get(p.line.id);
               return (
                 <li key={p.line.id}>
-                  <button type="button" onClick={() => session.selectLine(p.line.id)} data-testid={`line-row-${p.line.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      session.selectLine(p.line.id);
+                      // Telefonda panel ekranı kaplar; hattın ayrıntısı alttan açılır, panel kapanır.
+                      if (matchMedia("(max-width: 760px)").matches) useUI.setState({ panel: null });
+                    }}
+                    data-testid={`line-row-${p.line.id}`}
+                  >
                     <span className="dot" style={{ background: lineColor(p) }} aria-hidden="true" />
                     <Icon name={p.line.mode === "bus" ? "bus" : "ferry"} size={16} />
                     <span className="grow">{p.line.name}</span>

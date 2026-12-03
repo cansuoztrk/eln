@@ -107,6 +107,31 @@ describe("işe gidiş: yolculuk süresiyle eşleştirme", () => {
     expect(g.sim.totals.unreachable).toBe(0);
   });
 
+  it("göçle gelen hanenin işe ulaşamayan çalışanları geldiği anda sayılır (tam eşleştirmeyi beklemez)", () => {
+    const g = flatGame({ size: 48, money: 50_000_000 });
+    utilities(g, 2, 2);
+    const home = place(g, "apartment", 6, 3); // önü z = 5, yolu yok
+    const office = place(g, "office", 30, 3);
+    road(g, 28, 5, 34, 5); // yalnızca ofisin önünde
+    g.buildNetwork("power", 2, 5, 31, 5);
+    g.buildNetwork("water", 2, 5, 31, 5);
+    g.sim.refresh();
+    expect(g.sim.city.sims.get(office.id)!.active).toBe(true);
+    const emp = g.sim.employment;
+    const [a] = workers(g, home, 1);
+    emp.assign(sorted(g)); // bütün hanelerle
+    expect(a.jobs).toEqual([]);
+    expect(emp.totals().unreachable).toBe(2);
+    // Göçteki gibi yalnızca yeni gelen haneyle eşleştirme: onun çalışanları da sayıma eklenir.
+    const [b] = workers(g, home, 1);
+    emp.assign([b]);
+    expect(b.jobs).toEqual([]);
+    expect(emp.totals().unreachable).toBe(4);
+    // Bütün hanelerle yeniden eşleştirme aynı sayıyı verir.
+    emp.assign(sorted(g));
+    expect(emp.totals().unreachable).toBe(4);
+  });
+
   it(`${TRANSPORT.maxCommuteMinutes} dakikadan uzun yolculuktaki işe girilmez; kısayol açılınca girilir`, () => {
     const g = flatGame({ size: 64, money: 100_000_000, unlimited: true });
     utilities(g, 2, 2);

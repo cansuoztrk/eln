@@ -1,6 +1,8 @@
-# ADA — Oyun sistemleri (Aşama 2: Yaşayan Şehir)
+# ADA — Oyun sistemleri (Aşama 2–3: yaşayan şehir ve ulaşım)
 
-Bu belge şehir simülasyonunun **gerçekte nasıl hesaplandığını** anlatır. Bütün sayılar
+Bu belge şehir simülasyonunun **gerçekte nasıl hesaplandığını** anlatır. Yol ağı, rota bulma,
+yolculuklar, trafik, otobüs, feribot ve görsel araçlar ayrı bir belgede:
+[`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md); kayıt biçimi: [`SAVE_FORMAT.md`](SAVE_FORMAT.md). Bütün sayılar
 `src/game/sim/balance.ts` (simülasyon), `src/game/economy/balance.ts` (inşaat bedelleri) ve
 `src/game/catalog/buildings.ts` (yapı değerleri) içindedir; buradaki değerler oradan alınmıştır.
 Bir sayı değişirse bu belge de güncellenir.
@@ -54,9 +56,17 @@ yolculuk süresi diye sunulmaz.
 
 ## İstihdam — `EmploymentSystem`
 
-- Her yetişkin çalışan **aynı adadaki**, çalışır durumdaki (elektriği ve suyu olan) en yakın
-  boş işe yerleşir. Yol ağı ya da yolculuk hesabı yoktur: uzaklık yapı merkezleri arasındaki
-  düz mesafedir ve yalnızca "hangi iş yeri" seçimini belirler.
+- Her yetişkin çalışan, çalışır durumdaki (elektriği ve suyu olan) iş yerleri içinde
+  **yolculuk süresi en kısa** boş işe yerleşir: yol ağında otomobil süresi (dünün
+  tıkanıklığıyla) ya da otobüs/feribot hattıyla kapıdan kapıya süre, hangisi kısaysa; en çok
+  60 dakika. Kuş uçuşu mesafe kullanılmaz.
+- **Işınlanma yok:** yolu olmayan evden kimse işe gidemez; yol ya da hatla hiçbir çalışan iş
+  yerine ulaşamayan çalışan işsiz kalır ve "işe ulaşamayan" diye ayrıca sayılır (şehir
+  panelinde ayrı satır; yeni taşınan hanenin çalışanları geldikleri saatte sayıma katılır). Yol
+  adalar arasında ancak köprüyle, feribot hattı her zaman bağlantı kurar.
+- Yol ya da hat değişip işine bağlantı tamamen koparsa çalışan işini bırakır; yalnızca yolculuk
+  uzadıysa işini korur. Eşleştirme yalnızca bir şey değişince (boş iş, yol, hat, tıkanıklık
+  çarpanları, taşınma) yeniden yapılır.
 - Çalışmayan iş yeri personelini korur ama yeni kimseyi işe almaz.
 - İşgücü, çalışan ve iş sayıları şehir panelinde ve istatistiklerde gerçek değerleriyle
   görünür; personel oranı hizmet yapılarının kapasitesini etkiler.
@@ -84,7 +94,11 @@ yolculuk süresi diye sunulmaz.
   dükkânların satış kapasitesi, en çok 1) çarpılır: müşteri yoksa ciro da yoktur.
 - **Gider:** yapı bakımı (katalogdaki aylık bakım, seviyeye göre), elektrik ve su üretim
   gideri (üretilen miktar × yapının birim üretim gideri), kamu hizmeti işletme gideri,
-  ve şebeke bakımı (yol 8, hat 2, boru 3 ₺/kare/ay).
+  şebeke bakımı (hat 2, boru 3 ₺/kare/ay) ve Aşama 3'ün ulaşım kalemleri: yol bakımı yol
+  türüne göre (5–36 ₺/kare/ay), köprü bakımı köprü türüne göre (30–70 ₺/kare/ay), durak ve
+  terminal bakımı, diğer ulaşım yapılarının bakımı, otobüs ve feribot işletme gideri.
+- **Toplu taşıma geliri:** her gün sonunda hatların o günkü yolcularından bilet geliri ve
+  araç × günlük gider hesaplanır, ay boyunca birikir (ayrıntı `TRANSPORT_SYSTEM.md`).
 - **Birikim:** gelir ve giderler her saat o anki oranlarla birikir; ay uzunluğu gerçek
   takvimden gelir.
 - **Ay sonu:** birikimler kalem kalem kasaya işlenir (tam liraya yuvarlanır; sıfır kalem
@@ -128,13 +142,19 @@ yolculuk süresi diye sunulmaz.
   kültür, atık toplama (katalogdaki `serviceType`). Her hizmetin yükü kendi kitlesinden
   gelir: sağlık bütün sakinler, ilkokul ilkokul çağındaki çocuklar, lise lise çağındaki
   gençler, üniversite öğrenciler.
-- **Kapsam:** hizmet yapısının yarıçapı (kare) içindeki, **aynı adadaki** konutlar hizmete
-  erişir. Uzaklık kuş uçuşu ölçülür; **yolculuk süresi değildir.**
+- **Kapsam (Aşama 3):** hizmet yapısı **yol üzerinden** ulaştığı konutlara hizmet verir.
+  Katalogdaki yarıçap bir süre sınırına çevrilir: yarıçap × 100 m × 1,3 ÷ 500 m/dk (18 karelik
+  hastane ≈ 4,7 dk); süre serbest akıştaki otomobil süresidir. Sınırın %60'ına kadar erişim
+  ağırlığı tamdır, sınırda yarıya iner. Köprü yolun parçasıdır; feribot hizmete sayılmaz. Yolu
+  olmayan hizmet yapısı ya da konut hizmet alamaz.
 - **Etkin kapasite:** hizmet kapasitesi × (0,3 + 0,7 × personel oranı). Yapı çalışmıyorsa
   (elektrik/su yok) kapasite 0'dır.
-- **Yük ve erişim:** yarıçaptaki konutların ihtiyacı (ör. ilkokul için ilkokul çağındaki
-  çocuklar) toplanır; erişim = kapasite / yük (en çok 1). Kapasitesi aşılan yapının
-  kapsamı zayıflar. Erişimi 0,5'e ulaşan nüfus "kapsamda" sayılır.
+- **Yük ve erişim (iki adımlı yüzen alan):** her hizmet yapısı için oran = etkin kapasite ÷
+  ulaştığı ihtiyaç sahibi nüfus (konut başına erişim ağırlığıyla; ör. ilkokul için ilkokul
+  çağındaki çocuklar). Her konutun erişimi = kendisine ulaşan yapıların oran × ağırlık toplamı
+  (en çok 1). Kapasitesi aşılan yapının kapsamı zayıflar. Erişimi 0,5'e ulaşan nüfus
+  "kapsamda" sayılır. Kimin kime ulaştığı yalnızca yol, köprü ya da yapı değişince yeniden
+  hesaplanır.
 - **Çevre puanı:** taban 0,35 + atık hizmeti × 0,25 + çevredeki ağaçlar × 0,25 + park × 0,15
   − kirlilik.
 
@@ -146,14 +166,17 @@ yolculuk süresi diye sunulmaz.
   türetilir. Yeni yapı eklemek için katalogda bir tanım yeterlidir; zorunlu olmayan alanlar
   isteğe bağlıdır. `profileProblems()` tutarsız tanımı (ör. kapasitesiz hizmet) yakalar.
 - İnşa menüsü ve yapı paneli **yalnızca simülasyonun kullandığı değerleri** gösterir
-  (`ui/format.ts` → `SHOWN_STATS`). Katalogdaki ziyaretçi, öğrenci ve hasta sayılarını henüz
-  hiçbir sistem kullanmadığı için gösterilmez; veri Aşama 3'teki yolculuklar için katalogda
-  durur. Bir birim testi panelde görünen her değerin profilde karşılığı olduğunu denetler.
+  (`ui/format.ts` → `SHOWN_STATS`). Ziyaretçi, öğrenci ve hasta sayıları Aşama 3'ten beri
+  yolculuk talebinde kullanılır (alışveriş, eğlence ve turist çekimi; okul ve hastane
+  kapasitesi) ve yalnızca kullanıldıkları yapılarda gösterilir. Bir birim testi panelde görünen
+  her değerin profilde karşılığı olduğunu denetler.
 
 ## Bilgi katmanları — `overlays.ts`
 
-Normal görünüm dışında altı katman vardır; her biri kare ve yapı renkleri ile **sayılı bir
-lejant** üretir (her öğenin simgesi ve metni vardır, renk tek başına anlam taşımaz; sayısı
+Normal görünüm dışında on üç katman vardır: aşağıdaki altı şehir katmanı ve yedi ulaşım katmanı
+(yol ağı, yol bağlantıları, trafik yoğunluğu, yol erişilebilirliği, otobüs hatları, feribot
+hatları, hizmet erişim süreleri; ayrıntı `TRANSPORT_SYSTEM.md`). Her biri kare ve yapı renkleri ile
+**sayılı bir lejant** üretir (her öğenin simgesi ve metni vardır, renk tek başına anlam taşımaz; sayısı
 sıfır olan durum lejantta gösterilmez):
 
 | Katman | Gösterdiği |
@@ -167,21 +190,23 @@ sıfır olan durum lejantta gösterilmez):
 
 ## Şehir istatistikleri — `ui/hud/StatsDialog.tsx`
 
-Altı sekme: **Genel, Ekonomi, Enerji, Su, Hizmetler, Nüfus.** Grafikler günlük örneklerden
+Yedi sekme: **Genel, Ekonomi, Enerji, Su, Hizmetler, Nüfus, Ulaşım.** Grafikler günlük örneklerden
 (son 180 gün) ve ay raporlarından (son 36 ay) çizilir; uydurma ya da doldurma veri yoktur.
 Çizgi grafik en az iki günlük veri ister, yoksa bunu söyler. Her grafiğin tablo görünümü
 vardır; tek seri lejantsız, çok seri lejantlıdır.
 
-## Kayıt — sürüm 2
+## Kayıt — sürüm 3
 
-- Kayıt biçimi `ada-save` sürüm **2**: dünya (hat ve boru katmanları dahil) + ekonomi +
-  şehir simülasyonu (zaman, hız, haneler, sıradaki hane ve taşınma birikimi, rastgele
-  üretecin durumu, ay birikimi, ay raporları, günlük örnekler, günlük gelen/giden sayıları,
-  vergiler, depolardaki su, son bütçe uyarısının ayı).
-- Haneler yer kazanmak için sayı dizisi olarak saklanır; değerler yuvarlanmaz.
-- **Sürüm 1 kayıtları açılır:** simülasyon bölümü olmadığı için oyun 01.01.2026'da, boş
-  nüfusla ve varsayılan vergilerle başlar; hat ve boru boş gelir. Bozuk alanlar güvenli
-  varsayılanlara döner, geçersiz haneler atlanır. Kayıt sessizce silinmez.
+- Kayıt biçimi `ada-save` sürüm **3**: dünya (yol türleri, köprüler, hat ve boru katmanları
+  dahil) + ekonomi + şehir simülasyonu (zaman, hız, haneler, sıradaki hane ve taşınma birikimi,
+  rastgele üretecin durumu, ay birikimi, ay raporları, günlük örnekler, günlük gelen/giden
+  sayıları, vergiler, depolardaki su, son bütçe uyarısının ayı) + ulaşım (hatlar, bilet ücretleri,
+  kalabalık cezaları, hatların son günü, tıkanıklık çarpanları, 30 günlük trafik geçmişi).
+- Haneler yer kazanmak için sayı dizisi olarak saklanır; değerler yuvarlanmaz. Yeniden
+  hesaplanabilen veri (yol grafiği, rotalar, hat çözümleri, trafik ataması) kayda girmez.
+- **Sürüm 1 ve 2 kayıtları açılır:** eksik bölümler güvenli varsayılanla başlar (sürüm 1'de
+  simülasyon 01.01.2026'dan, sürüm 1–2'de bütün yollar şehir yolu, köprü ve hat yok). Bozuk
+  alanlar ayıklanır, kayıt sessizce silinmez. Alan alan ayrıntı: [`SAVE_FORMAT.md`](SAVE_FORMAT.md).
 
 ## Testler
 
@@ -189,38 +214,60 @@ vardır; tek seri lejantsız, çok seri lejantlıdır.
 | --- | --- |
 | `tests/game.test.ts` | Aşama 1: dünya üretimi, katalog, yerleştirme, yol, arazi, adalar, kayıt biçimi; panelde yalnızca simüle edilen değerler |
 | `tests/time.test.ts` | sabit adım, duraklatma, sekme dönüşünde sıçramama, takvim, olay sırası, ay sonu yayını |
-| `tests/population.test.ts` | kapasite sınırı, taşınma, yıkımda yer değiştirme, iş, ayrılma, belirlenimcilik, mutluluk (nüfus yokken "—", etkenler, vergi etkisi) |
+| `tests/population.test.ts` | kapasite sınırı, taşınma, yıkımda yer değiştirme, iş (yol bağlantılı), ayrılma, belirlenimcilik, mutluluk (nüfus yokken "—", etkenler, vergi etkisi) |
 | `tests/economy.test.ts` | vergi, bakım, ay sonu hesabı ve defter, aynı durumun aynı tutarı vermesi, vergi sınırları, eksi bütçe ve otomatik silmeme, sınırsız bütçe |
 | `tests/electricity.test.ts` | bileşenler, öncelikli kesinti, hat bedeli, yapı iletimi |
 | `tests/water.test.ts` | pompa-elektrik bağı, santral-arıtma döngüsü, depo |
-| `tests/services.test.ts` | yarıçap, ada sınırı, kapasite, personel |
+| `tests/services.test.ts` | yol üzerinden süre sınırı ve süreyle azalan erişim, yolsuz konut, köprü, kapasite, personel, çevre puanı (feribotun hizmete sayılmaması `ferry.test.ts`'te) |
 | `tests/overlays.test.ts` | katman renkleri ve lejant sayıları gerçek durumla aynı |
 | `tests/save-v2.test.ts` | sürüm 2 kayıt-yükleme eşitliği, sürüm 1 kaydı ve dosyası, bozuk bölüm, daha yeni sürümün reddi |
+| `tests/save-v3.test.ts` | sürüm 3 kayıt-yükleme-devam eşitliği (veritabanı ve dosya), gerçek sürüm 2 ve sürüm 1 kayıtları, bozuk ulaşım bölümü |
+| `tests/transport-graph.test.ts`, `commute.test.ts`, `traffic.test.ts`, `transit.test.ts`, `ferry.test.ts`, `transport-layers.test.ts`, `vehicles.test.ts` | ulaşım: yol grafiği ve rotalar, işe gidiş, trafik, otobüs, feribot, ulaşım katmanları, görsel araçlar (ayrıntı `TRANSPORT_SYSTEM.md`) |
 | `tests/models.test.ts` | her yapının kodla üretilen modeli |
 | `tests/turkish.test.ts` | sayılara Türkçe ek (60'a, 75'e, 40'tan …) |
 | `tests/perf.test.ts` | isteğe bağlı ölçüm (`npm run bench`); normal koşuda atlanır |
 | `e2e/smoke.spec.ts` | Aşama 1 duman testi: yeni oyun, yapı, kayıt, devam |
-| `e2e/city.spec.ts` | 15 adımlı yaşayan şehir senaryosu (fareyle kurulum) |
-| `e2e/layout.spec.ts` | masaüstü ve telefonda yerleşim |
+| `e2e/city.spec.ts` | 15 adımlı yaşayan şehir senaryosu (fareyle kurulum; yolsuz evden işe gidilemediği, yol çekilince işe girildiği) |
+| `e2e/layout.spec.ts` | masaüstü ve telefonda yerleşim: üst çubuk, paneller (Ulaşım dahil), 13 katmanın lejantı, 7 istatistik sekmesi, ayrıntı paneli; her düğmenin dokunulabilir olması |
+| `e2e/transport.spec.ts` | 19 adımlı ulaşım senaryosu: masaüstünde fareyle, telefonda dokunmayla |
 
 ## Performans
 
 Simülasyon yalnızca oyun saati ilerlerken çalışır; duraklatılmışken ya da sekme gizliyken hiç
 çalışmaz. 10 dakikalık sabit adımların çoğu yalnızca saati ilerletir; asıl iş saat başında
-(şebekeler, hizmetler, istihdam, mutluluk, göç, gelir-gider birikimi) ve gün başında (örnek,
-ay sonu) yapılır. Varsayılan gün uzunluğunda (5 dakika) saat başı 1× hızda ~12,5 saniyede,
-3× hızda ~4 saniyede bir gelir.
+(şebekeler, hizmetler, istihdam, mutluluk, göç, gelir-gider birikimi, saatin trafik yükü) ve gün
+başında (günün trafik ataması ve tıkanıklık çarpanları, hat geliri ve gideri, örnek, ay sonu)
+yapılır. Varsayılan gün uzunluğunda (5 dakika) saat başı 1× hızda ~12,5 saniyede, 3× hızda ~4
+saniyede bir; gün sonu 1× hızda 5 dakikada, 3× hızda ~100 saniyede bir gelir.
 
-`npm run bench` ile ölçülen saat başı süresi (Node 22, düz harita, dolu kent; tarayıcıda
-benzer, makineye göre değişir):
+`npm run bench` düz haritaya yol ızgaralı bir kent kurar (yapıların ön cephesi yola bakar;
+elektrik, su ve temel hizmetler yeter), kent dolana kadar 20 gün ilerletir, sonra 48 saatlik
+adımı ölçer. Gün sonunu içeren iki adım ayrıca yazılır; "olağan saat" onların dışındaki 46
+saattir. Node 22, aynı makinede art arda iki koşu (2026-12-03); süreler makineye göre değişir:
 
-| Kent | Yapı | Nüfus | Hane | Ortanca | En kötü |
-| --- | --- | --- | --- | --- | --- |
-| Orta | 191 | ~7.200 | ~3.000 | ~2 ms | ~3 ms |
-| Büyük | 755 | ~28.800 | ~12.000 | ~9–11 ms | ~13–16 ms |
-| Çok büyük | 1.884 | ~72.000 | ~30.000 | ~25–29 ms | ~30–38 ms |
+| Kent | Yapı | Nüfus | Günlük yolculuk | Olağan saat ortanca | Olağan saat en kötü | Gün sonu adımı |
+| --- | --- | --- | --- | --- | --- | --- |
+| Orta | 191 | 7.196 | 8.565 | 1,6–1,8 ms | 3,8–4,7 ms | 3,5–6,1 ms |
+| Büyük | 755 | 28.796 | 33.869 | 7,5–8,3 ms | 19,7–28,7 ms | 17,7–28,4 ms |
+| Çok büyük | 1.884 | 72.000 | 84.384 | 23,3–29,0 ms | 34,2–43,0 ms | 64,9–83,6 ms |
+
+**Aşama 2 ile karşılaştırma.** Aynı yol ızgaralı kent Aşama 2 kodunda (sürüm 0.2.0) aynı oturumda
+iki kez ölçüldü: 72.000 kişide saat başı ortanca 28,0–29,8 ms, en kötü 42,0–46,3 ms; gün sonunu
+içeren saat 25–32 ms (Aşama 3'ün başında alınan referans: ortanca 26,1 ms, en kötü 41,7 ms).
+Olağan saat Aşama 2 düzeyinde kaldı (fark ölçüm gürültüsü içinde). Yeni maliyet günde bir kez
+gelen gün sonu adımıdır: çok büyük kentte Aşama 2'ye göre ~40–55 ms fazla.
+
+**Nereye gidiyor** (72.000 kişi, 48 saat, sistem çağrıları sarılarak ölçüldü; toplam ~1,33 sn):
+mutluluk %34, gelir-gider oranları (`EconomySystem.accrue`) %24, hizmet kapsamı (yol süresiyle) %18,
+gün sonu trafik ataması (`TrafficSystem.endOfDay`, çağrı başına 41–80 ms) %9, şebeke çözümü %6,
+özet yayını %6; saatlik trafik, istihdam ve göç her biri %1'in altında. Yani saat başı adım
+Aşama 2'nin sistemlerinden oluşur; ulaşımın payı gün sonundadır.
+
+**Web Worker kararı:** simülasyon ana iş parçacığında kaldı. Ölçülen en uzun adım (çok büyük
+kentte gün sonu, ≤ 84 ms) 3× hızda ~100 saniyede bir gelir; olağan saat Aşama 2 ile aynıdır.
+Bir işçiye taşımak durumu her adımda kopyalamayı ya da paylaşmayı gerektirir; bugünkü süreler bu
+karmaşıklığı haklı çıkarmıyor. Kayıt biçimi düz veri olduğundan ileride taşınabilir (`TODO.md`).
 
 Mutluluk hesabı hane başına nesne üretmeden, sabit dizilerle yapılır. Bir hızlandırma
-sonuçları değiştirmemeli: hanelerin mutluluk ve huzursuzluk değerleri bit düzeyinde aynı
-kalmalı. Çok büyük kentte saat başındaki ~30 ms bir karelik takılma demektir; ayrıntı ve
-olası iyileştirmeler `TODO.md`'de.
+sonuçları değiştirmemeli: hanelerin mutluluk ve huzursuzluk değerleri, trafik hacimleri ve
+çarpanları bit düzeyinde aynı kalmalı. Olası iyileştirmeler `TODO.md`'de.

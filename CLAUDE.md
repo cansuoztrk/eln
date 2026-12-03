@@ -103,6 +103,11 @@ Kurallar:
 
 Önemli kararlar buraya tarihle eklenir (en yeni üstte).
 
+- **2026-12-03 — ADA Aşama 3 (ulaşım, trafik, bağlantılı şehirler).** Oyuna yol türleri ve köprüler, yol grafiği
+  ve rota motoru, yol üzerinden hizmet ve iş erişimi, saatlik trafik, otobüs ve feribot hatları eklendi
+  (`ada/src/game/transport`, kayıt biçimi sürüm 3; sürüm 1 ve 2 kayıtları açılır). Ayrıntılar
+  `ada/docs/TRANSPORT_SYSTEM.md` ve `ada/docs/SAVE_FORMAT.md`'de. Site ile oyun arasındaki ayrım değişmedi: kök
+  `npm run check` ADA'yı denetlemez, oyunun denetimi `cd ada && npm run check`.
 - **2026-12-02 — ADA Aşama 2 (yaşayan şehir) ve kendi çalışma notları.** Oyuna zaman, nüfus, istihdam, mutluluk,
   ekonomi, elektrik, su ve hizmet simülasyonu eklendi (`ada/src/game/sim`, kayıt biçimi sürüm 2; sürüm 1 kayıtları
   açılır). ADA'ya özgü kurallar artık `ada/CLAUDE.md`'de: bu dosyadaki site kuralları oyuna uygulanmaz, oyunun

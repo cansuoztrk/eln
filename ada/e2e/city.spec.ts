@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { dragNetwork, findNeighbourhood, hookState, look, parseMoney, placeWithMouse, selectTile, startNewGame, watchErrors } from "./helpers";
+import { dragNetwork, dragRoad, findNeighbourhood, hookState, look, parseMoney, placeWithMouse, selectTile, startNewGame, watchErrors } from "./helpers";
 
 /**
- * Aşama 2 uçtan uca: yaşayan şehir. Yapılar, hat ve boru fareyle, oyuncunun araçlarıyla
+ * Aşama 2 uçtan uca: yaşayan şehir. Yapılar, hat, boru ve yol fareyle, oyuncunun araçlarıyla
  * kurulur. Zaman önce gerçek saatle 1× akar; ay sonuna kadar beklememek için sonra test
  * kancası oyunun kendi sabit adımlarını hızlıca çalıştırır (yalnızca `?test` adresinde vardır).
+ * Aşama 3'ten beri işe yol (ya da hat) üzerinden gidilir: mahalle önce yolsuz kurulur, işe
+ * ulaşılamadığı görülür, sonra evle türbin arasına yol çekilir.
  */
 test("yaşayan şehir: ev, elektrik, su, nüfus, ay sonu, kayıt ve devam", async ({ page }) => {
   test.setTimeout(240_000);
@@ -24,7 +26,7 @@ test("yaşayan şehir: ev, elektrik, su, nüfus, ay sonu, kayıt ve devam", asyn
   await page.getByTestId("speed-0").click();
   await expect(page.getByTestId("speed-0")).toHaveAttribute("aria-pressed", "true");
 
-  const { hx, hz } = await findNeighbourhood(page);
+  const { hx, hz } = await findNeighbourhood(page, { road: true });
   await look(page, hx + 3, hz);
 
   // 2. Ev
@@ -92,20 +94,46 @@ test("yaşayan şehir: ev, elektrik, su, nüfus, ay sonu, kayıt ve devam", asyn
   expect(settled.capacity).toBe(4);
   await expect(page.getByTestId("population-value")).toHaveText(String(settled.population));
 
-  // 9. İş ve mutluluk
-  expect(settled.jobs).toBe(4); // türbin 1 + pompa 3
-  expect(settled.employed).toBeGreaterThan(0);
-  expect(settled.employed).toBeLessThanOrEqual(Math.min(settled.workforce, settled.jobs));
+  // 9. İş ve mutluluk. Sayılar ile panel aynı anı göstersin diye bu adımda zaman durur.
+  await page.getByTestId("speed-0").click();
+  const noRoad = await hookState(page);
+  expect(noRoad.jobs).toBe(4); // türbin 1 + pompa 3
+  expect(noRoad.workforce).toBeGreaterThan(0);
+  // Yol yok: kimse işe ulaşamaz ve şehir paneli bunu simülasyonun sayısıyla söyler.
+  expect(noRoad.employed).toBe(0);
+  expect(noRoad.unreachable).toBe(noRoad.workforce);
   await page.getByTestId("population").click();
   await expect(page.getByTestId("city-panel")).toBeVisible();
-  await expect(page.getByTestId("city-population")).toHaveText(`${settled.population} / 4`);
-  await expect(page.getByTestId("city-employed")).toHaveText(String(settled.employed));
+  await expect(page.getByTestId("city-population")).toHaveText(`${noRoad.population} / 4`);
+  await expect(page.getByTestId("city-employed")).toHaveText("0");
+  await expect(page.getByTestId("city-unreachable")).toHaveText(String(noRoad.unreachable));
+  await page.keyboard.press("Escape");
+
+  // Evle türbin arasına, hattın ve borunun üstüne şehir yolu: ikisi de yola değer.
+  await dragRoad(page, { x: hx + 1, z: hz }, { x: hx + 4, z: hz });
+  await expect.poll(async () => (await hookState(page)).roadTiles).toBe(4);
+  await page.getByTestId("tool-select").click();
+  const withRoad = await hookState(page);
+  expect(withRoad.powerTiles).toBe(4);
+  expect(withRoad.pipeTiles).toBe(4);
+  // İşe yerleştirme saat başı yapılır.
+  await page.evaluate(() => window.__adaTest!.advanceHours(1));
+  const hired = await hookState(page);
+  expect(hired.employed).toBeGreaterThan(0);
+  expect(hired.employed).toBeLessThanOrEqual(Math.min(hired.workforce, hired.jobs));
+  expect(hired.unreachable).toBe(0);
+  await page.getByTestId("population").click();
+  await expect(page.getByTestId("city-panel")).toBeVisible();
+  await expect(page.getByTestId("city-population")).toHaveText(`${hired.population} / 4`);
+  await expect(page.getByTestId("city-employed")).toHaveText(String(hired.employed));
+  await expect(page.getByTestId("city-unreachable")).toHaveCount(0);
   const happiness = Number(await page.getByTestId("happiness-value").textContent());
   expect(happiness).toBeGreaterThan(0);
   expect(happiness).toBeLessThanOrEqual(100);
   await expect(page.getByTestId("factors")).toContainText("Elektrik");
   await expect(page.getByTestId("factors")).toContainText("Sağlık");
   await page.keyboard.press("Escape");
+  await page.getByTestId("speed-1").click();
 
   // 10–11. Ay sonu: gelir ve giderler kalem kalem kasaya işlenir
   const beforeMonth = await hookState(page);
@@ -167,6 +195,7 @@ test("yaşayan şehir: ev, elektrik, su, nüfus, ay sonu, kayıt ve devam", asyn
   expect(loaded.buildings).toBe(3);
   expect(loaded.powerTiles).toBe(4);
   expect(loaded.pipeTiles).toBe(4);
+  expect(loaded.roadTiles).toBe(4);
   expect(loaded.reports).toBe(1);
   expect(loaded.lastReport).toEqual(saved.lastReport);
   expect(loaded.happiness).not.toBeNull();

@@ -231,6 +231,15 @@ export function CityPanel() {
         <Row label="Çalışabilir nüfus" value={formatNumber(t.workforce)} testId="city-workforce" />
         <Row label="Çalışan" value={formatNumber(t.employed)} testId="city-employed" />
         <Row label="İşsiz" value={t.workforce ? `${formatNumber(t.unemployed)} (${pct(t.unemploymentRate, 1)})` : "—"} tone={t.unemploymentRate > 0.1 ? "warn" : undefined} />
+        {t.unreachable > 0 && (
+          <Row
+            label="İşe ulaşamayan"
+            value={formatNumber(t.unreachable)}
+            tone="warn"
+            testId="city-unreachable"
+            hint="İşsizlerden, evinden yolla ya da hatla çalışan hiçbir iş yerine ulaşamayanlar: konutun yolu yok ya da bağlı olduğu yol ağında çalışan bir iş yeri yok ve hiçbir hat da bir iş yerine götürmüyor. Yol bağlantıları katmanına bak."
+          />
+        )}
         <Row label="İş yeri kapasitesi" value={formatNumber(t.jobs)} />
         <Row label="Boş iş (çalışan yapılarda)" value={formatNumber(t.openJobs)} />
         {t.understaffed > 0 && <Row label="Personeli eksik yapı" value={formatNumber(t.understaffed)} tone="warn" />}

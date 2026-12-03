@@ -391,7 +391,7 @@ function ServicesTab({ sim }: { sim: SimSnapshot }) {
   }, [sim.version]);
   return (
     <>
-      <Section title="Kapsam" note="Kapsam: ihtiyaç sahibi nüfusun, hizmet alanı içinde ve kapasitesi yeten bir yapıya erişebilen kısmı. Uzaklık kuş uçuşu kare olarak ölçülür; yolculuk süresi değildir.">
+      <Section title="Kapsam" note="Kapsam: ihtiyaç sahibi nüfusun, kapasitesi yeten bir hizmet yapısına yol ağı üzerinden süre sınırı içinde ulaşabilen kısmı. Süre serbest akış hızıyla ölçülür; yola bağlı olmayan konut kapsam dışında kalır.">
         <ServiceList />
       </Section>
       <Section title="Hizmet yapıları" note="Etkin kapasite çalışan sayısıyla orantılıdır: personeli eksik yapı daha az kişiye hizmet verir.">

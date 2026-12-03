@@ -1,4 +1,4 @@
-import { BRIDGE_TYPES, TILE_METERS } from "../catalog/transport";
+import { TILE_METERS } from "../catalog/transport";
 import { MinHeap } from "../core/heap";
 import { allBridgeSpans, deckHeight } from "../rules/bridges";
 import { frontTiles } from "../rules/placement";
@@ -154,9 +154,4 @@ export function berthOf(sea: SeaGrid, b: Building): number | null {
     if (best >= 0) return best;
   }
   return null;
-}
-
-/** En alçak köprünün altından geçebilmek için gereken yükseklik (bilgi için). */
-export function lowestBridgeClearance(): number {
-  return Math.min(...Object.values(BRIDGE_TYPES).map((b) => b.clearance));
 }

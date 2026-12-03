@@ -814,7 +814,8 @@ export class GameSession {
 
   /** Yeni hat (önceki taslak bırakılır). */
   startLine(mode: LineModeId): void {
-    useUI.setState({ lineDraft: emptyLineDraft(mode) });
+    // Açık panel (ör. Ulaşım) kapanır: duraklar haritada seçilir; telefonda panel haritayı örterdi.
+    useUI.setState({ lineDraft: emptyLineDraft(mode), panel: null });
     this.setTool("line");
   }
 
@@ -832,6 +833,7 @@ export class GameSession {
         name: line.name,
         editing: id,
       },
+      panel: null,
     });
     this.setTool("line");
   }

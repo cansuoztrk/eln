@@ -1,4 +1,5 @@
 import { BUILDINGS, CATEGORIES, maxLevel } from "../../game/catalog/buildings";
+import { BRIDGE_TYPES, ROAD_TYPES } from "../../game/catalog/transport";
 import { FACTORS } from "../../game/sim/HappinessSystem";
 import { INFO_LAYERS } from "../../game/sim/overlays";
 import { MAP_SIZES } from "../../game/world/generator";
@@ -13,6 +14,7 @@ const MOUSE: [string, string][] = [
   ["Sağ ya da orta sürükle", "Her araçta kamerayı kaydır"],
   ["Tekerlek", "İmlecin olduğu yere yakınlaş / uzaklaş"],
   ["Shift + sürükle (yol, şebeke)", "Yolu, hattı ya da boruyu kaldır"],
+  ["Tık (hat aracı)", "Durağı ya da terminali hatta ekle; feribot hattında denize tıklayınca ara nokta"],
 ];
 
 const KEYS: [string, string][] = [
@@ -22,8 +24,8 @@ const KEYS: [string, string][] = [
   ["R", "Yerleştirilen yapıyı döndür"],
   ["Boşluk", "Zamanı duraklat / sürdür"],
   ["Shift + 1 · 2 · 3", "Oyun hızı 1× · 2× · 3× (Shift + 0 duraklatır)"],
-  ["B · 1–6", "İnşa menüsü · kategoriler"],
-  ["V · Y · N · X · T · I", "Seç · Yol · Şebeke · Yık · Arazi · Adalar"],
+  ["B · 1–" + CATEGORIES.length, "İnşa menüsü · kategoriler"],
+  ["V · Y · O · N · X · T · I", "Seç · Yol · Hat · Şebeke · Yık · Arazi · Adalar"],
   ["L · C", "Bilgi katmanları arasında geç · şehir istatistikleri"],
   ["Esc", "İptal · pencereyi kapat · oyun menüsü"],
   ["Delete", "Seçili yapıyı yık (ikinci basışta)"],
@@ -35,7 +37,7 @@ const KEYS: [string, string][] = [
 const TOUCH: [string, string][] = [
   ["Tek parmak sürükle", "Kaydır (yol, şebeke ve arazi araçlarında çizer)"],
   ["İki parmak", "Kıstırarak yakınlaş, birlikte sürükleyerek kaydır"],
-  ["Dokun", "Seç · yapı yerini belirle, sonra \"Kur\" ile onayla"],
+  ["Dokun", "Seç · yapı yerini belirle, sonra \"Kur\" ile onayla · hat aracında durağı hatta ekle"],
   ["Sağ alttaki düğmeler", "Döndür, yakınlaş, başlangıca dön"],
 ];
 
@@ -55,11 +57,18 @@ const DONE = [
   `Hizmet kapsamı: yarıçap, kapasite ve personelle; ${INFO_LAYERS.length} bilgi katmanı ve lejantları (${INFO_LAYERS.map((l) => l.name.toLocaleLowerCase("tr")).join(", ")})`,
   "Şehir istatistikleri: gerçek geçmişten grafikler ve tablolar",
   "Kayıt: otomatik ve elle kayıt, kopya kaydetme, dosyaya dışa aktarma ve dosyadan içe aktarma",
+  `Yol ağı: ${Object.keys(ROAD_TYPES).length} yol türü (hız sınırı ve şerit kapasitesiyle), kavşaklar, ${Object.keys(BRIDGE_TYPES).length} köprü türü; yapılar çevrelerindeki yola girişten bağlanır`,
+  "Rota: yol ağı üzerinden en hızlı güzergâh; hizmet kapsamı ve işe gidiş yol üzerindeki süreyle",
+  "Trafik: günün yolculukları saat saat yollara yüklenir; kapasite aşılınca hız düşer, sürücüler tıkanıklığa göre yol seçer",
+  "Otobüs ve feribot hatları: durak ve terminaller, sefer aralığı, araç kapasitesi, yolcu, bilet geliri ve işletme gideri",
+  "Yollarda araçlar, otobüsler ve feribotlar (simülasyonun temsili; ayarlardan kapatılabilir), gece ve gündüz (yalnızca görünüm)",
 ];
 
 const LATER = [
-  "Trafik, yolculuklar, feribot hatları, köprüler ve toplu taşıma (Aşama 3)",
-  "Hava durumu, gece-gündüz, afetler, olaylar, görevler ve sesler (Aşama 4)",
+  "Metro, tramvay, banliyö ve hızlı tren, havalimanı",
+  "Sinyalizasyon, trafik ışıklarının ayarı, gelişmiş yük taşımacılığı",
+  "Hava durumu, afetler, olaylar, görevler ve sesler",
+  "Çok oyunculu oyun ve çevrimiçi paylaşım",
 ];
 
 function Table({ rows }: { rows: [string, string][] }) {
@@ -100,7 +109,7 @@ export function HelpDialog() {
           <Table rows={KEYS} />
         </section>
         <section className="help-status">
-          <h3>Bu sürümde (Aşama 2)</h3>
+          <h3>Bu sürümde (Aşama 3)</h3>
           <ul className="ticks">
             {DONE.map((t) => (
               <li key={t}>{t}</li>
@@ -113,7 +122,7 @@ export function HelpDialog() {
             ))}
           </ul>
           <p className="muted small">
-            Hizmet alanı kuş uçuşu kare olarak ölçülür; yolculuk süresi değildir. Yollar şimdilik yapıların yola bağlı olup olmadığını belirler, trafik yoktur.
+            Hizmet kapsamı ve işe gidiş yol ağı üzerindeki süreyle ölçülür; yola bağlı olmayan yapıya kimse ulaşamaz. Yollardaki her araç o saatte yolda olan bir aracı gösterir ve izlenebilsin diye ağır çekimde gider. Gece ve gündüz yalnızca görünümdür; simülasyonu değiştirmez.
           </p>
         </section>
       </div>
