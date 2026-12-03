@@ -3,6 +3,7 @@ import { rectUnion, type Rect } from "../core/math";
 import { BALANCE } from "../economy/balance";
 import type { World } from "../world/world";
 import { bridgeSpanAt, bridgeTileCost } from "./bridges";
+import { isEntranceRoad, perimeterTiles } from "./placement";
 
 export interface RoadTilePlan {
   x: number;
@@ -26,6 +27,11 @@ export interface RoadPlan {
   changedTiles: number;
   treesCleared: number;
   cost: number;
+  /**
+   * Giriş vermeyen bir türe (otoyol) çevrilen karelerin yanında olup başka giriş karesi
+   * kalmayacak yapılar: yol bağlantılarını kaybederler (plan yine de geçerlidir).
+   */
+  entranceLost: number[];
 }
 
 /** Eğim sınırı: bir yol karesinin köşeleri arasındaki en büyük fark. */
@@ -120,13 +126,46 @@ export function planRoad(
     tiles.push({ x: p.x, z: p.z, ok: !problem, existing: false, change: false });
   }
   const cost = newTiles * def.costPerTile + trees * BALANCE.treeClear + upgrade;
+  const entranceLost = def.entrances ? [] : entranceLoss(world, tiles.filter((t) => t.change && t.ok).map((t) => world.idx(t.x, t.z)));
   let unaffordable = false;
   if (!reason && newTiles === 0 && changedTiles === 0) reason = `Bu güzergâhta zaten ${def.name.toLocaleLowerCase("tr")} var.`;
   if (!reason && !unlimited && cost > money) {
     reason = "Bütçe yetersiz.";
     unaffordable = true;
   }
-  return { tiles, ok: reason === null, reason, unaffordable, type, newTiles, changedTiles, treesCleared: trees, cost };
+  return { tiles, ok: reason === null, reason, unaffordable, type, newTiles, changedTiles, treesCleared: trees, cost, entranceLost };
+}
+
+/**
+ * Giriş vermeyen bir türe çevrilecek karelerin yanındaki yapılardan, çevresinde başka giriş
+ * verebilen yol karesi kalmayacak olanlar (kimlik sırasıyla). Zaten girişi olmayan yapı
+ * sayılmaz: kayıp bu değişiklikten doğmalı.
+ */
+export function entranceLoss(world: World, changed: readonly number[]): number[] {
+  if (!changed.length) return [];
+  const W = world.width;
+  const set = new Set(changed);
+  const near = new Set<number>();
+  for (const t of changed) {
+    const x = t % W;
+    const z = (t / W) | 0;
+    for (const [dx, dz] of [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ]) {
+      const b = world.buildingAt(x + dx, z + dz);
+      if (b) near.add(b.id);
+    }
+  }
+  const out: number[] = [];
+  for (const id of [...near].sort((a, b) => a - b)) {
+    const b = world.buildings.get(id)!;
+    const around = perimeterTiles(b.x, b.z, b.w, b.d).filter((t) => isEntranceRoad(world, t.x, t.z));
+    if (around.length && around.every((t) => set.has(t.z * W + t.x))) out.push(id);
+  }
+  return out;
 }
 
 export function applyRoad(world: World, plan: RoadPlan): Rect | null {

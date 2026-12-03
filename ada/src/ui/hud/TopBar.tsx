@@ -8,6 +8,7 @@ import { Icon } from "../common/icons";
 import { LogoMark } from "../menu/Logo";
 import { formatClock } from "../format";
 import { CityPanel, EconomyPanel, InfraPanel } from "./Panels";
+import { TransportPanel, TransportStat } from "./TransportPanels";
 
 function saveBadgeText(st: SaveStatus, autosave: number): string | null {
   switch (st.state) {
@@ -214,6 +215,7 @@ export function TopBar() {
         <span data-panel-toggle className="infra-wrap">
           <InfraStat onClick={() => session.togglePanel("infra")} open={panel === "infra"} />
         </span>
+        <TransportStat open={panel === "transport"} />
         <div className="stat stat-buildings" title="Yapı sayısı">
           <Icon name="city" />
           <span className="stat-value" data-testid="building-count">
@@ -230,7 +232,7 @@ export function TopBar() {
         </button>
         {panel && (
           <PanelPopover onClose={close}>
-            {panel === "economy" ? <EconomyPanel /> : panel === "city" ? <CityPanel /> : <InfraPanel />}
+            {panel === "economy" ? <EconomyPanel /> : panel === "city" ? <CityPanel /> : panel === "transport" ? <TransportPanel /> : <InfraPanel />}
           </PanelPopover>
         )}
       </div>

@@ -7,6 +7,7 @@ const TOOLS: { id: ToolId | "buildMenu"; icon: IconName; label: string; key: str
   { id: "select", icon: "cursor", label: "Seç", key: "V" },
   { id: "buildMenu", icon: "build", label: "İnşa", key: "B" },
   { id: "road", icon: "road", label: "Yol", key: "Y" },
+  { id: "line", icon: "route", label: "Hat", key: "O" },
   { id: "network", icon: "pylon", label: "Şebeke", key: "N" },
   { id: "bulldoze", icon: "bulldoze", label: "Yık", key: "X" },
   { id: "terrain", icon: "terrain", label: "Arazi", key: "T" },
@@ -32,6 +33,9 @@ export function Toolbar() {
             onClick={() => {
               if (t.id === "buildMenu") {
                 useUI.setState((s) => ({ category: s.category ? null : (CATEGORIES[0]?.id ?? null) }));
+              } else if (t.id === "line") {
+                useUI.setState({ category: null });
+                session.openLineTool();
               } else {
                 useUI.setState({ category: null });
                 session.setTool(t.id);

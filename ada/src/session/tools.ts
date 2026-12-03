@@ -8,11 +8,13 @@ import type { ActionResult, Game } from "../game/game";
 import { anchorFromCenter, autoRotation, buildingSeed, frontTiles, type PlacementCheck } from "../game/rules/placement";
 import { networkTileCost, networkTileProblem } from "../game/rules/networks";
 import { roadTileProblem } from "../game/rules/roads";
+import { BRIDGE_TYPES, roadTypeDef, TILE_METERS } from "../game/catalog/transport";
+import { isStopFor, LINE_COLORS, type LinePlan } from "../game/transport/lines";
 import { NETWORK_NAMES, type NetworkKind } from "../game/sim/networks";
 import type { BrushInput, TerrainOp } from "../game/rules/terrainTools";
 import { BIOME_NAMES } from "../game/world/terrain";
 import type { Settings } from "../persistence/settings";
-import { useUI, type CursorHint, type ToolId } from "../store/ui";
+import { useUI, type CursorHint, type RoadMode, type ToolId } from "../store/ui";
 
 /** İşaretçi bilgisi: tuvale göre CSS pikseli. */
 export interface PointerInfo {
@@ -34,6 +36,15 @@ export interface ToolHost {
   /** İşlem sonucunu oyuncuya bildirir (uçan tutar, uyarı). */
   report(res: ActionResult, at: { px: number; py: number } | null, quiet?: boolean): void;
   setCursor(css: string): void;
+  /** Yol karesini seçer (yol ayrıntısı paneli). */
+  selectRoad(tile: number | null): void;
+  /** Hat taslağı işlemleri (hat aracı ile panel aynı taslağı düzenler). */
+  readonly lines: {
+    addStop(id: number): ActionResult;
+    addWaypoint(x: number, z: number): ActionResult;
+    undo(): boolean;
+    preview(): LinePlan | null;
+  };
 }
 
 export interface Tool {
@@ -155,14 +166,22 @@ export class SelectTool extends BaseTool {
       return;
     }
     if (r.tile) {
-      const region = this.game.world.regionAt(r.tile.x, r.tile.z);
+      const world = this.game.world;
+      const region = world.regionAt(r.tile.x, r.tile.z);
       if (region && !region.unlocked) {
         this.host.selectRegion(region.id);
+        return;
+      }
+      if (world.hasRoad(r.tile.x, r.tile.z)) {
+        this.host.selectBuilding(null);
+        this.host.selectRegion(null);
+        this.host.selectRoad(world.idx(r.tile.x, r.tile.z));
         return;
       }
     }
     this.host.selectBuilding(null);
     this.host.selectRegion(null);
+    this.host.selectRoad(null);
   }
 }
 
@@ -309,14 +328,21 @@ export class RoadTool extends BaseTool {
   override readonly drags = true;
   private start: { x: number; z: number } | null = null;
   private end: { x: number; z: number } | null = null;
-  private removing = false;
+  /** Sürükleme başladığındaki iş (Shift ile geçici olarak değişebilir). */
+  private mode: RoadMode = "build";
+  /** Son önizlemenin anahtarı: uçlar ve seçenekler aynıysa plan yeniden hesaplanmaz. */
+  private planKey = "";
+  private planHint: Omit<CursorHint, "x" | "y"> | null = null;
 
   override enter(): void {
     this.host.setCursor("crosshair");
   }
 
-  private isRemoving(p: PointerInfo | null): boolean {
-    return useUI.getState().roadRemove !== Boolean(p?.shift);
+  /** Seçili iş; Shift basılıyken kaldırma ile yapım yer değiştirir. */
+  private modeFor(p: PointerInfo | null): RoadMode {
+    const m = useUI.getState().roadMode;
+    if (!p?.shift) return m;
+    return m === "remove" ? "build" : "remove";
   }
 
   override hover(p: PointerInfo | null): void {
@@ -335,28 +361,51 @@ export class RoadTool extends BaseTool {
     }
     const world = this.game.world;
     const { x, z } = r.tile;
-    if (this.isRemoving(p)) {
+    const mode = this.modeFor(p);
+    if (mode === "remove") {
       const has = world.hasRoad(x, z);
       this.engine.setToolTiles([{ x, z, color: has ? BAD : NEUTRAL, alpha: 0.45 }]);
-      hint(p, { title: "Yol kaldır", lines: [has ? "Sürükleyerek bir güzergâhı kaldır." : "Burada yol yok."], cost: null, tone: has ? "warn" : "info" });
+      hint(p, {
+        title: "Yol kaldır",
+        lines: [has ? (world.isBridge(x, z) ? "Köprünün bütün açıklığı birlikte kaldırılır." : "Sürükleyerek bir güzergâhı kaldır.") : "Burada yol yok."],
+        cost: null,
+        tone: has ? "warn" : "info",
+      });
       return;
     }
-    const problem = world.hasRoad(x, z) ? null : roadTileProblem(world, x, z);
+    const s = useUI.getState();
+    if (mode === "bridge") {
+      const bdef = BRIDGE_TYPES[s.bridgeType];
+      const land = world.inBounds(x, z) && !world.isWater(x, z);
+      this.engine.setToolTiles([{ x, z, color: land ? OK : NEUTRAL, alpha: 0.45 }]);
+      hint(p, {
+        title: bdef.name,
+        lines: [land ? "Kıyıdan karşı kıyıya düz bir çizgide sürükle." : "Köprü karadaki bir uçtan başlar.", `En uzun açıklık ${bdef.maxSpan} kare (${(bdef.maxSpan * TILE_METERS).toLocaleString("tr-TR")} m)`],
+        cost: null,
+        tone: land ? "info" : "warn",
+      });
+      return;
+    }
+    const def = roadTypeDef(s.roadType);
+    const existing = world.hasRoad(x, z);
+    const problem = existing ? null : roadTileProblem(world, x, z);
     this.engine.setToolTiles([{ x, z, color: problem ? BAD : OK, alpha: 0.45 }]);
-    hint(p, {
-      title: "Yol",
-      lines: [problem ?? "Basılı tutup sürükle: önce uzun eksen, sonra kısa eksen boyunca çizilir."],
-      cost: null,
-      tone: problem ? "error" : "info",
-    });
+    const here = existing ? world.road[world.idx(x, z)] : 0;
+    const lines = problem
+      ? [problem]
+      : here && here !== s.roadType && !world.isBridge(x, z)
+        ? [`Üstünden sürükle: ${roadTypeDef(here).name.toLocaleLowerCase("tr")} ${def.name.toLocaleLowerCase("tr")} olur.`]
+        : ["Basılı tutup sürükle: önce uzun eksen, sonra kısa eksen boyunca çizilir."];
+    hint(p, { title: def.name, lines, cost: null, tone: problem ? "error" : "info" });
   }
 
   override dragStart(p: PointerInfo): void {
     const r = this.host.pick(p, false);
     if (!r.tile) return;
-    this.removing = this.isRemoving(p);
+    this.mode = this.modeFor(p);
     this.start = r.tile;
     this.end = r.tile;
+    this.planKey = "";
     this.preview(p);
   }
 
@@ -370,22 +419,61 @@ export class RoadTool extends BaseTool {
     this.preview(p);
   }
 
+  /** Önizleme planı: uçlar ya da seçenekler değişmedikçe yeniden hesaplanmaz, ipucu imleci izler. */
   private preview(p: PointerInfo): void {
     const a = this.start;
     const b = this.end;
     if (!a || !b) return;
-    if (this.removing) {
+    const s = useUI.getState();
+    const key = `${this.mode}:${a.x},${a.z}:${b.x},${b.z}:${s.roadType}:${s.bridgeType}:${this.game.revision}:${Math.floor(this.game.economy.money)}`;
+    if (key !== this.planKey || !this.planHint) {
+      this.planKey = key;
+      this.planHint = this.computePreview(a, b);
+    }
+    hint(p, this.planHint);
+  }
+
+  private computePreview(a: { x: number; z: number }, b: { x: number; z: number }): Omit<CursorHint, "x" | "y"> {
+    const s = useUI.getState();
+    if (this.mode === "remove") {
       const plan = this.game.planRoadRemoval(a.x, a.z, b.x, b.z);
       this.engine.setToolTiles(plan.tiles.map((t) => ({ x: t.x, z: t.z, color: BAD, alpha: 0.55 })));
-      hint(p, {
-        title: "Yol kaldır",
-        lines: [plan.tiles.length ? `${plan.tiles.length} kare kaldırılır, yarısı iade edilir.` : "Bu güzergâhta yol yok."],
-        cost: plan.tiles.length ? -plan.refund : null,
-        tone: plan.tiles.length ? "warn" : "info",
-      });
-      return;
+      if (!plan.tiles.length) return { title: "Yol kaldır", lines: ["Bu güzergâhta yol yok."], cost: null, tone: "info" };
+      const lines = [`${plan.tiles.length} kare kaldırılır${plan.bridgeTiles ? ` (${plan.bridgeTiles} karesi köprü)` : ""}, bedelin yarısı iade edilir.`];
+      if (plan.cut.buildings) {
+        const people = plan.cut.residents ? `, ${plan.cut.residents} sakin` : "";
+        lines.push(`Ağ bölünür: ${plan.cut.buildings} yapı${people} kalan yol ağından kopar.`);
+      }
+      return { title: plan.bridgeTiles ? "Köprü kaldır" : "Yol kaldır", lines, cost: -plan.refund, tone: "warn" };
     }
-    const plan = this.game.planRoad(a.x, a.z, b.x, b.z);
+    if (this.mode === "bridge") {
+      const plan = this.game.planBridge(a.x, a.z, b.x, b.z, s.bridgeType, s.roadType);
+      this.engine.setToolTiles(
+        plan.tiles.map((t) => ({
+          x: t.x,
+          z: t.z,
+          color: !t.ok ? BAD : t.existing ? NEUTRAL : plan.unaffordable ? WARN : OK,
+          alpha: t.existing ? 0.3 : 0.55,
+        })),
+      );
+      const bdef = BRIDGE_TYPES[s.bridgeType];
+      const road = roadTypeDef(s.roadType);
+      const lines: string[] = [];
+      if (plan.reason) lines.push(plan.reason);
+      lines.push(`${plan.span} kare açıklık (${(plan.span * TILE_METERS).toLocaleString("tr-TR")} m) · en fazla ${bdef.maxSpan}`);
+      lines.push(`Üstünde ${road.name.toLocaleLowerCase("tr")} · bakım ${formatMoney(plan.span * (bdef.upkeepPerTile + road.upkeepPerTile))}/ay`);
+      const ends = plan.tiles.filter((t) => t.role === "abutment");
+      if (ends.length === 2 && plan.ok) {
+        const ra = this.game.world.regionAt(ends[0].x, ends[0].z);
+        const rb = this.game.world.regionAt(ends[1].x, ends[1].z);
+        if (ra && rb && ra.id !== rb.id) lines.push(`${ra.name} ↔ ${rb.name}`);
+        const linked = ends.filter((t) => t.existing).length;
+        lines.push(linked === 2 ? "İki ucu da yola bağlanır." : linked === 1 ? "Bir ucu mevcut yola bağlanır; diğer uca yol çek." : "Uçlarına yol çekince ağa katılır.");
+      }
+      if (plan.treesCleared) lines.push(`${plan.treesCleared} ağaç temizlenir`);
+      return { title: bdef.name, lines, cost: plan.cost || null, tone: plan.ok ? "ok" : plan.unaffordable ? "warn" : "error" };
+    }
+    const plan = this.game.planRoad(a.x, a.z, b.x, b.z, s.roadType);
     const tiles: OverlayTile[] = plan.tiles.map((t) => ({
       x: t.x,
       z: t.z,
@@ -393,11 +481,19 @@ export class RoadTool extends BaseTool {
       alpha: t.existing ? 0.25 : 0.5,
     }));
     this.engine.setToolTiles(tiles);
+    const def = roadTypeDef(s.roadType);
     const lines: string[] = [];
     if (plan.reason) lines.push(plan.reason);
-    else lines.push(`${plan.newTiles} yeni kare`);
+    else {
+      const parts: string[] = [];
+      if (plan.newTiles) parts.push(`${plan.newTiles} yeni kare`);
+      if (plan.changedTiles) parts.push(`${plan.changedTiles} kare dönüşür`);
+      lines.push(parts.join(" · "));
+    }
     if (plan.treesCleared) lines.push(`${plan.treesCleared} ağaç temizlenir`);
-    hint(p, { title: "Yol", lines, cost: plan.cost || null, tone: plan.ok ? "ok" : plan.unaffordable ? "warn" : "error" });
+    if (plan.entranceLost.length) lines.push(`${def.name} giriş vermez: ${plan.entranceLost.length} yapının yol bağlantısı kopar.`);
+    const tone = plan.ok ? (plan.entranceLost.length ? "warn" : "ok") : plan.unaffordable ? "warn" : "error";
+    return { title: def.name, lines, cost: plan.cost || null, tone };
   }
 
   override dragEnd(p: PointerInfo, cancelled: boolean): void {
@@ -405,21 +501,204 @@ export class RoadTool extends BaseTool {
     const b = this.end;
     this.start = null;
     this.end = null;
+    this.planKey = "";
+    this.planHint = null;
     if (!cancelled && a && b) {
-      const res = this.removing ? this.game.removeRoads(a.x, a.z, b.x, b.z) : this.game.buildRoad(a.x, a.z, b.x, b.z);
-      this.host.report(res, p, true);
+      const s = useUI.getState();
+      const res =
+        this.mode === "remove"
+          ? this.game.removeRoads(a.x, a.z, b.x, b.z)
+          : this.mode === "bridge"
+            ? this.game.buildBridge(a.x, a.z, b.x, b.z, s.bridgeType, s.roadType)
+            : this.game.buildRoad(a.x, a.z, b.x, b.z, s.roadType);
+      this.host.report(res, p, this.mode !== "bridge");
     }
     this.engine.setToolTiles([]);
     this.hover(p.pointerType === "touch" ? null : p);
+  }
+
+  override refresh(): void {
+    if (this.start && this.last) {
+      this.planKey = "";
+      this.preview(this.last);
+      return;
+    }
+    super.refresh();
   }
 
   override cancel(): boolean {
     if (!this.start) return false;
     this.start = null;
     this.end = null;
+    this.planKey = "";
+    this.planHint = null;
     this.engine.setToolTiles([]);
     clearHint();
     return true;
+  }
+}
+
+// ───────────── Toplu taşıma hattı ─────────────
+
+/** Bir karenin komşusuna yön kodu (TileOverlay oku): 1 güney, 2 doğu, 3 kuzey, 4 batı. */
+export function arrowTo(W: number, from: number, to: number): number {
+  const d = to - from;
+  if (d === W) return 1;
+  if (d === 1) return 2;
+  if (d === -W) return 3;
+  if (d === -1) return 4;
+  // Çapraz deniz adımı: baskın eksen.
+  const dx = (to % W) - (from % W);
+  const dz = Math.floor(to / W) - Math.floor(from / W);
+  if (Math.abs(dx) >= Math.abs(dz)) return dx > 0 ? 2 : 4;
+  return dz > 0 ? 1 : 3;
+}
+
+/**
+ * Hat aracı: duraklar haritada sırayla seçilir. Feribotta denize tıklamak, son seçilen
+ * terminalden sonraki bacağa ara nokta ekler (feribot oradan geçer). Taslak depodadır
+ * (`lineDraft`); panel ile araç aynı taslağı düzenler. Esc / sağ tık son adımı geri alır.
+ */
+export class LineTool extends BaseTool {
+  readonly id = "line" as const;
+  private hoverId = 0;
+  private unsub: (() => void) | null = null;
+
+  override enter(): void {
+    this.host.setCursor("crosshair");
+    this.unsub = useUI.subscribe((s, prev) => {
+      if (s.lineDraft !== prev.lineDraft || s.worldRevision !== prev.worldRevision) this.draw();
+    });
+    this.draw();
+  }
+
+  override exit(): void {
+    super.exit();
+    this.unsub?.();
+    this.unsub = null;
+    this.setHover(0);
+  }
+
+  private setHover(id: number): void {
+    if (id === this.hoverId) return;
+    this.hoverId = id;
+    this.engine.setHoverBuilding(id);
+  }
+
+  /** Taslağın güzergâhı, durakları, ara noktaları ve seçilebilecek duraklar. */
+  private draw(): void {
+    const d = useUI.getState().lineDraft;
+    if (!d) {
+      this.engine.setToolTiles([]);
+      return;
+    }
+    const world = this.game.world;
+    const W = world.width;
+    const color = LINE_COLORS[(d.editing !== null ? (this.game.sim.transit.lineOf(d.editing)?.color ?? 0) : this.game.sim.transit.nextLineId - 1) % LINE_COLORS.length];
+    const tiles: OverlayTile[] = [];
+    const seen = new Set<number>();
+    const push = (t: number, c: string, alpha: number, arrow = 0) => {
+      if (seen.has(t)) return;
+      seen.add(t);
+      tiles.push({ x: t % W, z: Math.floor(t / W), color: c, alpha, arrow });
+    };
+    // Seçilen duraklar.
+    const chosen = new Set(d.stops);
+    for (const id of d.stops) {
+      const b = world.buildings.get(id);
+      if (!b) continue;
+      for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) push(z * W + x, color, 0.75);
+    }
+    // Ara noktalar.
+    for (const leg of d.waypoints) for (const t of leg) push(t, NEUTRAL, 0.7);
+    // Güzergâh (geçerli taslakta) yön oklarıyla.
+    const plan = this.host.lines.preview();
+    if (plan) {
+      for (const leg of plan.legs) {
+        for (let k = 0; k < leg.tiles.length; k++) {
+          const t = leg.tiles[k];
+          const next = leg.tiles[k + 1];
+          push(t, color, 0.42, next !== undefined && k % 3 === 1 ? arrowTo(W, t, next) : 0);
+        }
+      }
+    }
+    // Seçilebilecek diğer duraklar (soluk).
+    for (const b of world.buildings.values()) {
+      if (chosen.has(b.id) || !isStopFor(d.mode, b.defId)) continue;
+      for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) push(z * W + x, NEUTRAL, 0.22);
+    }
+    this.engine.setToolTiles(tiles);
+  }
+
+  override hover(p: PointerInfo | null): void {
+    super.hover(p);
+    const d = useUI.getState().lineDraft;
+    if (!p || !d) {
+      this.setHover(0);
+      clearHint();
+      return;
+    }
+    const r = this.host.pick(p, true);
+    const world = this.game.world;
+    const kind = d.mode === "bus" ? "otobüs durağı" : "feribot terminali";
+    if (r.buildingId) {
+      const b = world.buildings.get(r.buildingId)!;
+      const def = getBuildingDef(b.defId);
+      if (!isStopFor(d.mode, b.defId)) {
+        this.setHover(0);
+        hint(p, { title: def.name, lines: [`Bu yapı ${kind} değil.`], cost: null, tone: "error" });
+        return;
+      }
+      this.setHover(b.id);
+      const n = d.stops.length;
+      const last = d.stops[n - 1] === b.id;
+      const closes = n >= 3 && d.stops[0] === b.id && !d.loop;
+      hint(p, {
+        title: def.name,
+        lines: [last ? "Son seçilen durak." : closes ? "Tıkla: hat halka olur (son duraktan buraya döner)." : `Tıkla: ${n + 1}. durak olarak ekle.`],
+        cost: null,
+        tone: last ? "info" : "ok",
+      });
+      return;
+    }
+    this.setHover(0);
+    if (d.mode === "ferry" && r.tile && world.isWater(r.tile.x, r.tile.z)) {
+      const ok = this.game.seaNavigable(r.tile.x, r.tile.z);
+      hint(p, {
+        title: "Deniz yolu",
+        lines: [!d.stops.length ? "Önce ilk feribot terminalini seç." : ok ? "Tıkla: feribot bir sonraki terminale giderken buradan geçer." : "Feribot buradan geçemez (sığ su ya da alçak köprü)."],
+        cost: null,
+        tone: d.stops.length && ok ? "ok" : "warn",
+      });
+      return;
+    }
+    hint(p, {
+      title: d.mode === "bus" ? "Otobüs hattı" : "Feribot hattı",
+      lines: [d.stops.length ? `Sıradaki ${kind}na tıkla · Esc son adımı geri alır.` : `İlk ${kind}na tıkla.`],
+      cost: null,
+      tone: "info",
+    });
+  }
+
+  override click(p: PointerInfo): void {
+    const d = useUI.getState().lineDraft;
+    if (!d) return;
+    const r = this.host.pick(p, true);
+    let res: ActionResult | null = null;
+    if (r.buildingId) res = this.host.lines.addStop(r.buildingId);
+    else if (d.mode === "ferry" && r.tile && this.game.world.isWater(r.tile.x, r.tile.z)) res = this.host.lines.addWaypoint(r.tile.x, r.tile.z);
+    if (res && !res.ok) this.host.report(res, null);
+    else if (res?.message) this.host.report(res, null);
+    this.hover(p.pointerType === "touch" ? null : p);
+  }
+
+  override cancel(): boolean {
+    return this.host.lines.undo();
+  }
+
+  override refresh(): void {
+    this.draw();
+    super.refresh();
   }
 }
 
@@ -635,9 +914,11 @@ export class BulldozeTool extends BaseTool {
     this.setDanger(0);
     const plan = this.game.planRoadRemoval(this.startTile.x, this.startTile.z, r.tile.x, r.tile.z);
     this.engine.setToolTiles(plan.tiles.map((t) => ({ x: t.x, z: t.z, color: BAD, alpha: 0.55 })));
+    const lines = [plan.tiles.length ? `${plan.tiles.length} kare${plan.bridgeTiles ? ` (${plan.bridgeTiles} karesi köprü)` : ""}` : "Bu güzergâhta yol yok."];
+    if (plan.cut.buildings) lines.push(`Ağ bölünür: ${plan.cut.buildings} yapı${plan.cut.residents ? `, ${plan.cut.residents} sakin` : ""} kalan yol ağından kopar.`);
     hint(p, {
-      title: "Yol kaldır",
-      lines: [plan.tiles.length ? `${plan.tiles.length} kare` : "Bu güzergâhta yol yok."],
+      title: plan.bridgeTiles ? "Köprü kaldır" : "Yol kaldır",
+      lines,
       cost: plan.tiles.length ? -plan.refund : null,
       tone: "warn",
     });
@@ -882,5 +1163,6 @@ export function createTools(host: ToolHost): Record<ToolId, Tool> {
     bulldoze: new BulldozeTool(host),
     terrain: new TerrainTool(host),
     regions: new RegionTool(host),
+    line: new LineTool(host),
   };
 }

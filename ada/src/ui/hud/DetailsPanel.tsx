@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CATEGORIES, getBuildingDef, maxLevel, statsAtLevel } from "../../game/catalog/buildings";
 import { formatMoney, formatNumber } from "../../game/economy/economy";
 import { SERVICE_NAMES, SERVICE_TYPES } from "../../game/sim/ServiceCoverageSystem";
@@ -8,10 +9,12 @@ import { BIOME_DESCRIPTIONS, BIOME_NAMES } from "../../game/world/terrain";
 import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
-import { statLines } from "../format";
+import { formatMinutes, statLines, statUse } from "../format";
+import { serviceLimitMinutes } from "../../game/transport/accessibility";
 import { PLACEMENT_LABEL } from "./BuildMenu";
 import { kw, m3, pct } from "./Panels";
 import { useThumbnail } from "./thumbnails";
+import { LineDetails, RoadDetails } from "./TransportPanels";
 
 const FACING = ["Güney", "Doğu", "Kuzey", "Batı"];
 
@@ -25,6 +28,29 @@ function Fact({ label, value, tone, testId }: { label: string; value: React.Reac
         {value}
       </strong>
     </li>
+  );
+}
+
+/** Hizmet yapısının yol üzerinden ulaştığı konutlar (hizmet kapsamının kullandığı süre sınırıyla). */
+function ServiceReachFacts({ id, radius }: { id: number; radius: number }) {
+  const layer = useUI((s) => s.layer);
+  const reach = session.game?.sim.services.reachOf(id) ?? null;
+  const limit = reach?.limit ?? serviceLimitMinutes(radius);
+  const showing = layer === "serviceTime";
+  return (
+    <>
+      <Fact label="Hizmet alanı" value={`yol üzerinden ${formatNumber(limit, 1)} dk`} />
+      {reach && !reach.roadAccess ? (
+        <Fact label="Ulaştığı konut" value="yol girişi yok: hiçbir konuta ulaşmıyor" tone="minus" testId="service-reach" />
+      ) : (
+        <Fact label="Ulaştığı konut" value={reach ? formatNumber(reach.homes.length) : "çalışmıyor"} testId="service-reach" />
+      )}
+      <li className="fact-action">
+        <button type="button" className={`btn small${showing ? " on" : ""}`} onClick={() => session.showServiceReach(id)} aria-pressed={showing} data-testid="service-reach-show">
+          <Icon name="clock" size={16} /> Ulaştığı konutları haritada göster
+        </button>
+      </li>
+    </>
   );
 }
 
@@ -94,7 +120,7 @@ function BuildingStatus({ id }: { id: number }) {
               value={`${formatNumber(Math.round(s.serviceLoad))} / ${formatNumber(Math.round(s.serviceCapacity))} kişi`}
               tone={s.serviceCapacity > 0 && s.serviceLoad > s.serviceCapacity ? "warn" : undefined}
             />
-            <Fact label="Hizmet alanı" value={`${p.serviceRadius} kare yarıçap (kuş uçuşu)`} />
+            <ServiceReachFacts id={b.id} radius={p.serviceRadius} />
           </>
         )}
       </ul>
@@ -102,11 +128,18 @@ function BuildingStatus({ id }: { id: number }) {
         <>
           <h4>Konumun sunduğu</h4>
           <div className="chips access-chips">
-            {SERVICE_TYPES.map((t) => (
-              <span key={t} className={`chip ${s.access!.service[t] >= 0.5 ? "plus" : s.access!.service[t] > 0 ? "" : "minus"}`} title={`${SERVICE_NAMES[t]} erişimi`}>
-                {SERVICE_NAMES[t]} {pct(s.access!.service[t])}
-              </span>
-            ))}
+            {SERVICE_TYPES.map((t) => {
+              const time = s.access!.serviceTime[t];
+              return (
+                <span
+                  key={t}
+                  className={`chip ${s.access!.service[t] >= 0.5 ? "plus" : s.access!.service[t] > 0 ? "" : "minus"}`}
+                  title={`${SERVICE_NAMES[t]} erişimi: ${time === undefined ? "süre sınırı içinde ulaşılan yapı yok" : `en yakını yol üzerinden ${formatMinutes(time)}`}`}
+                >
+                  {SERVICE_NAMES[t]} {pct(s.access!.service[t])}
+                </span>
+              );
+            })}
             <span className="chip" title="Ağaçlar, park ve kirlilikten">
               Çevre {pct(s.access.environment)}
             </span>
@@ -140,10 +173,10 @@ function BuildingDetails({ id }: { id: number }) {
   const def = getBuildingDef(b.defId);
   const cat = CATEGORIES.find((c) => c.id === def.category);
   const levels = maxLevel(def);
-  const hasService = game.sim.city.profileOf(b).serviceType !== null;
-  const stats = statLines(statsAtLevel(def, b.level), hasService);
+  const use = statUse(def, b.level);
+  const stats = statLines(statsAtLevel(def, b.level), use);
   const next = b.level < levels ? def.upgrades[b.level - 1] : null;
-  const nextLines = next ? statLines(next.stats, hasService) : [];
+  const nextLines = next ? statLines(next.stats, statUse(def, b.level + 1)) : [];
   const affordable = !next || unlimited || money >= next.cost;
   const refund = game.demolishRefund(b);
   const road = buildingHasRoadAccess(game.world, b);
@@ -330,14 +363,31 @@ function RegionDetails({ id }: { id: number }) {
   );
 }
 
-/** Sağ panel: seçili yapının ya da adanın ayrıntıları. */
+/** Sağ panel: seçili yapının, yol kesiminin, hattın ya da adanın ayrıntıları. */
 export function DetailsPanel() {
   const buildingId = useUI((s) => s.selectedBuildingId);
   const regionId = useUI((s) => s.selectedRegionId);
-  if (!buildingId && regionId === null) return null;
+  const roadTile = useUI((s) => s.selectedRoadTile);
+  const lineId = useUI((s) => s.selectedLineId);
+  const key = `${buildingId}|${regionId}|${roadTile}|${lineId}`;
+  const [collapsed, setCollapsed] = useState<string | null>(null);
+  if (!buildingId && regionId === null && roadTile === null && lineId === null) return null;
+  // Telefonda panel alttan açılır; tutamaç onu başlığına kadar küçültür (harita görünür kalır).
+  const small = collapsed === key;
   return (
-    <aside className="panel details" aria-label="Ayrıntılar">
-      {buildingId ? <BuildingDetails id={buildingId} /> : regionId !== null ? <RegionDetails id={regionId} /> : null}
+    <aside className={`panel details${small ? " collapsed" : ""}`} aria-label="Ayrıntılar">
+      <button type="button" className="sheet-handle" onClick={() => setCollapsed(small ? null : key)} aria-label={small ? "Paneli aç" : "Paneli küçült"} aria-expanded={!small} data-testid="details-handle">
+        <span aria-hidden="true" />
+      </button>
+      {buildingId ? (
+        <BuildingDetails id={buildingId} />
+      ) : lineId !== null ? (
+        <LineDetails id={lineId} />
+      ) : roadTile !== null ? (
+        <RoadDetails tile={roadTile} />
+      ) : regionId !== null ? (
+        <RegionDetails id={regionId} />
+      ) : null}
     </aside>
   );
 }

@@ -8,6 +8,7 @@ import { applyPlacement, checkPlacement, removeBuilding, type PlacementCheck } f
 import { applyRoad, applyRoadRemoval, planRoad, planRoadRemoval, roadPath, type RoadPlan, type RoadRemovalPlan } from "./rules/roads";
 import { applyBridge, planBridge, type BridgePlan } from "./rules/bridges";
 import { BRIDGE_TYPES, DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, LINE_VEHICLES, MODES, roadTypeDef, type BridgeTypeId, type LineModeId, type RoadTypeId } from "./catalog/transport";
+import { removalCuts } from "./transport/connectivity";
 import { isStopFor, LINE_COLORS, normalizeHeadway, type LinePlan, type TransitLine } from "./transport/lines";
 import { TRANSIT } from "./sim/balance";
 import { fitWaypoints } from "./sim/TransitSystem";
@@ -73,6 +74,21 @@ export interface ActionResult {
   ok: boolean;
   message: string;
   cost?: number;
+  /** İşlem yapıldı ama oyuncunun bilmesi gereken bir sonucu var (ör. ağ bölündü). */
+  warning?: string;
+}
+
+/** Bir yol kaldırmanın ağın şeklinden çıkan etkisi (bkz. `removalCuts`). */
+export interface CutSummary {
+  /** Kalan yol ağından kopacak yapılar. */
+  buildings: number;
+  /** Bu yapılardaki şu anki sakinler ve çalışanlar. */
+  residents: number;
+  employees: number;
+}
+
+export interface RoadRemovalPreview extends RoadRemovalPlan {
+  cut: CutSummary;
 }
 
 export interface NewGameOptions {
@@ -250,7 +266,9 @@ export class Game {
         : plan.newTiles
           ? `${plan.newTiles} kare ${name} yapıldı.`
           : `${plan.changedTiles} kare yol ${name} oldu.`;
-    return { ok: true, message, cost: plan.cost };
+    const lost = plan.entranceLost.length;
+    const warning = lost ? `${def.name} yapılara giriş vermez: ${lost} yapının yol bağlantısı koptu.` : undefined;
+    return { ok: true, message, cost: plan.cost, warning };
   }
 
   planBridge(ax: number, az: number, bx: number, bz: number, bridgeType: BridgeTypeId = DEFAULT_BRIDGE_TYPE, roadType: RoadTypeId = DEFAULT_ROAD_TYPE): BridgePlan {
@@ -272,13 +290,37 @@ export class Game {
     return { ok: true, message: `${def.name} kuruldu: ${plan.span} karelik açıklık.`, cost: plan.cost };
   }
 
-  planRoadRemoval(ax: number, az: number, bx: number, bz: number): RoadRemovalPlan {
-    return planRoadRemoval(this.world, roadPath(ax, az, bx, bz));
+  planRoadRemoval(ax: number, az: number, bx: number, bz: number): RoadRemovalPreview {
+    const plan = planRoadRemoval(this.world, roadPath(ax, az, bx, bz));
+    return { ...plan, cut: this.cutSummary(plan.tiles) };
+  }
+
+  /** Kaldırılacak kareler yol ağını bölerse kalan ağdan kopacak yapılar (ağın şeklinden). */
+  private cutSummary(tiles: readonly { x: number; z: number }[]): CutSummary {
+    const out: CutSummary = { buildings: 0, residents: 0, employees: 0 };
+    if (!tiles.length) return out;
+    const net = this.sim.transport;
+    const ids = removalCuts(
+      this.world,
+      net.graph,
+      tiles.map((t) => this.world.idx(t.x, t.z)),
+      (id) => net.accessOf(id),
+    );
+    for (const id of ids) {
+      const s = this.sim.city.sims.get(id);
+      out.buildings++;
+      if (s) {
+        out.residents += s.occupants;
+        out.employees += s.employees;
+      }
+    }
+    return out;
   }
 
   removeRoads(ax: number, az: number, bx: number, bz: number): ActionResult {
     const plan = this.planRoadRemoval(ax, az, bx, bz);
     if (!plan.tiles.length) return { ok: false, message: "Bu güzergâhta kaldırılacak yol yok." };
+    const servedBefore = this.servedLines();
     const rect = applyRoadRemoval(this.world, plan);
     this.sim.onRoadsChanged();
     const label = plan.bridgeTiles ? `Yol ve köprü kaldırıldı (${plan.tiles.length} kare)` : `Yol kaldırıldı (${plan.tiles.length} kare)`;
@@ -289,7 +331,26 @@ export class Game {
     }
     this.touch();
     const bridge = plan.bridgeTiles ? ` (${plan.bridgeTiles} karesi köprü)` : "";
-    return { ok: true, message: `${plan.tiles.length} kare yol kaldırıldı${bridge}.`, cost: -plan.refund };
+    // Hatlar ve rotalar yeni ağda hemen yeniden çözülür; güzergâhı kalmayan hatlar bildirilir.
+    const served = this.servedLines();
+    const lost = [...servedBefore].filter((id) => !served.has(id));
+    const warnings: string[] = [];
+    if (plan.cut.buildings) {
+      const people = plan.cut.residents ? `, ${plan.cut.residents} sakin` : "";
+      warnings.push(`Yol ağı bölündü: ${plan.cut.buildings} yapı${people} kalan ağdan koptu.`);
+    }
+    if (lost.length) {
+      const names = lost.map((id) => this.sim.transit.lineOf(id)?.name ?? `#${id}`).join(", ");
+      warnings.push(`${lost.length === 1 ? "Bir hat" : `${lost.length} hat`} güzergâhını yitirdi ve çalışmıyor: ${names}.`);
+    }
+    return { ok: true, message: `${plan.tiles.length} kare yol kaldırıldı${bridge}.`, cost: -plan.refund, warning: warnings.join(" ") || undefined };
+  }
+
+  /** Şu an güzergâhı çözülebilen (çalışan) hatlar. */
+  private servedLines(): Set<number> {
+    const out = new Set<number>();
+    for (const [id, plan] of this.sim.transit.plans()) if (plan.ok) out.add(id);
+    return out;
   }
 
   // ───────────── Elektrik hattı ve su borusu ─────────────
@@ -350,6 +411,12 @@ export class Game {
     return this.sim.transit.planDraft(this.draftLine(d, base));
   }
 
+  /** Feribot ara noktası olabilir mi: feribotun geçebildiği deniz karesi. */
+  seaNavigable(x: number, z: number): boolean {
+    if (!this.world.inBounds(x, z)) return false;
+    return this.sim.transit.sea.isNavigable(this.world.idx(x, z));
+  }
+
   /** Durak seçimi için: yapı bu hat türüne durak olabilir mi (değilse neden). */
   stopProblem(mode: LineModeId, id: number): string | null {
     const b = this.world.buildings.get(id);
@@ -388,7 +455,7 @@ export class Game {
       headway: d.headway ?? cur.headway,
       waypoints: d.waypoints ?? cur.waypoints,
     };
-    if (d.stops) {
+    if (d.stops || d.loop !== undefined || d.waypoints) {
       for (const sid of merged.stops) {
         const p = this.stopProblem(cur.mode, sid);
         if (p) return { ok: false, message: p };

@@ -1,13 +1,17 @@
 import { Engine } from "../engine/Engine";
 import { CATEGORIES, getBuildingDef, type ServiceType } from "../game/catalog/buildings";
+import type { BridgeTypeId, LineModeId, RoadTypeId } from "../game/catalog/transport";
+import { TRANSIT } from "../game/sim/balance";
+import { LINE_COLORS, type LinePlan } from "../game/transport/lines";
+import type { OverlayTile } from "../engine/overlays/TileOverlay";
 import { DIFFICULTIES, type DifficultyId } from "../game/economy/balance";
 import { Economy, formatMoney } from "../game/economy/economy";
 import { Game, type ActionResult, type CameraState } from "../game/game";
-import { SaveError } from "../game/save/serialize";
+import { SAVE_VERSION, SaveError } from "../game/save/serialize";
 import { formatMonth } from "../game/sim/calendar";
 import { DEPARTURE_REASONS } from "../game/sim/events";
 import type { NetworkKind } from "../game/sim/networks";
-import { computeInfoLayer, INFO_LAYER_NAMES, INFO_LAYERS, type InfoLayerId } from "../game/sim/overlays";
+import { computeInfoLayer, INFO_LAYER_NAMES, INFO_LAYERS, SERVICE_LAYERS, type InfoLayerId } from "../game/sim/overlays";
 import type { Speed } from "../game/sim/TimeSystem";
 import { InputController } from "../input/InputController";
 import { isMemoryOnly } from "../persistence/db";
@@ -21,7 +25,10 @@ import {
   toast,
   topDialog,
   useUI,
+  emptyLineDraft,
+  type LineDraftState,
   type PanelId,
+  type RoadMode,
   type SimSnapshot,
   type StatsTab,
   type TerrainOptions,
@@ -30,10 +37,13 @@ import {
 import { generateGame } from "./generate";
 import { decorateMenuWorld } from "./menuScene";
 import { installTestHook } from "./testHook";
-import { BuildTool, createTools, type PointerInfo, type Tool, type ToolHost } from "./tools";
+import { arrowTo, BuildTool, createTools, type PointerInfo, type Tool, type ToolHost } from "./tools";
 
 /** Aynı türden olay bildirimi en fazla bu sıklıkta gösterilir (gerçek ms). */
 const NOTICE_GAP_MS = 12_000;
+
+/** Seçili yol kesiminin vurgu rengi. */
+const SELECTION_COLOR = "#f4f1ea";
 
 /** Bu pencereler açıkken zaman durmaz (oyuncu şehri izlerken istatistiklere bakabilir). */
 const LIVE_DIALOGS = new Set(["stats"]);
@@ -97,7 +107,10 @@ export class GameSession {
   /** Gün içinde memnuniyetsizlikten ayrılanlar (gün sonunda tek bildirim). */
   private unhappyToday = 0;
   /** Bilgi katmanının en son çizildiği simülasyon sürümü. */
-  private layerVersion = -1;
+  /** Açık katmanın hesaplandığı durum (simülasyon sürümü, katman, hizmet, seçim). */
+  private layerKey = "";
+  /** Seçim vurgusunun çizildiği durum. */
+  private selectionKey = "";
 
   // ───────────── Kurulum ─────────────
 
@@ -229,9 +242,17 @@ export class GameSession {
     if (this.game && !(await this.prepareLeave(() => this.loadGame(id)))) return;
     useUI.setState({ busy: "Kayıt açılıyor…" });
     try {
-      const { game, camera } = await saves.restoreGame(id);
+      const { game, camera, fromVersion } = await saves.restoreGame(id);
       this.enterGame(game, camera);
       toast(`${game.meta.name} açıldı.`, "ok", 2400);
+      if (fromVersion < SAVE_VERSION) {
+        // Sürüm 1–2 kayıtları: yollar şehir yolu olarak açılır; artık işe, okula ve hizmetlere yoldan gidilir.
+        toast(
+          "Bu kayıt oyunun önceki bir sürümünde yapılmış. Artık işe, okula ve hizmetlere yol üzerinden gidiliyor: yola bağlı olmayan yapıları Yol bağlantıları katmanında görebilirsin. Kaydedince yeni biçimle yazılır.",
+          "info",
+          9000,
+        );
+      }
     } catch (err) {
       toast(`Kayıt açılamadı: ${describeError(err)}`, "error", 6500);
     } finally {
@@ -267,6 +288,13 @@ export class GameSession {
       setCursor: (css) => {
         this.cursor = css;
         this.applyCursor();
+      },
+      selectRoad: (tile) => this.selectRoad(tile),
+      lines: {
+        addStop: (id) => this.addLineStop(id),
+        addWaypoint: (x, z) => this.addLineWaypoint(x, z),
+        undo: () => this.undoLineStep(),
+        preview: () => this.linePreview(),
       },
     };
     this.tools = createTools(host);
@@ -305,6 +333,13 @@ export class GameSession {
       ev.on("waterShortage", ({ ids }) => this.notice("shortage", `${ids.length} yapıda su yetmiyor. Su tesisi ya da depo ekle.`, "warn")),
       ev.on("electricityConnected", ({ ids }) => this.notice("powerOn", ids.length === 1 ? `${this.nameOf(ids[0])} elektriğe kavuştu.` : `${ids.length} yapıya elektrik geldi.`, "ok", 2600)),
       ev.on("waterConnected", ({ ids }) => this.notice("waterOn", ids.length === 1 ? `${this.nameOf(ids[0])} suya kavuştu.` : `${ids.length} yapıya su geldi.`, "ok", 2600)),
+      ev.on("accessLost", ({ workers }) =>
+        this.notice("accessLost", `${workers} çalışan işine yoldan ya da hatla ulaşamaz oldu ve işi bıraktı. Yol bağlantıları katmanına bak.`, "warn", 6500),
+      ),
+      ev.on("linesChanged", ({ ids }) => {
+        const names = ids.map((id) => game.sim.transit.lineOf(id)?.name ?? `#${id}`).join(", ");
+        toast(`Yıkılan durak ${ids.length === 1 ? "hattan" : "hatlardan"} çıkarıldı: ${names}. Hat sayfasından güzergâhı denetle.`, "warn", 6500);
+      }),
       ev.on("citizenDeparted", ({ people, reason }) => {
         if (reason === "unhappy") this.unhappyToday += people;
         else if (reason === "capacity") toast(`${people} kişi ${DEPARTURE_REASONS.capacity} yüzünden şehirden ayrıldı.`, "warn", 4200);
@@ -317,7 +352,7 @@ export class GameSession {
       }),
     );
     game.sim.time.setDaySeconds(useUI.getState().settings.daySeconds);
-    this.layerVersion = -1;
+    this.layerKey = "";
     this.unhappyToday = 0;
     this.lastNotice.clear();
     useUI.setState({
@@ -329,7 +364,10 @@ export class GameSession {
       category: null,
       buildDefId: null,
       buildRot: 0,
-      roadRemove: false,
+      roadMode: "build",
+      lineDraft: null,
+      selectedRoadTile: null,
+      selectedLineId: null,
       selectedBuildingId: null,
       selectedRegionId: null,
       pending: null,
@@ -549,6 +587,7 @@ export class GameSession {
       saveStatus: dirty && s.saveStatus.state !== "saving" && s.saveStatus.state !== "error" ? { ...s.saveStatus, state: "dirty" } : s.saveStatus,
     }));
     this.tool?.refresh();
+    this.updateSelection();
   }
 
   /** Simülasyon özetini arayüze aktarır (her oyun saatinde ve şebeke değişince). */
@@ -567,6 +606,7 @@ export class GameSession {
     };
     useUI.setState({ sim: snapshot, clock: sim.time.minutes, speed: sim.speed });
     if (useUI.getState().layer !== "none") this.updateLayer();
+    this.updateSelection();
   }
 
   private notice(kind: string, text: string, tone: "info" | "ok" | "warn", ms = 4800): void {
@@ -616,14 +656,26 @@ export class GameSession {
     const ui = useUI.getState();
     const next = ui.layer === id ? "none" : id;
     useUI.setState({ layer: next });
-    this.layerVersion = -1;
+    this.layerKey = "";
     this.updateLayer();
     this.updatePipes();
   }
 
+  /** Hizmet yapısının ulaştığı konutları gösterir: yapı seçili kalır, hizmet erişim süreleri katmanı açılır. */
+  showServiceReach(id: number): void {
+    const b = this.game?.world.buildings.get(id);
+    const type = b ? this.game!.sim.city.profileOf(b).serviceType : null;
+    if (!type) return;
+    useUI.setState({ layerService: type, layer: "serviceTime", layerMenu: false });
+    this.updateLayer();
+    this.updatePipes();
+  }
+
+  /** Hizmet türü seçer; hizmet katmanlarından biri açık değilse hizmet kapsamını açar. */
   setLayerService(type: ServiceType): void {
-    useUI.setState({ layerService: type, layer: "coverage" });
-    this.layerVersion = -1;
+    const layer = useUI.getState().layer;
+    useUI.setState({ layerService: type, layer: SERVICE_LAYERS.includes(layer) ? layer : "coverage" });
+    this.layerKey = "";
     this.updateLayer();
     this.updatePipes();
   }
@@ -638,9 +690,11 @@ export class GameSession {
       if (ui.legend) useUI.setState({ legend: null });
       return;
     }
-    if (this.layerVersion === g.sim.version) return;
-    const data = computeInfoLayer(g.sim, ui.layer, ui.layerService);
-    this.layerVersion = g.sim.version;
+    const selected = ui.layer === "serviceTime" ? ui.selectedBuildingId : null;
+    const key = `${g.sim.version}|${ui.layer}|${ui.layerService}|${selected ?? ""}`;
+    if (this.layerKey === key) return;
+    const data = computeInfoLayer(g.sim, ui.layer, ui.layerService, { selected });
+    this.layerKey = key;
     engine.setInfoLayer(data);
     useUI.setState({ legend: data ? { id: data.id, items: data.legend, note: data.note } : null });
   }
@@ -677,6 +731,7 @@ export class GameSession {
   setTool(id: ToolId): void {
     const tools = this.tools;
     if (!tools) return;
+    if (id === "line" && !useUI.getState().lineDraft) useUI.setState({ lineDraft: emptyLineDraft("bus") });
     const next = tools[id];
     if (this.tool !== next) {
       this.input?.reset();
@@ -731,9 +786,288 @@ export class GameSession {
     this.tool?.refresh();
   }
 
-  setRoadRemove(on: boolean): void {
-    useUI.setState({ roadRemove: on });
+  setRoadMode(mode: RoadMode): void {
+    useUI.setState({ roadMode: mode });
     this.tool?.refresh();
+  }
+
+  setRoadType(type: RoadTypeId): void {
+    useUI.setState((s) => ({ roadType: type, roadMode: s.roadMode === "remove" ? "build" : s.roadMode }));
+    this.tool?.refresh();
+  }
+
+  setBridgeType(type: BridgeTypeId): void {
+    useUI.setState({ bridgeType: type, roadMode: "bridge" });
+    this.tool?.refresh();
+  }
+
+  // ───────────── Toplu taşıma hatları ─────────────
+
+  /** Hat aracını açar: yarım kalmış taslak varsa ona döner, yoksa yeni bir taslak başlatır. */
+  openLineTool(mode?: LineModeId): void {
+    const d = useUI.getState().lineDraft;
+    if (!d || (mode && d.mode !== mode && !d.stops.length && d.editing === null)) {
+      useUI.setState({ lineDraft: emptyLineDraft(mode ?? d?.mode ?? "bus") });
+    }
+    this.setTool("line");
+  }
+
+  /** Yeni hat (önceki taslak bırakılır). */
+  startLine(mode: LineModeId): void {
+    useUI.setState({ lineDraft: emptyLineDraft(mode) });
+    this.setTool("line");
+  }
+
+  /** Var olan bir hattı hat aracında düzenlemeye açar. */
+  editLine(id: number): void {
+    const line = this.game?.sim.transit.lineOf(id);
+    if (!line) return;
+    useUI.setState({
+      lineDraft: {
+        mode: line.mode,
+        stops: [...line.stops],
+        waypoints: line.waypoints.map((w) => [...w]),
+        loop: line.loop,
+        headway: line.headway,
+        name: line.name,
+        editing: id,
+      },
+    });
+    this.setTool("line");
+  }
+
+  updateLineDraft(patch: Partial<LineDraftState>): void {
+    useUI.setState((s) => {
+      if (!s.lineDraft) return s;
+      const next = { ...s.lineDraft, ...patch };
+      if (next.stops.length < 3) next.loop = false;
+      return { lineDraft: next };
+    });
+  }
+
+  /** Taslağa durak ekler (araç ya da test kancası). */
+  addLineStop(id: number): ActionResult {
+    const d = useUI.getState().lineDraft;
+    if (!d || !this.game) return { ok: false, message: "Önce hat aracını aç." };
+    const problem = this.game.stopProblem(d.mode, id);
+    if (problem) return { ok: false, message: problem };
+    if (d.stops[d.stops.length - 1] === id) return { ok: false, message: "Bu durak zaten son durak." };
+    if (d.stops.length >= 3 && d.stops[0] === id && !d.loop) {
+      this.updateLineDraft({ loop: true });
+      return { ok: true, message: "Hat halka oldu: son duraktan ilk durağa döner." };
+    }
+    if (d.stops.length >= TRANSIT.maxStops) return { ok: false, message: `Bir hatta en fazla ${TRANSIT.maxStops} durak olabilir.` };
+    this.updateLineDraft({ stops: [...d.stops, id] });
+    return { ok: true, message: "" };
+  }
+
+  /** Feribot taslağında son duraktan sonraki bacağa ara deniz noktası ekler. */
+  addLineWaypoint(x: number, z: number): ActionResult {
+    const d = useUI.getState().lineDraft;
+    const game = this.game;
+    if (!d || !game || d.mode !== "ferry") return { ok: false, message: "Ara nokta yalnızca feribot hattında eklenir." };
+    if (!d.stops.length) return { ok: false, message: "Önce ilk feribot terminalini seç." };
+    if (!game.seaNavigable(x, z)) return { ok: false, message: "Feribot buradan geçemez: kara, sığ su ya da alçak bir köprü." };
+    const leg = d.stops.length - 1;
+    const waypoints = Array.from({ length: Math.max(d.waypoints.length, leg + 1) }, (_, i) => [...(d.waypoints[i] ?? [])]);
+    waypoints[leg].push(game.world.idx(x, z));
+    this.updateLineDraft({ waypoints });
+    return { ok: true, message: "" };
+  }
+
+  /** Taslaktan bir durağı çıkarır; iki yanındaki bacakların ara noktaları birleşir. */
+  removeLineStop(k: number): void {
+    const d = useUI.getState().lineDraft;
+    if (!d || k < 0 || k >= d.stops.length) return;
+    const n = d.stops.length;
+    const w = Array.from({ length: n }, (_, i) => [...(d.waypoints[i] ?? [])]);
+    if (k === 0) {
+      const head = w.shift()!;
+      if (d.loop && w.length) w[w.length - 1] = [...w[w.length - 1], ...head];
+    } else {
+      w.splice(k - 1, 2, [...w[k - 1], ...w[k]]);
+    }
+    this.updateLineDraft({ stops: d.stops.filter((_, i) => i !== k), waypoints: w });
+  }
+
+  /** Son adımı geri alır (önce son ara nokta, sonra son durak). Geri alınacak bir şey yoksa false. */
+  undoLineStep(): boolean {
+    const d = useUI.getState().lineDraft;
+    if (!d) return false;
+    const n = d.stops.length;
+    const pending = d.waypoints[n - 1];
+    if (n && pending?.length) {
+      const waypoints = d.waypoints.map((w) => [...w]);
+      waypoints[n - 1].pop();
+      this.updateLineDraft({ waypoints });
+      return true;
+    }
+    if (!n) return false;
+    this.updateLineDraft({ stops: d.stops.slice(0, -1), waypoints: d.waypoints.slice(0, n - 1).map((w) => [...w]) });
+    return true;
+  }
+
+  private linePreviewCache: { draft: LineDraftState; key: string; plan: LinePlan } | null = null;
+
+  /** Taslağın o anki dünyadaki çözümü (güzergâh, tur süresi, araç sayısı, sorunlar); önbellekli. */
+  linePreview(): LinePlan | null {
+    const d = useUI.getState().lineDraft;
+    const game = this.game;
+    if (!d || !game) return null;
+    const key = `${game.revision}:${game.sim.transit.version}`;
+    const c = this.linePreviewCache;
+    if (c && c.draft === d && c.key === key) return c.plan;
+    const plan = game.previewLine({ mode: d.mode, name: d.name, stops: d.stops, loop: d.loop, headway: d.headway, waypoints: d.waypoints }, d.editing ?? undefined);
+    this.linePreviewCache = { draft: d, key, plan };
+    return plan;
+  }
+
+  /** Taslağı hat olarak kurar ya da düzenlenen hatta yazar. */
+  commitLine(): boolean {
+    const d = useUI.getState().lineDraft;
+    const game = this.game;
+    if (!d || !game) return false;
+    const payload = { mode: d.mode, name: d.name, stops: d.stops, loop: d.loop, headway: d.headway, waypoints: d.waypoints };
+    if (d.editing !== null) {
+      const res = game.updateLine(d.editing, payload);
+      this.report(res, null);
+      if (!res.ok) return false;
+      useUI.setState({ lineDraft: null, selectedLineId: d.editing, selectedBuildingId: null, selectedRoadTile: null });
+    } else {
+      const res = game.createLine(payload);
+      this.report(res, null);
+      if (!res.ok || !res.line) return false;
+      useUI.setState({ lineDraft: null, selectedLineId: res.line.id, selectedBuildingId: null, selectedRoadTile: null });
+    }
+    this.setTool("select");
+    return true;
+  }
+
+  /** Taslağı bırakır ve seçim aracına döner. */
+  discardLine(): void {
+    useUI.setState({ lineDraft: null });
+    this.setTool("select");
+  }
+
+  deleteLine(id: number): void {
+    if (!this.game) return;
+    const res = this.game.deleteLine(id);
+    this.report(res, null);
+    if (res.ok && useUI.getState().selectedLineId === id) useUI.setState({ selectedLineId: null });
+  }
+
+  setLineHeadway(id: number, headway: number): void {
+    if (!this.game) return;
+    const res = this.game.updateLine(id, { headway });
+    if (!res.ok) this.report(res, null);
+  }
+
+  renameLine(id: number, name: string): void {
+    if (!this.game) return;
+    const res = this.game.updateLine(id, { name });
+    if (!res.ok) this.report(res, null);
+  }
+
+  setFare(mode: LineModeId, fare: number): void {
+    this.game?.setFare(mode, fare);
+  }
+
+  selectLine(id: number | null): void {
+    useUI.setState({ selectedLineId: id, ...(id !== null ? { selectedBuildingId: null, selectedRoadTile: null, selectedRegionId: null } : {}) });
+    if (id !== null) {
+      this.engine?.setSelected(0);
+      this.engine?.setRegionHighlight(-1);
+    }
+    this.updateSelection();
+  }
+
+  selectRoad(tile: number | null): void {
+    useUI.setState({ selectedRoadTile: tile, ...(tile !== null ? { selectedBuildingId: null, selectedLineId: null, selectedRegionId: null } : {}) });
+    if (tile !== null) {
+      this.engine?.setSelected(0);
+      this.engine?.setRegionHighlight(-1);
+    }
+    this.updateSelection();
+  }
+
+  /** Bir yol karesini kaldırır (köprü karesiyse bütün açıklık gider); sonucu ve uyarıları bildirir. */
+  removeRoadAt(tile: number): void {
+    const g = this.game;
+    if (!g) return;
+    const W = g.world.width;
+    const x = tile % W;
+    const z = Math.floor(tile / W);
+    this.report(g.removeRoads(x, z, x, z), null);
+  }
+
+  /** Seçili hattın güzergâhını haritada göstermek için kamerayı ortasına götürür. */
+  focusLine(id: number): void {
+    const plan = this.game?.sim.transit.planOf(id);
+    const W = this.game?.world.width ?? 1;
+    const tiles = plan ? plan.legs.flatMap((l) => l.tiles) : [];
+    if (!tiles.length || !this.engine) return;
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let z0 = Infinity;
+    let z1 = -Infinity;
+    for (const t of tiles) {
+      const x = t % W;
+      const z = Math.floor(t / W);
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      z0 = Math.min(z0, z);
+      z1 = Math.max(z1, z);
+    }
+    const span = Math.max(x1 - x0, z1 - z0);
+    this.engine.camera.flyTo((x0 + x1 + 1) / 2, (z0 + z1 + 1) / 2, Math.max(16, Math.min(80, span * 0.9)));
+  }
+
+  /**
+   * Seçili yol kesiminin ya da hattın haritadaki vurgusu. Yol kaldırılır ya da hat silinirse
+   * seçim de kalkar.
+   */
+  private updateSelection(): void {
+    const g = this.game;
+    const engine = this.engine;
+    if (!g || !engine) return;
+    const ui = useUI.getState();
+    const transit = g.sim.transit;
+    const key = `${ui.selectedRoadTile}|${ui.selectedLineId}|${g.revision}|${transit.version}`;
+    if (key === this.selectionKey) return;
+    this.selectionKey = key;
+    const W = g.world.width;
+    const tiles: OverlayTile[] = [];
+    const at = (t: number, color: string, alpha: number, arrow = 0) => tiles.push({ x: t % W, z: Math.floor(t / W), color, alpha, arrow });
+    if (ui.selectedRoadTile !== null) {
+      const tile = ui.selectedRoadTile;
+      if (!g.world.road[tile]) {
+        useUI.setState({ selectedRoadTile: null });
+      } else {
+        const graph = g.sim.transport.graph;
+        const s = graph.sectionForTile(tile);
+        if (s < 0) at(tile, SELECTION_COLOR, 0.5);
+        else for (const t of graph.tilesOf(s)) at(t, SELECTION_COLOR, t === tile ? 0.7 : 0.45);
+      }
+    }
+    if (ui.selectedLineId !== null) {
+      const plan = transit.planOf(ui.selectedLineId);
+      if (!plan) {
+        useUI.setState({ selectedLineId: null });
+      } else {
+        const color = LINE_COLORS[plan.line.color % LINE_COLORS.length];
+        for (const leg of plan.legs) {
+          leg.tiles.forEach((t, k) => {
+            const next = leg.tiles[k + 1];
+            at(t, color, 0.5, next !== undefined && k % 3 === 1 ? arrowTo(W, t, next) : 0);
+          });
+        }
+        for (const id of plan.line.stops) {
+          const b = g.world.buildings.get(id);
+          if (b) for (let dz = 0; dz < b.d; dz++) for (let dx = 0; dx < b.w; dx++) at(g.world.idx(b.x + dx, b.z + dz), color, 0.8);
+        }
+      }
+    }
+    engine.setSelectionTiles(tiles);
   }
 
   private updateGrid(): void {
@@ -748,9 +1082,23 @@ export class GameSession {
   // ───────────── Seçim ve paneller ─────────────
 
   selectBuilding(id: number | null): void {
-    useUI.setState((s) => ({ selectedBuildingId: id, selectedRegionId: id ? null : s.selectedRegionId, confirmDemolish: false }));
+    useUI.setState((s) => ({
+      selectedBuildingId: id,
+      selectedRegionId: id ? null : s.selectedRegionId,
+      confirmDemolish: false,
+      ...(id ? { selectedRoadTile: null, selectedLineId: null } : {}),
+    }));
+    this.updateSelection();
     this.engine?.setSelected(id ?? 0);
     if (id) this.engine?.setRegionHighlight(-1);
+    // Hizmet erişim süreleri açıkken bir hizmet yapısı seçilirse katman o yapının ulaştıklarını gösterir.
+    const ui = useUI.getState();
+    if (ui.layer === "serviceTime") {
+      const b = id ? this.game?.world.buildings.get(id) : undefined;
+      const type = b ? this.game?.sim.city.profileOf(b).serviceType : null;
+      if (type && type !== ui.layerService) useUI.setState({ layerService: type });
+      this.updateLayer();
+    }
   }
 
   selectRegion(id: number | null): void {
@@ -792,6 +1140,7 @@ export class GameSession {
       toast(res.message, "warn", 3400);
       return;
     }
+    if (res.warning) toast(res.warning, "warn", 6500);
     const unlimited = this.game?.economy.unlimited ?? false;
     if (res.cost && at) {
       if (res.cost > 0) floater(at.px, at.py, unlimited ? formatMoney(res.cost) : `−${formatMoney(res.cost)}`, unlimited ? "info" : "spend");
@@ -806,6 +1155,14 @@ export class GameSession {
     const b = this.game?.world.buildings.get(id);
     if (!b || !this.engine) return;
     this.engine.camera.flyTo(b.x + b.w / 2, b.z + b.d / 2, Math.min(this.engine.camera.viewTarget, 16));
+  }
+
+  /** Kamerayı bir kareye götürür (yol kesimi gösterimi). */
+  focusTile(tile: number): void {
+    const g = this.game;
+    if (!g || !this.engine) return;
+    const W = g.world.width;
+    this.engine.camera.flyTo((tile % W) + 0.5, Math.floor(tile / W) + 0.5, Math.min(this.engine.camera.viewTarget, 18));
   }
 
   focusRegion(id: number): void {
@@ -978,6 +1335,9 @@ export class GameSession {
         break;
       case "KeyY":
         this.setTool("road");
+        break;
+      case "KeyO":
+        this.openLineTool();
         break;
       case "KeyX":
         this.setTool("bulldoze");

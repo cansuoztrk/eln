@@ -93,6 +93,9 @@ export function SettingsDialog() {
           <Toggle checked={s.reducedMotion} onChange={(v) => set({ reducedMotion: v })}>
             Hareketi azalt (kamera geçişleri ve kaydırma ataleti kısalır)
           </Toggle>
+          <Toggle checked={s.dayNight} onChange={(v) => set({ dayNight: v })}>
+            Gece ve gündüz (ışık oyun saatine göre değişir; gece pencereler ve araç farları yanar)
+          </Toggle>
         </section>
 
         <section>

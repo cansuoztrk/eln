@@ -1,4 +1,5 @@
 import { getBuildingDef } from "../game/catalog/buildings";
+import { isBridgeTypeId, type BridgeTypeId } from "../game/catalog/transport";
 import type { Rotation } from "../game/core/math";
 import type { Game } from "../game/game";
 import { anchorFromCenter, autoRotation } from "../game/rules/placement";
@@ -39,6 +40,11 @@ export interface AdaTestHook {
   cameraTile(): { x: number; z: number } | null;
   /** Kamerayı bir kareye götürür. */
   look(x: number, z: number, viewSize?: number): void;
+  /**
+   * Kameraya en yakın kurulabilir düz köprü: iki kara karesi arasında en az `minWater` su karesi
+   * (köprü aracının kendi planlamasıyla denetlenir; oyuna dokunmaz).
+   */
+  findBridge(bridgeType: number, minWater?: number): { ax: number; az: number; bx: number; bz: number; span: number } | null;
   state(): Record<string, unknown> | null;
 }
 
@@ -123,6 +129,41 @@ export function installTestHook(session: GameSession): void {
       const st = e.camera.getState();
       e.camera.setState({ ...st, x, z, viewSize: viewSize ?? st.viewSize });
     },
+    findBridge(bridgeType, minWater = 2) {
+      const g = session.game;
+      const e = session.engine;
+      if (!g || !e || !isBridgeTypeId(bridgeType)) return null;
+      const type = bridgeType as BridgeTypeId;
+      const w = g.world;
+      const t = e.camera.target;
+      const cx = Math.floor(t.x);
+      const cz = Math.floor(t.z);
+      for (let r = 0; r <= 60; r++) {
+        for (let dz = -r; dz <= r; dz++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+            const ax = cx + dx;
+            const az = cz + dz;
+            if (!w.inBounds(ax, az) || w.isWater(ax, az)) continue;
+            for (const [sx, sz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+              let water = 0;
+              for (let k = 1; k <= 30; k++) {
+                const bx = ax + sx * k;
+                const bz = az + sz * k;
+                if (!w.inBounds(bx, bz)) break;
+                if (w.isWater(bx, bz)) {
+                  water++;
+                  continue;
+                }
+                if (water >= minWater && g.planBridge(ax, az, bx, bz, type).ok) return { ax, az, bx, bz, span: k - 1 };
+                break;
+              }
+            }
+          }
+        }
+      }
+      return null;
+    },
     state() {
       const g = session.game;
       if (!g) return null;
@@ -148,6 +189,9 @@ export function installTestHook(session: GameSession): void {
         buildings: g.world.buildings.size,
         powerTiles: g.world.power.reduce((n, v) => n + (v ? 1 : 0), 0),
         pipeTiles: g.world.pipes.reduce((n, v) => n + (v ? 1 : 0), 0),
+        roadTiles: g.world.road.reduce((n, v) => n + (v ? 1 : 0), 0),
+        roadTypes: g.world.road.reduce((acc, v) => (v ? { ...acc, [v]: (acc[v] ?? 0) + 1 } : acc), {} as Record<number, number>),
+        bridgeTiles: g.world.bridge.reduce((n, v) => n + (v ? 1 : 0), 0),
       };
     },
   };

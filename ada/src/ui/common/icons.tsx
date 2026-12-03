@@ -290,6 +290,38 @@ const PATHS = {
       <path d="M4 10.5h16M8.5 3.5V7M15.5 3.5V7" />
     </>
   ),
+  bus: (
+    <>
+      <rect x="5" y="3.5" width="14" height="13.5" rx="2.2" />
+      <path d="M5 11h14M8 17v2.5M16 17v2.5M8.5 14h.01M15.5 14h.01" />
+    </>
+  ),
+  ferry: (
+    <>
+      <path d="M3.5 15l2.2 4h12.6l2.2-4z" />
+      <path d="M7 15v-4h10v4M10.5 11V7.5h3V11" />
+    </>
+  ),
+  route: (
+    <>
+      <circle cx="6" cy="17.5" r="2.2" />
+      <circle cx="18" cy="5.5" r="2.2" />
+      <path d="M8.2 17.5H14a3 3 0 000-6h-4a3 3 0 010-6h5.8" />
+    </>
+  ),
+  car: (
+    <>
+      <path d="M5 15.5v-3.2l1.8-4.6a1.5 1.5 0 011.4-.9h7.6a1.5 1.5 0 011.4.9l1.8 4.6v3.2z" />
+      <path d="M5 12.3h14M7 15.5V18M17 15.5V18" />
+    </>
+  ),
+  bridge: (
+    <>
+      <path d="M3 13.5h18" />
+      <path d="M4 13.5c3.5 0 4.5-5 8-5s4.5 5 8 5" />
+      <path d="M7 13.5v5M17 13.5v5M12 8.5v5" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

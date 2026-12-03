@@ -9,7 +9,8 @@ import { buildableTiles, generateWorld } from "../src/game/world/generator";
 import { Terrain } from "../src/game/world/terrain";
 import type { World } from "../src/game/world/world";
 import { buildingProfile } from "../src/game/sim/profile";
-import { statLines, type ShownStat } from "../src/ui/format";
+import { statLines, statUse, type ShownStat } from "../src/ui/format";
+import { formatNumber } from "../src/game/economy/economy";
 
 function newGame(seed = 12345, difficulty: "balanced" | "creative" = "balanced") {
   return Game.create({ name: "Test", seed, size: "small", difficulty });
@@ -152,23 +153,36 @@ describe("catalog", () => {
     for (const def of BUILDINGS) {
       for (let level = 1; level <= maxLevel(def); level++) {
         const p = buildingProfile(def, level);
+        // Trafik ataması (TrafficSystem) bu değerleri yalnızca şu rollerde kullanır.
+        const shop = p.visitors > 0 && def.id !== "hotel" && p.jobType === "commerce" && p.taxCategory === "commercial";
+        const leisure = p.visitors > 0 && (def.category === "social" || p.serviceType === "social");
+        const school = p.serviceType === "primary" || p.serviceType === "secondary" || p.serviceType === "university";
         const used: Record<ShownStat, number> = {
           residents: p.residentialCapacity,
           jobs: p.jobsCapacity,
           serviceCapacity: p.serviceCapacity,
-          serviceRadius: p.serviceRadius,
+          serviceRadius: p.serviceRadius + p.stopRadius,
+          visitors: def.id === "hotel" || shop || leisure ? p.visitors : 0,
+          students: school ? p.students : 0,
+          patients: p.patients,
           power: p.electricityProduction - p.electricityDemand,
           water: p.waterProduction - p.waterDemand,
           waterStorage: p.waterStorage,
         };
-        for (const line of statLines(statsAtLevel(def, level), p.serviceType !== null)) {
+        for (const line of statLines(statsAtLevel(def, level), statUse(def, level))) {
           expect(used[line.key], `${def.id} sv${level}: ${line.label}`).not.toBe(0);
         }
       }
     }
-    const hospital = statLines(statsAtLevel(getBuildingDef("hospital"), 1)).map((l) => l.label);
-    expect(hospital).toContain("Hizmet kapasitesi");
-    expect(hospital).not.toContain("Hasta kapasitesi");
+    const hospital = statLines(statsAtLevel(getBuildingDef("hospital"), 1), statUse(getBuildingDef("hospital"))).map((l) => `${l.label}: ${l.value}`);
+    expect(hospital).toContain(`Hizmet kapasitesi: ${formatNumber(statsAtLevel(getBuildingDef("hospital"), 1).serviceCapacity!)} kişi`);
+    // Yarıçap kuş uçuşu uzaklık olarak değil, simülasyonun kullandığı yol süresi olarak görünür.
+    expect(hospital.find((l) => l.startsWith("Hizmet alanı"))).toMatch(/^Hizmet alanı: yol üzerinden [\d,]+ dk$/);
+    expect(hospital.some((l) => l.startsWith("Hasta kabulü"))).toBe(true);
+    // Otobüs durağının katalogdaki ziyaretçi değerini hiçbir yolculuk kullanmaz: görünmez.
+    const stop = statLines(statsAtLevel(getBuildingDef("bus_stop"), 1), statUse(getBuildingDef("bus_stop"))).map((l) => `${l.label}: ${l.value}`);
+    expect(stop.some((l) => l.startsWith("Ziyaretçi"))).toBe(false);
+    expect(stop.find((l) => l.startsWith("Durağa yürüme alanı"))).toMatch(/^Durağa yürüme alanı: yürüyerek [\d,]+ dk$/);
   });
 });
 

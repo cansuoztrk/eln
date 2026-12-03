@@ -1,13 +1,16 @@
 import { getBuildingDef } from "../../game/catalog/buildings";
-import { formatMoney } from "../../game/economy/economy";
-import { BALANCE } from "../../game/economy/balance";
+import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, LINE_MODES, LINE_VEHICLES, MODES, ROAD_TYPE_ORDER, ROAD_TYPES, roadCapacity } from "../../game/catalog/transport";
+import { TRANSIT } from "../../game/sim/balance";
+import { LINE_COLORS } from "../../game/transport/lines";
+import { formatKm, formatMinutes } from "../format";
+import { formatMoney, formatNumber } from "../../game/economy/economy";
 import { networkTileCost } from "../../game/rules/networks";
 import { NETWORK_NAMES, type NetworkKind } from "../../game/sim/networks";
 import type { TerrainOp } from "../../game/rules/terrainTools";
 import { BIOME_NAMES, PAINTABLE_TERRAINS, TERRAIN_INFO, TREE_NAMES, TreeKind, type TreeKindId } from "../../game/world/terrain";
 import { session } from "../../session/GameSession";
 import { TERRAIN_OP_LABEL } from "../../session/tools";
-import { useUI, type ToolId } from "../../store/ui";
+import { useUI, type RoadMode, type ToolId } from "../../store/ui";
 import { Icon } from "../common/icons";
 
 const DIR_NAMES = ["güneye", "doğuya", "kuzeye", "batıya"];
@@ -38,23 +41,205 @@ function BuildOptions() {
   );
 }
 
+const ROAD_MODES: { id: RoadMode; label: string }[] = [
+  { id: "build", label: "Yol" },
+  { id: "bridge", label: "Köprü" },
+  { id: "remove", label: "Kaldır" },
+];
+
 function RoadOptions() {
-  const remove = useUI((s) => s.roadRemove);
+  const mode = useUI((s) => s.roadMode);
+  const roadType = useUI((s) => s.roadType);
+  const bridgeType = useUI((s) => s.bridgeType);
+  const road = ROAD_TYPES[roadType];
+  const bridge = BRIDGE_TYPES[bridgeType];
   return (
     <div className="tool-options">
       <div className="segmented" role="group" aria-label="Yol aracı">
-        <button type="button" className={!remove ? "on" : ""} aria-pressed={!remove} onClick={() => session.setRoadRemove(false)}>
-          Yol yap
+        {ROAD_MODES.map((m) => (
+          <button key={m.id} type="button" className={mode === m.id ? "on" : ""} aria-pressed={mode === m.id} onClick={() => session.setRoadMode(m.id)} data-testid={`road-mode-${m.id}`}>
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {mode !== "remove" && (
+        <>
+          <div className="type-list" role="group" aria-label={mode === "bridge" ? "Köprünün üstündeki yol" : "Yol türü"}>
+            {ROAD_TYPE_ORDER.map((id) => {
+              const d = ROAD_TYPES[id];
+              const on = roadType === id;
+              return (
+                <button key={id} type="button" className={on ? "on" : ""} aria-pressed={on} onClick={() => session.setRoadType(id)} data-testid={`road-type-${d.key}`}>
+                  <span className="type-swatch" style={{ background: d.color }} aria-hidden="true" />
+                  <span className="grow">
+                    <strong>{d.name}</strong>
+                    <small className="muted">
+                      {d.speedKmh} km/sa · {d.lanes}+{d.lanes} şerit
+                    </small>
+                  </span>
+                  <span className="small">{formatMoney(d.costPerTile)}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="muted small">
+            {road.description} Yön başına saatte {formatNumber(roadCapacity(road))} araç; bakım kare başına {formatMoney(road.upkeepPerTile)}/ay.
+          </p>
+        </>
+      )}
+      {mode === "bridge" && (
+        <>
+          <div className="type-list" role="group" aria-label="Köprü türü">
+            {BRIDGE_TYPE_ORDER.map((id) => {
+              const d = BRIDGE_TYPES[id];
+              const on = bridgeType === id;
+              return (
+                <button key={id} type="button" className={on ? "on" : ""} aria-pressed={on} onClick={() => session.setBridgeType(id)} data-testid={`bridge-type-${d.key}`}>
+                  <span className="grow">
+                    <strong>{d.name}</strong>
+                    <small className="muted">en fazla {d.maxSpan} kare açıklık</small>
+                  </span>
+                  <span className="small">{formatMoney(d.costPerTile)}/kare</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="muted small">
+            {bridge.description} Kıyıdaki bir uçtan karşı kıyıya düz sürükle; köprü karesi başına üstündeki yolun bedeli de eklenir, bakımı {formatMoney(bridge.upkeepPerTile)}/ay.
+          </p>
+        </>
+      )}
+      {mode === "remove" && <p className="muted small">Sürükleyerek güzergâhı kaldır; bedelin yarısı iade edilir. Köprüye değen kaldırma bütün açıklığı kaldırır. Ağ bölünecekse önizleme söyler.</p>}
+      {mode === "build" && <p className="muted small">Mevcut bir yolun üstünden sürüklersen türü değişir (yükseltmede fark ödenir). Shift ile geçici olarak kaldırma moduna geçilir.</p>}
+    </div>
+  );
+}
+
+function LineOptions() {
+  const d = useUI((s) => s.lineDraft);
+  // Taslağın çözümü dünyaya ve çalışan yapılara bağlıdır.
+  useUI((s) => s.worldRevision);
+  useUI((s) => s.sim?.version);
+  const game = session.game;
+  if (!d || !game) return null;
+  const plan = session.linePreview();
+  const v = LINE_VEHICLES[d.mode];
+  const kind = d.mode === "bus" ? "otobüs durağı" : "feribot terminali";
+  const transit = game.sim.transit;
+  const color = LINE_COLORS[(d.editing !== null ? (transit.lineOf(d.editing)?.color ?? 0) : transit.nextLineId - 1) % LINE_COLORS.length];
+  const nameOf = (id: number) => {
+    const b = game.world.buildings.get(id);
+    return b ? getBuildingDef(b.defId).name : "Yıkılmış durak";
+  };
+  const placeholder = d.editing !== null ? (transit.lineOf(d.editing)?.name ?? "") : `${MODES[d.mode].name} hattı ${transit.nextLineId}`;
+  const capacity = (60 / d.headway) * v.capacity;
+  return (
+    <div className="tool-options">
+      <div className="segmented" role="group" aria-label="Hat türü">
+        {LINE_MODES.map((m) => {
+          const locked = d.editing !== null || (d.stops.length > 0 && m !== d.mode);
+          return (
+            <button key={m} type="button" className={d.mode === m ? "on" : ""} aria-pressed={d.mode === m} disabled={locked} onClick={() => session.startLine(m)} data-testid={`line-mode-${m}`}>
+              <Icon name={m === "bus" ? "bus" : "ferry"} size={18} />
+              {MODES[m].name}
+            </button>
+          );
+        })}
+      </div>
+      <label className="field">
+        <span className="muted small">Hat adı</span>
+        <input type="text" value={d.name} placeholder={placeholder} maxLength={40} onChange={(e) => session.updateLineDraft({ name: e.target.value })} data-testid="line-name" />
+      </label>
+      {d.stops.length ? (
+        <ol className="stop-list" aria-label="Duraklar">
+          {d.stops.map((id, k) => {
+            const via = d.mode === "ferry" ? (d.waypoints[k]?.length ?? 0) : 0;
+            return (
+              <li key={`${id}-${k}`}>
+                <span className="stop-num" style={{ background: color }}>
+                  {k + 1}
+                </span>
+                <span className="grow">
+                  {nameOf(id)}
+                  {via > 0 && <small className="muted"> · sonra {via} ara nokta</small>}
+                </span>
+                <button type="button" className="icon-btn small" aria-label={`${k + 1}. durağı çıkar`} title="Durağı çıkar" onClick={() => session.removeLineStop(k)}>
+                  <Icon name="close" size={14} />
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className="muted small">Haritada sırayla {kind}na tıkla. {d.mode === "ferry" ? "İki terminal arasında denize tıklarsan feribot oradan geçer (kıyıyı dolaşmak ya da köprünün altından geçmek için)." : "Otobüs duraklar arasında yol ağındaki en hızlı güzergâhı kullanır."}</p>
+      )}
+      <div className="segmented" role="group" aria-label="Hat düzeni">
+        <button type="button" className={!d.loop ? "on" : ""} aria-pressed={!d.loop} onClick={() => session.updateLineDraft({ loop: false })}>
+          Gidiş-dönüş
         </button>
-        <button type="button" className={remove ? "on" : ""} aria-pressed={remove} onClick={() => session.setRoadRemove(true)}>
-          Yol kaldır
+        <button type="button" className={d.loop ? "on" : ""} aria-pressed={d.loop} disabled={d.stops.length < 3} onClick={() => session.updateLineDraft({ loop: true })} title="En az üç durak gerekir">
+          Halka
         </button>
       </div>
-      <p className="muted small">
-        {remove
-          ? `Sürükleyerek güzergâhı kaldır; bedelin yarısı iade edilir.`
-          : `Basılı tutup sürükle. Kare başına ${formatMoney(BALANCE.roadPerTile)}. Shift ile geçici olarak kaldırma moduna geçilir.`}
-      </p>
+      <div>
+        <span className="muted small">Sefer aralığı</span>
+        <div className="chips choose" role="group" aria-label="Sefer aralığı">
+          {TRANSIT.headways.map((h) => (
+            <button key={h} type="button" className={`chip${d.headway === h ? " on" : ""}`} aria-pressed={d.headway === h} onClick={() => session.updateLineDraft({ headway: h })}>
+              {h} dk
+            </button>
+          ))}
+        </div>
+      </div>
+      {plan?.ok ? (
+        <ul className="stat-lines" data-testid="line-preview">
+          <li>
+            <span>Bir tur</span>
+            <strong>
+              {formatMinutes(plan.cycle)} · {formatKm(plan.meters)}
+            </strong>
+          </li>
+          <li>
+            <span>Gereken araç</span>
+            <strong>
+              {plan.vehicles} {v.name.toLocaleLowerCase("tr")}
+            </strong>
+          </li>
+          <li>
+            <span>Kapasite</span>
+            <strong>saatte {formatNumber(capacity)} yolcu</strong>
+          </li>
+          <li>
+            <span>İşletme gideri</span>
+            <strong>{formatMoney(plan.vehicles * v.dailyCost)}/gün</strong>
+          </li>
+        </ul>
+      ) : (
+        plan &&
+        d.stops.length >= 2 && (
+          <ul className="problems" data-testid="line-problems">
+            {plan.problems.map((p) => (
+              <li key={p}>
+                <Icon name="alert" size={14} />
+                {p}
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+      <div className="row wrap">
+        <button type="button" className="btn btn-primary" disabled={!plan?.ok} onClick={() => session.commitLine()} data-testid="line-commit">
+          <Icon name="check" />
+          {d.editing !== null ? "Kaydet" : "Hattı kur"}
+        </button>
+        <button type="button" className="btn" disabled={!d.stops.length} onClick={() => session.undoLineStep()} title="Son adımı geri al (Esc)">
+          Geri al
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => session.discardLine()}>
+          Vazgeç
+        </button>
+      </div>
+      <p className="muted small">Seferler {TRANSIT.serviceStartHour}.00–{TRANSIT.serviceEndHour}.00 arasında. Bilet ücreti ve hat listesi Ulaşım panelinde.</p>
     </div>
   );
 }
@@ -197,6 +382,7 @@ function RegionList() {
 const TOOL_TITLES: Partial<Record<ToolId, string>> = {
   build: "Yerleştir",
   road: "Yol",
+  line: "Toplu taşıma hattı",
   network: "Şebeke",
   bulldoze: "Yıkım",
   terrain: "Arazi",
@@ -209,6 +395,8 @@ function ToolBody({ tool }: { tool: ToolId }) {
       return <BuildOptions />;
     case "road":
       return <RoadOptions />;
+    case "line":
+      return <LineOptions />;
     case "network":
       return <NetworkOptions />;
     case "bulldoze":

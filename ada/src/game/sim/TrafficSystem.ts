@@ -8,6 +8,7 @@ import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
 import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSPORT, TRIPS } from "./balance";
 import type { CityState } from "./CityState";
+import { tripRoles } from "./profile";
 import type { ServiceCoverageSystem } from "./ServiceCoverageSystem";
 import { emptyLoad, GROUP_COUNT, inService, profileShares, SERVICE_MINUTES, type LineLoad, type TransitSystem } from "./TransitSystem";
 
@@ -568,7 +569,6 @@ export class TrafficSystem {
     }
 
     // ── Hedef sınıfları: her yapı bir kez sınıflandırılır.
-    const lodging = new Set(TRIPS.lodging);
     const schoolsOf = new Map<string, number[]>();
     const schoolCap = new Map<number, number>();
     const hospitals: number[] = [];
@@ -578,18 +578,17 @@ export class TrafficSystem {
     for (const b of idx.all) {
       if (!active(b)) continue;
       const p = city.profileOf(b);
-      if (p.students > 0 && p.serviceType) {
+      const roles = tripRoles(getBuildingDef(b.defId), p);
+      if (roles.school) {
         schoolCap.set(b.id, p.students);
-        let list = schoolsOf.get(p.serviceType);
-        if (!list) schoolsOf.set(p.serviceType, (list = []));
+        let list = schoolsOf.get(roles.school);
+        if (!list) schoolsOf.set(roles.school, (list = []));
         list.push(b.id);
       }
-      if (p.patients > 0) hospitals.push(b.id);
-      if (p.visitors > 0) {
-        if (lodging.has(b.defId)) lodgings.push(b);
-        else if (p.jobType === "commerce" && p.taxCategory === "commercial") shops.push(b.id);
-        if (getBuildingDef(b.defId).category === "social" || p.serviceType === "social") leisure.push(b.id);
-      }
+      if (roles.hospital) hospitals.push(b.id);
+      if (roles.lodging) lodgings.push(b);
+      if (roles.shop) shops.push(b.id);
+      if (roles.leisure) leisure.push(b.id);
     }
     const shopSet = new Set(shops);
     const leisureSet = new Set(leisure);
@@ -1069,14 +1068,9 @@ export class TrafficSystem {
   /** Bir yol karesinin kesimi ve o anki ayrıntısı (yol değilse null). */
   roadDetail(tile: number, hour: number): RoadDetail | null {
     const g = this.net.graph;
-    let s = g.secAt[tile];
-    if (s < 0) {
-      const node = g.nodeAt[tile];
-      if (node < 0) return null;
-      // Düğüm karesi: bağlı ilk kesim.
-      if (g.adjStart[node] === g.adjStart[node + 1]) return null;
-      s = g.adjSec[g.adjStart[node]];
-    }
+    // Düğüm karesinde bağlı ilk kesim gösterilir.
+    const s = g.sectionForTile(tile);
+    if (s < 0) return null;
     const a = this.assignment();
     const st = this.current(hour);
     const routing = this.net.routingFactors();

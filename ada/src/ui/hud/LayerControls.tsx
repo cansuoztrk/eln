@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ServiceType } from "../../game/catalog/buildings";
 import { formatNumber } from "../../game/economy/economy";
-import { INFO_LAYER_NAMES, INFO_LAYERS, type InfoLayerId, type LegendIcon } from "../../game/sim/overlays";
+import { INFO_LAYER_NAMES, INFO_LAYERS, SERVICE_LAYERS, type InfoLayerGroup, type InfoLayerId, type LegendIcon } from "../../game/sim/overlays";
 import { SERVICE_NAMES, SERVICE_TYPES } from "../../game/sim/ServiceCoverageSystem";
 import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
@@ -15,7 +15,24 @@ const LAYER_ICON: Record<InfoLayerId, IconName> = {
   density: "people",
   occupancy: "build",
   happiness: "smile",
+  roads: "road",
+  roadLinks: "route",
+  traffic: "car",
+  roadAccess: "briefcase",
+  busLines: "bus",
+  ferryLines: "ferry",
+  serviceTime: "clock",
 };
+
+const GROUPS: readonly { id: InfoLayerGroup; title: string; eyebrow: string }[] = [
+  { id: "city", title: "Şehir", eyebrow: "City" },
+  { id: "transport", title: "Ulaşım", eyebrow: "Transport" },
+];
+
+/** Lejant sayısı: uzunluklar bir ondalıkla, diğerleri tam sayı. */
+function legendCount(count: number, unit: string | undefined): string {
+  return `${formatNumber(count, unit === "km" ? 1 : 0)}${unit ? ` ${unit}` : ""}`;
+}
 
 /** Lejant işaretleri: renk körlüğünde de durumlar ayırt edilebilsin. */
 function Glyph({ icon }: { icon: LegendIcon }) {
@@ -57,6 +74,15 @@ function Swatch({ color, icon }: { color: string; icon: LegendIcon }) {
   );
 }
 
+function LayerOption({ id, on, onChoose }: { id: InfoLayerId; on: boolean; onChoose: (id: InfoLayerId) => void }) {
+  return (
+    <button type="button" className={`layer-opt${on ? " on" : ""}`} aria-pressed={on} onClick={() => onChoose(id)} data-testid={`layer-${id}`}>
+      <Icon name={LAYER_ICON[id]} size={18} />
+      <span>{INFO_LAYER_NAMES[id]}</span>
+    </button>
+  );
+}
+
 /** Bilgi katmanı seçimi (üst çubuktaki katman düğmesinden açılır). */
 export function LayerMenu() {
   const open = useUI((s) => s.layerMenu);
@@ -89,30 +115,36 @@ export function LayerMenu() {
         <h3>Bilgi katmanları</h3>
       </div>
       <ul>
-        {(["none", ...INFO_LAYERS.map((l) => l.id)] as InfoLayerId[]).map((id) => (
-          <li key={id}>
-            <button type="button" className={`layer-opt${layer === id ? " on" : ""}`} aria-pressed={layer === id} onClick={() => choose(id)} data-testid={`layer-${id}`}>
-              <Icon name={LAYER_ICON[id]} size={18} />
-              <span>{INFO_LAYER_NAMES[id]}</span>
-            </button>
-            {id === "coverage" && (
-              <div className="chips choose svc-chips" role="group" aria-label="Hizmet türü">
-                {SERVICE_TYPES.map((t: ServiceType) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`chip${layer === "coverage" && service === t ? " on" : ""}`}
-                    aria-pressed={layer === "coverage" && service === t}
-                    onClick={() => session.setLayerService(t)}
-                  >
-                    {SERVICE_NAMES[t]}
-                  </button>
-                ))}
-              </div>
-            )}
-          </li>
-        ))}
+        <li>
+          <LayerOption id="none" on={layer === "none"} onChoose={choose} />
+        </li>
       </ul>
+      {GROUPS.map((group) => (
+        <section key={group.id} className="layer-group" aria-label={group.title}>
+          <h4>
+            <span className="eyebrow" lang="en">
+              {group.eyebrow}
+            </span>
+            {group.title}
+          </h4>
+          <ul>
+            {INFO_LAYERS.filter((l) => l.group === group.id).map((l) => (
+              <li key={l.id}>
+                <LayerOption id={l.id} on={layer === l.id} onChoose={choose} />
+                {SERVICE_LAYERS.includes(l.id) && layer === l.id && (
+                  <div className="chips choose svc-chips" role="group" aria-label="Hizmet türü">
+                    {SERVICE_TYPES.map((t: ServiceType) => (
+                      <button key={t} type="button" className={`chip${service === t ? " on" : ""}`} aria-pressed={service === t} onClick={() => session.setLayerService(t)}>
+                        {SERVICE_NAMES[t]}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
       <small className="muted">Kısayol: L katmanlar arasında geçer.</small>
     </div>
   );
@@ -130,7 +162,7 @@ export function Legend() {
         <Icon name={LAYER_ICON[layer]} size={18} />
         <strong>
           {INFO_LAYER_NAMES[layer]}
-          {layer === "coverage" ? ` · ${SERVICE_NAMES[service]}` : ""}
+          {SERVICE_LAYERS.includes(layer) ? ` · ${SERVICE_NAMES[service]}` : ""}
         </strong>
         <button type="button" className="icon-btn small" aria-label="Katmanı kapat" title="Katmanı kapat" onClick={() => session.setLayer(layer)}>
           <Icon name="close" size={16} />
@@ -142,10 +174,7 @@ export function Legend() {
             <Swatch color={it.color} icon={it.icon} />
             <span className="legend-label">{it.label}</span>
             {it.count !== null && (
-              <span className="legend-count">
-                {formatNumber(it.count)}
-                {it.unit ? ` ${it.unit}` : ""}
-              </span>
+              <span className="legend-count">{legendCount(it.count, it.unit)}</span>
             )}
           </li>
         ))}

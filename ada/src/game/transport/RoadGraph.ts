@@ -343,6 +343,19 @@ export class RoadGraph {
     return s >= 0 ? this.secComp[s] : -1;
   }
 
+  /**
+   * Bir yol karesinin gösterilen kesimi: kesim karesiyse kendi kesimi, düğüm karesiyse bağlı
+   * ilk kesim (yol paneli ve seçim vurgusu aynı kesimi gösterir). Yol değilse ya da bağlantısız
+   * tek kareyse −1.
+   */
+  sectionForTile(tile: number): number {
+    const s = this.secAt[tile];
+    if (s >= 0) return s;
+    const node = this.nodeAt[tile];
+    if (node < 0 || this.adjStart[node] === this.adjStart[node + 1]) return -1;
+    return this.adjSec[this.adjStart[node]];
+  }
+
   /** Kesimin zincir kareleri (uçlar dahil, A'dan B'ye). */
   tilesOf(s: number): Int32Array {
     return this.secTiles.subarray(this.secStart[s], this.secStart[s + 1]);

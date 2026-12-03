@@ -82,9 +82,10 @@ export function TouchPlaceBar() {
 }
 
 const TOOL_TIPS: Record<ToolId, string> = {
-  select: "Sürükle: kaydır · Tekerlek: yakınlaş · Q/E: döndür · Bir yapıya tıkla: ayrıntılar",
+  select: "Sürükle: kaydır · Tekerlek: yakınlaş · Q/E: döndür · Yapıya ya da yola tıkla: ayrıntılar",
   build: "Tıkla: kur · R: döndür · Sağ tık/Esc: bitir",
-  road: "Basılı tutup sürükle: yol · Shift: kaldır · Sağ tık: bitir",
+  road: "Basılı tutup sürükle: yol ya da köprü · Shift: kaldır · Sağ tık: bitir",
+  line: "Durağa tıkla: hatta ekle · Feribotta denize tıkla: ara nokta · Esc/sağ tık: son adımı geri al",
   network: "Basılı tutup sürükle: hat ya da boru · Shift: kaldır · Sağ tık: bitir",
   bulldoze: "Yapıya tıkla: yık · Yolda sürükle: kaldır · Sağ tık: bitir",
   terrain: "Basılı tut: uygula · Sağ sürükle: kaydır · Sağ tık: bitir",

@@ -6,6 +6,8 @@ export interface Settings {
   shadows: ShadowQuality;
   resolution: Resolution;
   reducedMotion: boolean;
+  /** Oyun saatine göre gün ışığı, gece ve araç farları (yalnızca görünüm). */
+  dayNight: boolean;
   /** Otomatik kayıt aralığı (dakika); 0 = kapalı. */
   autosaveMinutes: 0 | 1 | 2 | 5 | 10;
   /** Yerleştirirken imlecin çevresinde kare ızgarası. */
@@ -39,6 +41,7 @@ export function defaultSettings(): Settings {
     shadows: coarse ? "low" : "high",
     resolution: "auto",
     reducedMotion: media("(prefers-reduced-motion: reduce)"),
+    dayNight: true,
     autosaveMinutes: 2,
     showGrid: true,
     autoRotate: true,
@@ -70,6 +73,7 @@ export function loadSettings(): Settings {
     shadows: pick(r.shadows, ["off", "low", "high"] as const, d.shadows),
     resolution: pick(r.resolution, ["auto", "low", "high"] as const, d.resolution),
     reducedMotion: typeof r.reducedMotion === "boolean" ? r.reducedMotion : d.reducedMotion,
+    dayNight: typeof r.dayNight === "boolean" ? r.dayNight : d.dayNight,
     autosaveMinutes: pick(r.autosaveMinutes, AUTOSAVE_CHOICES, d.autosaveMinutes),
     showGrid: typeof r.showGrid === "boolean" ? r.showGrid : d.showGrid,
     autoRotate: typeof r.autoRotate === "boolean" ? r.autoRotate : d.autoRotate,

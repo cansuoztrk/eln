@@ -3,6 +3,7 @@ import { getBuildingDef } from "../../game/catalog/buildings";
 import { formatMoney, formatMoneyShort, formatNumber } from "../../game/economy/economy";
 import { dateParts, formatDateShort, formatMonth, MONTH_SHORT } from "../../game/sim/calendar";
 import { SERVICE_NAMES } from "../../game/sim/ServiceCoverageSystem";
+import { LEVEL_NAMES, levelOf, MODE_KEYS, MODE_NAMES, PURPOSE_NAMES, PURPOSES } from "../../game/sim/TrafficSystem";
 import {
   accountExpense,
   accountIncome,
@@ -27,6 +28,7 @@ const TABS: { id: StatsTab; label: string; icon: IconName }[] = [
   { id: "water", label: "Su", icon: "drop" },
   { id: "services", label: "Hizmetler", icon: "heart" },
   { id: "population", label: "Nüfus", icon: "people" },
+  { id: "transport", label: "Ulaşım", icon: "car" },
 ];
 
 type Range = 30 | 90 | 0;
@@ -515,11 +517,219 @@ function PopulationTab({ sim, range }: { sim: SimSnapshot; range: Range }) {
 }
 
 /** Şehir istatistikleri: gerçek simülasyon geçmişinden grafikler ve tablolar. */
+// ───────────────────────── Ulaşım ─────────────────────────
+
+/** Bir yol kesimini haritada göster: pencere kapanır, kesim seçilir ve kamera ona gider. */
+function ShowRoadButton({ section }: { section: number }) {
+  return (
+    <button
+      type="button"
+      className="link-btn"
+      onClick={() => {
+        const g = session.game;
+        if (!g) return;
+        const tiles = g.sim.transport.graph.tilesOf(section);
+        const mid = tiles[Math.floor(tiles.length / 2)];
+        closeDialog("stats");
+        session.selectRoad(mid);
+        session.focusTile(mid);
+      }}
+    >
+      Göster
+    </button>
+  );
+}
+
+function TransportTab({ sim, range }: { sim: SimSnapshot; range: Range }) {
+  const clock = useUI((s) => s.clock);
+  const hour = Math.floor(clock / 60) % 24;
+  const game = session.game;
+  const traffic = game?.sim.traffic;
+  // Geçmiş: gün sonlarında kaydedilen günlük özetler (kayda yazılır; sahte veri yok).
+  const history = useMemo(() => {
+    void sim.version;
+    const all = traffic?.history ?? [];
+    return range ? all.slice(-range) : all.slice();
+  }, [traffic, sim.version, range]);
+  const view = useMemo(() => {
+    void sim.version;
+    if (!game || !traffic) return null;
+    const busiest = traffic.busiest(8);
+    const plans = [...game.sim.transit.plans().values()];
+    return { overview: traffic.overview(hour), busiest, plans };
+  }, [game, traffic, sim.version, hour]);
+  if (!game || !traffic || !view) return null;
+  const o = view.overview;
+  const s = o.summary;
+  const labels = history.map((d) => formatDateShort(d.t));
+  const transit = game.sim.transit;
+  return (
+    <>
+      <div className="stat-tiles">
+        <StatTile label="Günlük kişi yolculuğu" value={formatNumber(Math.round(o.trips))} sub={`${formatNumber(Math.round(o.vehicleTrips))} yol araç seferi`} />
+        <StatTile label="Ortalama yolculuk" value={o.trips > 0 ? `${formatNumber(o.avgMinutes, 1)} dk` : "—"} sub="kapıdan kapıya, bugünkü şehir" />
+        <StatTile label="Toplu taşıma payı" value={o.trips > 0 ? pct(o.transitShare, 1) : "—"} sub={`${formatNumber(Math.round(o.byMode.transit))} yolculuk`} />
+        <StatTile
+          label={`Tıkalı yol payı (saat ${String(hour).padStart(2, "0")}.00)`}
+          value={o.current.vehicleKm > 0 ? pct(o.current.congested) : "—"}
+          sub={o.current.vehicleKm > 0 ? `ortalama hız ${formatNumber(o.current.avgSpeed, 0)} km/sa` : "yolda araç yok"}
+          tone={o.current.congested > 0.2 ? "warn" : undefined}
+        />
+      </div>
+      <div className="chart-grid">
+        <SegmentedBar
+          title="Bugün ulaşım biçimine göre yolculuk"
+          parts={MODE_KEYS.map((m) => ({ name: MODE_NAMES[m], value: Math.round(o.byMode[m]) }))}
+          unit="yolculuk"
+        />
+        <SegmentedBar title="Bugün amaca göre yolculuk (tek yön)" parts={PURPOSES.map((p, i) => ({ name: PURPOSE_NAMES[p], value: Math.round(s.byPurpose[i]) }))} unit="yolculuk" />
+        <LineChart
+          title="Yolculuk"
+          subtitle="gün sonu, kişi yolculuğu"
+          labels={labels}
+          series={[
+            { name: "Otomobil", color: SERIES[0], values: history.map((d) => d.car) },
+            { name: "Toplu taşıma", color: SERIES[1], values: history.map((d) => d.transit) },
+            { name: "Yürüme", color: SERIES[2], values: history.map((d) => d.walk) },
+            { name: "Taksi", color: SERIES[3], values: history.map((d) => d.taxi) },
+          ]}
+          format={(v) => formatNumber(Math.round(v))}
+          empty="İlk gün sonunda kaydedilir."
+        />
+        <LineChart
+          title="Ortalama yolculuk süresi"
+          subtitle="gün sonu, dakika"
+          labels={labels}
+          series={[{ name: "Ortalama süre", color: SERIES[0], values: history.map((d) => d.avgMinutes) }]}
+          format={(v) => `${formatNumber(v, 1)} dk`}
+          empty="İlk gün sonunda kaydedilir."
+        />
+        <LineChart
+          title="Tıkanıklık"
+          subtitle="gün sonu, tıkalı yolda geçen araç-km payı"
+          labels={labels}
+          series={[{ name: "Tıkalı pay", color: SERIES[1], values: history.map((d) => d.congested * 100) }]}
+          format={(v) => `%${formatNumber(v, 1)}`}
+          empty="İlk gün sonunda kaydedilir."
+        />
+        <LineChart
+          title="Ortalama hız"
+          subtitle="gün sonu, km/sa"
+          labels={labels}
+          series={[{ name: "Ortalama hız", color: SERIES[2], values: history.map((d) => d.avgSpeed) }]}
+          format={(v) => `${formatNumber(v, 0)} km/sa`}
+          empty="İlk gün sonunda kaydedilir."
+        />
+        <ColumnChart
+          title="Toplu taşıma yolcusu"
+          subtitle="gün sonu, taşınan yolcu"
+          labels={labels}
+          series={[
+            { name: "Otobüs", color: SERIES[0], values: history.map((d) => Math.round(d.busRiders)) },
+            { name: "Feribot", color: SERIES[2], values: history.map((d) => Math.round(d.ferryRiders)) },
+          ]}
+          format={(v) => formatNumber(Math.round(v))}
+          empty="İlk gün sonunda kaydedilir."
+        />
+      </div>
+      <Section title="En yoğun yollar" note="Günlük araç, iki yönün toplamı. En yoğun saat: o kesimin en dolu saatindeki akım/kapasite oranı.">
+        {view.busiest.length === 0 ? (
+          <p className="muted small">Henüz yolda araç yok.</p>
+        ) : (
+          <table className="data-table" data-testid="busiest-roads">
+            <thead>
+              <tr>
+                <th scope="col">Yol</th>
+                <th scope="col">Günlük araç</th>
+                <th scope="col">En yoğun saat</th>
+                <th scope="col">
+                  <span className="sr-only">Göster</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.busiest.map((r) => (
+                <tr key={r.section}>
+                  <td>{r.label}</td>
+                  <td>{formatNumber(Math.round(r.daily))}</td>
+                  <td>
+                    {pct(r.peakRatio)} · {LEVEL_NAMES[levelOf(r.peakRatio)]}
+                  </td>
+                  <td>
+                    <ShowRoadButton section={r.section} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Section>
+      <Section title="Hatlar" note="Dünkü değerler: binen ve taşınan yolcu, bilet geliri ve işletme gideri gün sonunda hesaplanır.">
+        {view.plans.length === 0 ? (
+          <p className="muted small">Henüz hat yok.</p>
+        ) : (
+          <table className="data-table" data-testid="stats-lines">
+            <thead>
+              <tr>
+                <th scope="col">Hat</th>
+                <th scope="col">Yolcu</th>
+                <th scope="col">Gelir</th>
+                <th scope="col">Gider</th>
+                <th scope="col">Kâr / zarar</th>
+                <th scope="col">
+                  <span className="sr-only">Göster</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.plans.map((p) => {
+                const day = transit.lastDay.get(p.line.id);
+                return (
+                  <tr key={p.line.id}>
+                    <td>
+                      {p.line.name}
+                      <span className="muted small"> · {p.line.mode === "bus" ? "otobüs" : "feribot"}{p.ok ? "" : " · çalışmıyor"}</span>
+                    </td>
+                    <td>{day ? formatNumber(Math.round(day.carried)) : "—"}</td>
+                    <td>{day ? formatMoney(Math.round(day.revenue)) : "—"}</td>
+                    <td>{day ? formatMoney(Math.round(day.cost)) : "—"}</td>
+                    <td className={day ? (day.revenue >= day.cost ? "plus" : "minus") : ""}>{day ? signed(day.revenue - day.cost) : "—"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => {
+                          closeDialog("stats");
+                          session.selectLine(p.line.id);
+                          session.focusLine(p.line.id);
+                        }}
+                      >
+                        Göster
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Section>
+      <Section title="Karşılanamayan yolculuklar" note="Bugünkü şehre göre: yol, yürüme ya da hatla ulaşılamayan hedefler ve kapasitesi dolu okul, hastane ve ziyaret yerleri.">
+        <Row label="Yapılamayan yolculuk (yol ya da hat yok)" value={formatNumber(Math.round(o.unreachable))} tone={o.unreachable > 0 ? "warn" : undefined} />
+        <Row label="Süre sınırında hedef yok (alışveriş, eğlence, gezi)" value={formatNumber(Math.round(o.noDestination))} tone={o.noDestination > 0 ? "warn" : undefined} />
+        <Row label="Okula yerleşemeyen öğrenci" value={formatNumber(Math.round(s.schoolUnplaced))} tone={s.schoolUnplaced > 0 ? "warn" : undefined} />
+        <Row label="Hastanede karşılanamayan başvuru" value={formatNumber(Math.round(s.patientsUnserved))} tone={s.patientsUnserved > 0 ? "warn" : undefined} />
+        <Row label="Kapasite dolu, geri dönen ziyaretçi" value={formatNumber(Math.round(s.visitorsTurnedAway))} tone={s.visitorsTurnedAway > 0 ? "warn" : undefined} />
+      </Section>
+    </>
+  );
+}
+
 export function StatsDialog() {
   const sim = useUI((s) => s.sim);
   const tab = useUI((s) => s.statsTab);
   const [range, setRange] = useState<Range>(90);
-  const showsRange = tab === "general" || tab === "energy" || tab === "water" || tab === "population";
+  const showsRange = tab === "general" || tab === "energy" || tab === "water" || tab === "population" || tab === "transport";
   return (
     <Dialog id="stats" title="Şehir istatistikleri" eyebrow="City statistics" wide>
       <div className="st-toolbar">
@@ -562,6 +772,8 @@ export function StatsDialog() {
           <WaterTab sim={sim} range={range} />
         ) : tab === "services" ? (
           <ServicesTab sim={sim} />
+        ) : tab === "transport" ? (
+          <TransportTab sim={sim} range={range} />
         ) : (
           <PopulationTab sim={sim} range={range} />
         )}

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { SEA_LEVEL, type World } from "../../game/world/world";
+import type { DeckHeights } from "../roads/deck";
 
 /** Kare vurgusu: dolgu + çerçeve; `arrow` 1..4 ise karede yön oku (G, D, K, B). */
 export interface OverlayTile {
@@ -56,15 +57,17 @@ const LIFT = 0.04;
 
 /**
  * Araziyi izleyen yarı saydam kare vurguları (yerleşim alanı, yol önizlemesi, imleç).
- * Su üstündeki kareler deniz yüzeyine çizilir.
+ * Su üstündeki kareler deniz yüzeyine, köprü kareleri tabliyenin üstüne çizilir.
  */
 export class TileOverlay {
   readonly mesh: THREE.Mesh;
   private readonly world: World;
+  private readonly deck: DeckHeights | null;
   private readonly color = new THREE.Color();
 
-  constructor(world: World, renderOrder = 5) {
+  constructor(world: World, renderOrder = 5, deck: DeckHeights | null = null) {
     this.world = world;
+    this.deck = deck;
     const material = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
@@ -98,7 +101,10 @@ export class TileOverlay {
     for (const t of list) {
       this.color.set(t.color);
       const a = t.alpha ?? 0.75;
-      const h = (i: number, j: number) => Math.max(SEA_LEVEL + 0.01, w.heights[w.vidx(t.x + i, t.z + j)]) + LIFT;
+      const deck = this.deck?.corners(t.x, t.z) ?? null;
+      const h = deck
+        ? (i: number, j: number) => deck[j === 0 ? i : 3 - i] + LIFT
+        : (i: number, j: number) => Math.max(SEA_LEVEL + 0.01, w.heights[w.vidx(t.x + i, t.z + j)]) + LIFT;
       const A = [t.x, h(0, 0), t.z, 0, 0];
       const B = [t.x + 1, h(1, 0), t.z, 1, 0];
       const C = [t.x + 1, h(1, 1), t.z + 1, 1, 1];

@@ -1,6 +1,6 @@
-import { LINE_MODES, LINE_VEHICLES, TILE_METERS, type LineModeId } from "../catalog/transport";
+import { LINE_MODES, LINE_VEHICLES, type LineModeId } from "../catalog/transport";
 import { MinHeap } from "../core/heap";
-import { reachFrom, type ReachEntry } from "../transport/accessibility";
+import { reachFrom, stopWalkMinutes, type ReachEntry } from "../transport/accessibility";
 import { forwardLegCount, isStopFor, normalizeHeadway, planLine, type LinePlan, type TransitLine } from "../transport/lines";
 import { SeaGrid } from "../transport/sea";
 import type { TransportNetwork } from "../transport/TransportNetwork";
@@ -197,8 +197,7 @@ export class TransitSystem implements TransitAccess {
 
   /** Bir durağın yürüme alanı (dk). */
   walkLimitOf(b: Building): number {
-    const r = this.city.profileOf(b).stopRadius;
-    return (r * TILE_METERS * TRANSIT.stopWalkDetour) / TRANSPORT.walkMetersPerMinute;
+    return stopWalkMinutes(this.city.profileOf(b).stopRadius);
   }
 
   // ───────────── Durak ağı ─────────────

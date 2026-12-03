@@ -13,6 +13,8 @@ import { NetworkLayer } from "./networks/NetworkLayer";
 import { GhostBuilding, type GhostState } from "./overlays/GhostBuilding";
 import { TileOverlay, type OverlayTile } from "./overlays/TileOverlay";
 import { SKY } from "./palette";
+import { BridgeLayer } from "./roads/BridgeLayer";
+import { DeckHeights } from "./roads/deck";
 import { RoadLayer } from "./roads/RoadLayer";
 import { createSharedUniforms, type SharedUniforms } from "./shared";
 import { TerrainLayer } from "./terrain/TerrainLayer";
@@ -27,12 +29,15 @@ export interface EngineSettings {
   shadows: ShadowQuality;
   resolution: Resolution;
   reducedMotion: boolean;
+  /** Oyun saatine göre gün ışığı ve gece. Kapalıyken hep öğle ışığı. */
+  dayNight: boolean;
 }
 
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   shadows: "high",
   resolution: "auto",
   reducedMotion: false,
+  dayNight: true,
 };
 
 export interface PickResult {
@@ -46,11 +51,16 @@ interface Layers {
   terrain: TerrainLayer;
   water: WaterLayer;
   trees: TreeLayer;
+  /** Köprü tabliyesi yükseklikleri (yol, köprü, vurgu ve araçlar ortak kullanır). */
+  deck: DeckHeights;
   roads: RoadLayer;
+  bridges: BridgeLayer;
   buildings: BuildingLayer;
   ghost: GhostBuilding;
   tiles: TileOverlay;
   hover: TileOverlay;
+  /** Seçili yol kesimi ya da hat güzergâhı (araç önizlemelerinin altında). */
+  selection: TileOverlay;
   effects: Effects;
   networks: NetworkLayer;
   /** Bilgi katmanı: kare renkleri. */
@@ -181,16 +191,20 @@ export class Engine {
     this.shared.uInfoTex.value = infoTiles;
     this.shared.uInfoOn.value = 0;
     this.infoTarget = 0;
+    const deck = new DeckHeights(world);
     const layers: Layers = {
       textures,
       terrain: new TerrainLayer(world, this.shared, textures),
       water: new WaterLayer(world, this.shared, textures),
       trees: new TreeLayer(world, this.shared),
-      roads: new RoadLayer(world, this.shared),
+      deck,
+      roads: new RoadLayer(world, this.shared, deck),
+      bridges: new BridgeLayer(world, this.shared, deck),
       buildings: new BuildingLayer(world, this.shared),
       ghost: new GhostBuilding(world, this.shared),
-      tiles: new TileOverlay(world, 5),
-      hover: new TileOverlay(world, 4),
+      tiles: new TileOverlay(world, 5, deck),
+      hover: new TileOverlay(world, 4, deck),
+      selection: new TileOverlay(world, 3, deck),
       effects: new Effects(),
       networks: new NetworkLayer(world),
       infoTiles,
@@ -201,10 +215,12 @@ export class Engine {
       layers.water.mesh,
       layers.trees.group,
       layers.roads.group,
+      layers.bridges.group,
       layers.buildings.group,
       layers.ghost.mesh,
       layers.tiles.mesh,
       layers.hover.mesh,
+      layers.selection.mesh,
       layers.effects.group,
       layers.networks.group,
     );
@@ -226,6 +242,13 @@ export class Engine {
         layers.textures.updateHeights(r);
         const tr = { x0: r.x0 - 1, z0: r.z0 - 1, x1: r.x1, z1: r.z1 };
         layers.trees.updateTileRect(tr);
+        // Köprü uçlarındaki arazi tabliyenin yüksekliğini belirler.
+        const spans = layers.deck.spansNear(tr);
+        if (spans) {
+          layers.deck.rebuild(world);
+          layers.bridges.rebuild();
+          layers.roads.updateTileRect(spans);
+        }
         layers.roads.updateTileRect(tr);
         layers.networks.markAll();
         this.shadowDirty = true;
@@ -240,6 +263,10 @@ export class Engine {
         this.shadowDirty = true;
       }),
       ev.on("roads", (r) => {
+        const before = layers.deck.spansNear(r);
+        layers.deck.rebuild(world);
+        const after = layers.deck.spansNear(r);
+        if (before || after) layers.bridges.rebuild();
         layers.roads.updateTileRect(r);
         // Yol karesindeki direk kenara çekilir.
         layers.networks.markPower();
@@ -278,10 +305,12 @@ export class Engine {
         L.water.mesh,
         L.trees.group,
         L.roads.group,
+        L.bridges.group,
         L.buildings.group,
         L.ghost.mesh,
         L.tiles.mesh,
         L.hover.mesh,
+        L.selection.mesh,
         L.effects.group,
         L.networks.group,
       );
@@ -289,10 +318,12 @@ export class Engine {
       L.water.dispose();
       L.trees.dispose();
       L.roads.dispose();
+      L.bridges.dispose();
       L.buildings.dispose();
       L.ghost.dispose();
       L.tiles.dispose();
       L.hover.dispose();
+      L.selection.dispose();
       L.effects.dispose();
       L.networks.dispose();
       L.infoTiles.dispose();
@@ -456,6 +487,11 @@ export class Engine {
 
   setHoverTiles(tiles: readonly OverlayTile[]): void {
     this.layers?.hover.set(tiles);
+  }
+
+  /** Seçili yol ya da hat vurgusu. */
+  setSelectionTiles(tiles: readonly OverlayTile[]): void {
+    this.layers?.selection.set(tiles);
   }
 
   /** mode: 0 kapalı, 1 yükselt, 2 alçalt, 3 nötr, 4 tehlike. */

@@ -6,7 +6,7 @@ import { SERVICE_NAMES } from "../../game/sim/ServiceCoverageSystem";
 import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
-import { statLines } from "../format";
+import { statLines, statUse } from "../format";
 import { useThumbnail } from "./thumbnails";
 
 export const PLACEMENT_LABEL: Record<PlacementKind, string | null> = {
@@ -23,7 +23,7 @@ function Thumb({ id, size = 64 }: { id: string; size?: number }) {
 }
 
 function Card({ def, active, affordable, onFocus }: { def: BuildingDef; active: boolean; affordable: boolean; onFocus: (id: string | null) => void }) {
-  const main = statLines(def.stats, buildingProfile(def).serviceType !== null)[0];
+  const main = statLines(def.stats, statUse(def))[0];
   return (
     <button
       type="button"
@@ -61,7 +61,7 @@ function needsText(power: boolean, water: boolean): string | null {
 
 function Details({ def }: { def: BuildingDef }) {
   const profile = buildingProfile(def);
-  const lines = statLines(def.stats, profile.serviceType !== null);
+  const lines = statLines(def.stats, statUse(def));
   const where = PLACEMENT_LABEL[def.placement];
   const needs = needsText(profile.operationalRequirements.power, profile.operationalRequirements.water);
   return (

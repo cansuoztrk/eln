@@ -1,8 +1,10 @@
 import { create } from "zustand";
 import type { CategoryId, ServiceType } from "../game/catalog/buildings";
+import { DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, type BridgeTypeId, type LineModeId, type RoadTypeId } from "../game/catalog/transport";
 import type { Rotation } from "../game/core/math";
 import type { Transaction } from "../game/economy/economy";
 import type { TerrainOp } from "../game/rules/terrainTools";
+import { TRANSIT } from "../game/sim/balance";
 import type { NetworkKind } from "../game/sim/networks";
 import type { InfoLayerId, LegendItem } from "../game/sim/overlays";
 import type { CityTotals, DaySample, MonthAccount, MonthReport } from "../game/sim/state";
@@ -12,11 +14,30 @@ import type { SaveSummary } from "../persistence/db";
 import { loadSettings, type Settings } from "../persistence/settings";
 
 export type Screen = "menu" | "game";
-export type ToolId = "select" | "build" | "road" | "network" | "bulldoze" | "terrain" | "regions";
+export type ToolId = "select" | "build" | "road" | "network" | "bulldoze" | "terrain" | "regions" | "line";
+/** Yol aracının işi: yol yapmak (ya da türünü değiştirmek), köprü kurmak, kaldırmak. */
+export type RoadMode = "build" | "bridge" | "remove";
 export type DialogId = "newGame" | "saves" | "settings" | "help" | "gameMenu" | "exitConfirm" | "saveCopy" | "stats";
 /** Üst çubuktan açılan özet paneller. */
-export type PanelId = "economy" | "city" | "infra";
-export type StatsTab = "general" | "economy" | "energy" | "water" | "services" | "population";
+export type PanelId = "economy" | "city" | "infra" | "transport";
+export type StatsTab = "general" | "economy" | "energy" | "water" | "services" | "population" | "transport";
+
+/** Hat aracında kurulan ya da düzenlenen hat (oyuncunun sırayla seçtiği duraklar). */
+export interface LineDraftState {
+  mode: LineModeId;
+  stops: number[];
+  /** Feribot: ileri bacak başına ara deniz noktaları (kare numaraları). */
+  waypoints: number[][];
+  loop: boolean;
+  headway: number;
+  name: string;
+  /** Düzenlenen hattın kimliği (yeni hatta null). */
+  editing: number | null;
+}
+
+export function emptyLineDraft(mode: LineModeId): LineDraftState {
+  return { mode, stops: [], waypoints: [], loop: false, headway: TRANSIT.defaultHeadway[mode], name: "", editing: null };
+}
 
 /** Şehir simülasyonunun arayüze yansıyan özeti (her oyun saatinde ve şebeke değişince). */
 export interface SimSnapshot {
@@ -113,7 +134,14 @@ export interface UIState {
   category: CategoryId | null;
   buildDefId: string | null;
   buildRot: Rotation;
-  roadRemove: boolean;
+  roadMode: RoadMode;
+  roadType: RoadTypeId;
+  bridgeType: BridgeTypeId;
+  lineDraft: LineDraftState | null;
+  /** Ayrıntısı açık yol karesi. */
+  selectedRoadTile: number | null;
+  /** Paneli açık hat. */
+  selectedLineId: number | null;
   terrain: TerrainOptions;
   selectedBuildingId: number | null;
   selectedRegionId: number | null;
@@ -177,7 +205,12 @@ export const useUI = create<UIState>(() => ({
   category: null,
   buildDefId: null,
   buildRot: 0,
-  roadRemove: false,
+  roadMode: "build",
+  roadType: DEFAULT_ROAD_TYPE,
+  bridgeType: DEFAULT_BRIDGE_TYPE,
+  lineDraft: null,
+  selectedRoadTile: null,
+  selectedLineId: null,
   terrain: { op: "raise", radius: 2.5, strength: 0.6, paint: Terrain.Grass, treeKind: "auto" },
   selectedBuildingId: null,
   selectedRegionId: null,

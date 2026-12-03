@@ -10,6 +10,7 @@ import {
   type UpgradeDef,
 } from "../catalog/buildings";
 import { MODES } from "../catalog/transport";
+import { TRIPS } from "./balance";
 
 /**
  * Elektrik ve su dağıtım önceliği (1 en yüksek). Üretim talebi karşılamazsa önce en
@@ -157,6 +158,35 @@ export function buildingProfile(def: BuildingDef, level = 1): BuildingProfile {
   };
   levels[level] = profile;
   return profile;
+}
+
+/** Okul kademeleri: okul yolculuklarının hedefi olan hizmet türleri. */
+export const SCHOOL_SERVICES: readonly ServiceType[] = ["primary", "secondary", "university"];
+
+/** Bir yapının yolculuk hedefi olarak rolleri (trafik ataması bu sınıflandırmayı kullanır). */
+export interface TripRoles {
+  /** Turist konaklaması (ziyaretçi kapasitesi = konuk). */
+  lodging: boolean;
+  /** Alışveriş hedefi (ziyaretçi kapasitesiyle). */
+  shop: boolean;
+  /** Eğlence hedefi (ziyaretçi kapasitesiyle). */
+  leisure: boolean;
+  /** Okul kademesi (öğrenci kapasitesiyle); okul değilse null. */
+  school: ServiceType | null;
+  /** Hastane yolculuğu hedefi (günlük hasta kapasitesiyle). */
+  hospital: boolean;
+}
+
+export function tripRoles(def: BuildingDef, p: BuildingProfile): TripRoles {
+  const visitors = p.visitors > 0;
+  const lodging = visitors && TRIPS.lodging.includes(def.id);
+  return {
+    lodging,
+    shop: visitors && !lodging && p.jobType === "commerce" && p.taxCategory === "commercial",
+    leisure: visitors && (def.category === "social" || p.serviceType === "social"),
+    school: p.students > 0 && p.serviceType && SCHOOL_SERVICES.includes(p.serviceType) ? p.serviceType : null,
+    hospital: p.patients > 0,
+  };
 }
 
 /** Katalogdaki her yapının profili tutarlı mı? (testler ve geliştirme için) */
