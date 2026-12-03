@@ -1,6 +1,7 @@
 import type { DateParts } from "./calendar";
 import type { MonthReport } from "./state";
 import type { Speed } from "./TimeSystem";
+import type { TrafficDay } from "./TrafficSystem";
 
 /** Şehri terk etme nedeni. */
 export type DepartureReason = "unhappy" | "demolished" | "capacity";
@@ -34,6 +35,12 @@ export type SimEvents = {
   /** Bütçe azaldı ya da kent borca girdi (ayda bir kez). */
   budgetWarning: { money: number; monthlyExpense: number; debt: boolean };
   speedChanged: Speed;
+  /** Yol ya da hat değişince işine bağlantısı tamamen kopan çalışanlar işi bıraktı. */
+  accessLost: { workers: number };
+  /** Hatlar kendiliğinden değişti (ör. durak yıkıldı ve hattan çıkarıldı). */
+  linesChanged: { ids: number[]; reason: "stopRemoved" };
+  /** Bir günün trafiği hesaplandı (gün sonu). */
+  trafficDay: TrafficDay;
   /** Simülasyon özeti yeniden hesaplandı (arayüz yenilemesi için sayaç). */
   simUpdated: number;
 };

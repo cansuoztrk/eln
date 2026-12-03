@@ -9,6 +9,7 @@ import {
   type TaxCategory,
   type UpgradeDef,
 } from "../catalog/buildings";
+import { MODES } from "../catalog/transport";
 
 /**
  * Elektrik ve su dağıtım önceliği (1 en yüksek). Üretim talebi karşılamazsa önce en
@@ -25,8 +26,8 @@ export const PRIORITY_NAMES: Record<SupplyPriority, string> = {
   6: "Ulaşım ve eğlence",
 };
 
-/** Aylık gider kalemi: bakım, elektrik üretimi, su üretimi, kamu hizmetleri. */
-export type ExpenseCategory = "maintenance" | "electricity" | "water" | "services";
+/** Aylık gider kalemi: bakım, elektrik üretimi, su üretimi, kamu hizmetleri, duraklar, ulaşım altyapısı. */
+export type ExpenseCategory = "maintenance" | "electricity" | "water" | "services" | "stationUpkeep" | "transportInfra";
 
 /**
  * Bir yapının simülasyonun okuduğu birleşik değerleri (seviyeye göre). Katalogda açıkça
@@ -57,6 +58,14 @@ export interface BuildingProfile {
   operatingFee: number;
   productionCost: number;
   pollution: { radius: number; amount: number } | null;
+  /** Aşama 3: günlük ziyaretçi kapasitesi (alışveriş ve eğlence yolculuklarının hedefi; otelde konaklayan turist). */
+  visitors: number;
+  /** Aşama 3: okulun öğrenci kapasitesi (okul yolculukları). */
+  students: number;
+  /** Aşama 3: hastanenin günlük hasta kapasitesi (hastane yolculukları). */
+  patients: number;
+  /** Aşama 3: toplu taşıma durağının yürüme alanı yarıçapı (kare); durak değilse 0. */
+  stopRadius: number;
   /** Bu seviyeden sonra kalan yükseltmeler (etkileriyle). */
   upgradeEffects: readonly UpgradeDef[];
 }
@@ -87,7 +96,11 @@ function priorityOf(def: BuildingDef, service: ServiceType | null): SupplyPriori
   }
 }
 
+/** Durak olabilen yapılar (kurulabilen hat türlerinin durakları). */
+const STOP_BUILDINGS: ReadonlySet<string> = new Set(Object.values(MODES).filter((m) => m.available && m.kind === "line").flatMap((m) => m.stopBuildings));
+
 function expenseOf(def: BuildingDef, p: { electricityProduction: number; waterProduction: number; waterStorage: number }): ExpenseCategory {
+  if (def.category === "transport" && !def.taxCategory) return STOP_BUILDINGS.has(def.id) ? "stationUpkeep" : "transportInfra";
   if (def.category === "energy") {
     if (p.electricityProduction > 0) return "electricity";
     if (p.waterProduction > 0 || p.waterStorage > 0) return "water";
@@ -97,12 +110,14 @@ function expenseOf(def: BuildingDef, p: { electricityProduction: number; waterPr
   return "maintenance";
 }
 
-const cache = new Map<string, BuildingProfile>();
+/** Tanım → seviyeye göre profiller (sıcak döngülerde çağrıldığı için dize anahtarı kurulmaz). */
+const cache = new WeakMap<BuildingDef, BuildingProfile[]>();
 
 /** Yapının verilen seviyedeki simülasyon değerleri (önbellekli, değiştirilmemeli). */
 export function buildingProfile(def: BuildingDef, level = 1): BuildingProfile {
-  const key = `${def.id}:${level}`;
-  const hit = cache.get(key);
+  let levels = cache.get(def);
+  if (!levels) cache.set(def, (levels = []));
+  const hit = levels[level];
   if (hit) return hit;
   const s = statsAtLevel(def, level);
   const power = s.power ?? 0;
@@ -134,9 +149,13 @@ export function buildingProfile(def: BuildingDef, level = 1): BuildingProfile {
     operatingFee: def.operatingFee ?? 0,
     productionCost: def.productionCost ?? 0,
     pollution: def.pollution ?? null,
+    visitors: Math.max(0, s.visitors ?? 0),
+    students: Math.max(0, s.students ?? 0),
+    patients: Math.max(0, s.patients ?? 0),
+    stopRadius: STOP_BUILDINGS.has(def.id) ? Math.max(0, s.serviceRadius ?? 0) : 0,
     upgradeEffects: def.upgrades.slice(Math.max(0, level - 1)),
   };
-  cache.set(key, profile);
+  levels[level] = profile;
   return profile;
 }
 

@@ -2,14 +2,21 @@ import { describe, expect, it } from "vitest";
 import { POPULATION } from "../src/game/sim/balance";
 import { packHousehold } from "../src/game/sim/serialize";
 import type { Game } from "../src/game/game";
-import { flatGame, line, people, place } from "./helpers";
+import { flatGame, line, people, place, road } from "./helpers";
 
-/** Rüzgâr + pompa + bitişik konutlar: elektriği ve suyu olan küçük bir mahalle. */
+/**
+ * Rüzgâr + pompa + bitişik konutlar: elektriği ve suyu olan küçük bir mahalle. Aşama 3'ten
+ * beri işe ve hizmete yol üzerinden gidilir: mahallenin önünden (z = 4) bir yol geçer, türbin
+ * ve evler kısa yollarla ona bağlanır.
+ */
 function town(seed = 7) {
   const g = flatGame({ seed, money: 20_000_000 });
   place(g, "wind_turbine", 2, 1);
   place(g, "water_pump", 2, 2); // x 2–3, z 2–3
   const homes = [place(g, "apartment", 4, 2), place(g, "apartment", 6, 2), place(g, "house", 8, 2), place(g, "house", 9, 2)];
+  road(g, 1, 4, 12, 4);
+  road(g, 1, 1, 1, 3);
+  road(g, 8, 3, 9, 3);
   return { g, homes };
 }
 
@@ -111,9 +118,11 @@ describe("nüfus ve konut", () => {
 });
 
 describe("istihdam", () => {
-  it("çalışanlar aynı adadaki çalışan iş yerlerine yerleşir; elektriksiz iş yeri işe almaz", () => {
+  it("çalışanlar yolla ulaşılan çalışan iş yerlerine yerleşir; elektriksiz iş yeri işe almaz", () => {
     const { g } = town();
-    const office = place(g, "office", 20, 20); // bağlı değil
+    const office = place(g, "office", 20, 20); // elektriğe/suya bağlı değil
+    road(g, 12, 4, 12, 22);
+    road(g, 12, 22, 22, 22);
     g.sim.advanceDays(3);
     const t = g.sim.totals;
     expect(g.sim.city.sims.get(office.id)?.employees).toBe(0);
@@ -132,7 +141,8 @@ describe("istihdam", () => {
 
   it("iş yeri yıkılınca çalışanları işsiz kalır", () => {
     const { g } = town();
-    const shop = place(g, "shop", 10, 2);
+    const shop = place(g, "shop", 10, 2); // eve bitişik: elektrik ve su evden gelir
+    road(g, 10, 3, 10, 3);
     g.sim.advanceDays(2);
     const employees = g.sim.city.sims.get(shop.id)?.employees ?? 0;
     expect(employees).toBeGreaterThan(0);
@@ -165,8 +175,10 @@ describe("mutluluk", () => {
     expect(f.health).toBe(0); // hastane yok
     expect(f.safety).toBe(0);
     // Hastane kurulunca hedef yükselir, mutluluk ani değil yavaş yükselir.
-    const hospital = place(g, "hospital", 4, 4);
-    line(g, "power", 7, 4, 7, 4);
+    // Hastane yolun öbür yakasında: arka cephesi yola değer; hat ve boru yolun üstünden geçer.
+    const hospital = place(g, "hospital", 4, 5);
+    line(g, "power", 4, 4, 4, 4);
+    line(g, "water", 5, 4, 5, 4);
     void hospital;
     g.sim.refresh();
     const target = g.sim.totals.happinessTarget!;

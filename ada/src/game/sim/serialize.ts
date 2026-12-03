@@ -4,9 +4,11 @@ import { SimRng } from "./rng";
 import type { Simulation } from "./Simulation";
 import { emptyAccount, type DaySample, type EducationLevel, type Household, type HouseholdKind, type MonthAccount, type MonthReport } from "./state";
 import { isSpeed, type Speed } from "./TimeSystem";
+import type { TrafficSaveState } from "./TrafficSystem";
+import type { TransitSaveState } from "./TransitSystem";
 
 /**
- * Simülasyonun kayıttaki hali (kayıt sürümü 2). Haneler yer kazanmak için sayı dizisi
+ * Simülasyonun kayıttaki hali (kayıt sürümü 3; sürüm 2'de `transit` ve `traffic` yoktur). Haneler yer kazanmak için sayı dizisi
  * olarak saklanır:
  * [id, tür, konut, kişi, çocuk, genç, öğrenci, çalışan, eğitim, mutluluk, huzursuzluk, taşınma dakikası, ...işler]
  * Değerler yuvarlanmaz: kayıttan devam eden oyun, hiç kaydedilmemiş oyunla birebir aynı ilerler.
@@ -28,6 +30,10 @@ export interface SimSaveState {
   lastBudgetWarningMonth: number;
   arrivalCredit: number;
   pendingArrival: PendingArrival | null;
+  /** Sürüm 3: hatlar, bilet ücretleri, kalabalık cezaları ve hatların son günü. */
+  transit?: TransitSaveState;
+  /** Sürüm 3: yumuşatılmış tıkanıklık çarpanları ve günlük trafik geçmişi. */
+  traffic?: TrafficSaveState;
 }
 
 const HEADER = 12;
@@ -99,6 +105,8 @@ export function simToState(sim: Simulation): SimSaveState {
     lastBudgetWarningMonth: c.lastBudgetWarningMonth,
     arrivalCredit: c.arrivalCredit,
     pendingArrival: c.pendingArrival ? { ...c.pendingArrival } : null,
+    transit: sim.transit.saveState(),
+    traffic: sim.traffic.saveState(),
   };
 }
 
@@ -208,5 +216,8 @@ export function simFromState(sim: Simulation, raw: unknown): void {
     isObj(p) && typeof p.home === "number" && typeof p.kind === "number" && p.kind >= 0 && p.kind <= 3 && typeof p.size === "number" && p.size >= 1
       ? { home: p.home, kind: p.kind as HouseholdKind, size: Math.floor(p.size) }
       : null;
+  // Sürüm 3 (yoksa hatsız, tıkanıklıksız başlar).
+  sim.transit.loadState(isObj(raw.transit) ? (raw.transit as Partial<TransitSaveState>) : undefined);
+  sim.traffic.loadState(isObj(raw.traffic) ? (raw.traffic as Partial<TrafficSaveState>) : undefined);
   sim.afterLoad();
 }

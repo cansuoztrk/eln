@@ -5,34 +5,28 @@ import { flatGame } from "./helpers";
 
 /**
  * Saatlik simülasyon adımının süresi. İsteğe bağlı ölçümdür (`npm run bench`); normal test
- * koşusunda atlanır, çünkü süre makineye bağlıdır. Düz bir haritaya apartman, ofis, hizmet
- * ve altyapıdan oluşan bir kent kurulur, kent dolana kadar ilerletilir, sonra 48 saatlik
- * adımın ortanca ve en kötü süresi yazdırılır.
+ * koşusunda atlanır, çünkü süre makineye bağlıdır. Düz bir haritaya yol ızgarası, apartman,
+ * ofis, hizmet ve altyapıdan oluşan bir kent kurulur, kent dolana kadar ilerletilir, sonra
+ * 48 saatlik adımın ortanca ve en kötü süresi yazdırılır.
+ *
+ * Kent düzeni: dört satırlık şeritler (üç satır yapı + bir satır yol); yapıların ön cephesi
+ * yola bakar. Her 24 karede bir dikey yol şeritleri birbirine bağlar. Elektrik hattı ve su
+ * borusu yolların üstünden/altından geçer.
  */
 const enabled = import.meta.env.MODE === "bench";
 
-/** Yapıları soldan sağa, satır satır yan yana dizer. */
-function pack(g: Game, list: readonly string[], x0: number, z0: number, width: number): number {
-  let x = x0;
-  let z = z0;
-  let rowD = 0;
-  let placed = 0;
-  for (const id of list) {
-    const [w, d] = getBuildingDef(id).size;
-    if (x + w > x0 + width) {
-      x = x0;
-      z += rowD;
-      rowD = 0;
-    }
-    if (g.placeBuilding(id, x, z, 0).ok) placed++;
-    x += w;
-    rowD = Math.max(rowD, d);
-  }
-  return placed;
+const BAND = 4;
+const AVENUE_EVERY = 24;
+
+export interface BenchCity {
+  g: Game;
+  placed: number;
+  roadRows: number[];
+  avenues: number[];
 }
 
-/** Elektriği, suyu ve temel hizmetleri yeten bir kent (yapılar bitişik: şebeke yapıdan yapıya geçer). */
-function city(size: number, apartments: number): { g: Game; placed: number } {
+/** Elektriği, suyu ve temel hizmetleri yeten, yol ızgarasına bağlı bir kent. */
+export function roadCity(size: number, apartments: number): BenchCity {
   const g = flatGame({ size, money: 1e12, unlimited: true });
   const list: string[] = [];
   const offices = Math.round(apartments / 5);
@@ -45,7 +39,43 @@ function city(size: number, apartments: number): { g: Game; placed: number } {
     list.push("apartment");
     if (i % 5 === 0) list.push("office");
   }
-  return { g, placed: pack(g, list, 2, 2, size - 4) };
+  const x0 = 2;
+  const x1 = size - 3;
+  const avenues: number[] = [];
+  for (let x = x0; x <= x1; x += AVENUE_EVERY) avenues.push(x);
+  if (avenues[avenues.length - 1] !== x1) avenues.push(x1);
+  const roadRows: number[] = [];
+  let placed = 0;
+  let next = 0;
+  for (let roadZ = 2 + BAND - 1; roadZ <= size - 3 && next < list.length; roadZ += BAND) {
+    roadRows.push(roadZ);
+    let x = x0 + 1;
+    while (next < list.length) {
+      const [w, d] = getBuildingDef(list[next]).size;
+      const hit = avenues.find((v) => v >= x && v < x + w);
+      if (hit !== undefined) {
+        x = hit + 1;
+        continue;
+      }
+      if (x + w - 1 >= x1) break;
+      if (g.placeBuilding(list[next], x, roadZ - d, 0).ok) placed++;
+      x += w;
+      next++;
+    }
+  }
+  const first = roadRows[0];
+  const last = roadRows[roadRows.length - 1];
+  for (const z of roadRows) {
+    g.buildRoad(x0, z, x1, z);
+    g.buildNetwork("power", x0, z, x1, z);
+    g.buildNetwork("water", x0, z, x1, z);
+  }
+  for (const x of avenues) {
+    g.buildRoad(x, first, x, last);
+    g.buildNetwork("power", x, first, x, last);
+    g.buildNetwork("water", x, first, x, last);
+  }
+  return { g, placed, roadRows, avenues };
 }
 
 const SIZES: readonly [label: string, size: number, apartments: number][] = [
@@ -59,7 +89,9 @@ describe.skipIf(!enabled)("saatlik simülasyon adımı (ölçüm)", () => {
     it(
       label,
       () => {
-        const { g, placed } = city(size, apartments);
+        const t0 = performance.now();
+        const { g, placed } = roadCity(size, apartments);
+        const built = performance.now() - t0;
         g.sim.refresh();
         g.sim.advanceDays(20); // kent dolar
         const times: number[] = [];
@@ -72,7 +104,7 @@ describe.skipIf(!enabled)("saatlik simülasyon adımı (ölçüm)", () => {
         const t = g.sim.totals;
         expect(t.population).toBeGreaterThan(0);
         console.log(
-          `${label}: ${placed} yapı, ${t.population} kişi, ${t.households} hane, ${t.employed}/${t.jobs} iş · ` +
+          `${label}: ${placed} yapı (kurulum ${built.toFixed(0)} ms), ${t.population} kişi, ${t.households} hane, ${t.employed}/${t.jobs} iş · ` +
             `saatlik adım ortanca ${times[24].toFixed(2)} ms, en kötü ${times[47].toFixed(2)} ms`,
         );
       },

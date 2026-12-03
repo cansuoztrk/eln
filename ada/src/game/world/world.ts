@@ -1,6 +1,10 @@
 import type { Rotation } from "../core/math";
 import { Terrain, type BiomeId } from "./terrain";
 
+/** Komşu yönleri (yol bağlantı maskesi bitleriyle aynı sıra): 0 kuzey (−z), 1 doğu (+x), 2 güney (+z), 3 batı (−x). */
+export const LINK_DX: readonly number[] = [0, 1, 0, -1];
+export const LINK_DZ: readonly number[] = [-1, 0, 1, 0];
+
 /** Deniz seviyesi (dünya birimi). 1 kare = 1 birim. */
 export const SEA_LEVEL = 0;
 /** Bir karenin üzerine yapı kurulabilmesi için en alçak köşesinin bu değerin üstünde olması gerekir. */
@@ -58,7 +62,10 @@ export class World {
   terrain: Uint8Array;
   treeCount: Uint8Array;
   treeKind: Uint8Array;
+  /** Yol türü (0: yol yok; 1–5: `catalog/transport.ts` → `ROAD_TYPES`). */
   road: Uint8Array;
+  /** Köprü (0: yok; aksi hâlde (köprü türü << 1) | eksen; bkz. `bridgeCode`). Köprü karesinde `road` de doludur. */
+  bridge: Uint8Array;
   /** Elektrik hattı (1: bu karede direk ve hat var). */
   power: Uint8Array;
   /** Su borusu (1: bu karenin altında boru var). */
@@ -84,6 +91,7 @@ export class World {
     this.treeCount = new Uint8Array(width * height);
     this.treeKind = new Uint8Array(width * height);
     this.road = new Uint8Array(width * height);
+    this.bridge = new Uint8Array(width * height);
     this.power = new Uint8Array(width * height);
     this.pipes = new Uint8Array(width * height);
     this.region = new Uint8Array(width * height);
@@ -202,13 +210,35 @@ export class World {
     return { x: b.x + b.w / 2, z: b.z + b.d / 2 };
   }
 
-  /** Yol bağlantı maskesi: 1 = kuzey (−z), 2 = doğu (+x), 4 = güney (+z), 8 = batı (−x). */
+  isBridge(x: number, z: number): boolean {
+    return this.inBounds(x, z) && this.bridge[this.idx(x, z)] !== 0;
+  }
+
+  /**
+   * İki komşu yol karesi birbirine bağlı mı? Tek bağlantı kuralı budur: hem çizim (kaldırım,
+   * kavşak) hem yol grafiği bunu kullanır, böylece bağlı görünen her yol gerçekten bağlıdır.
+   * Köprü kareleri yalnızca kendi ekseni boyunca bağlanır (yan yana iki köprü ya da köprünün
+   * yanındaki kıyı yolu birleşmez).
+   */
+  roadLink(x: number, z: number, dir: number): boolean {
+    const nx = x + LINK_DX[dir];
+    const nz = z + LINK_DZ[dir];
+    if (!this.inBounds(x, z) || !this.inBounds(nx, nz)) return false;
+    const a = this.idx(x, z);
+    const b = this.idx(nx, nz);
+    if (!this.road[a] || !this.road[b]) return false;
+    const axis = dir & 1 ? 0 : 1; // doğu/batı → x ekseni (0), kuzey/güney → z ekseni (1)
+    const ba = this.bridge[a];
+    const bb = this.bridge[b];
+    if (ba && (ba & 1) !== axis) return false;
+    if (bb && (bb & 1) !== axis) return false;
+    return true;
+  }
+
+  /** Yol bağlantı maskesi: 1 = kuzey (−z), 2 = doğu (+x), 4 = güney (+z), 8 = batı (−x). Yol olmayan karede 0. */
   roadMask(x: number, z: number): number {
     let m = 0;
-    if (this.hasRoad(x, z - 1)) m |= 1;
-    if (this.hasRoad(x + 1, z)) m |= 2;
-    if (this.hasRoad(x, z + 1)) m |= 4;
-    if (this.hasRoad(x - 1, z)) m |= 8;
+    for (let d = 0; d < 4; d++) if (this.roadLink(x, z, d)) m |= 1 << d;
     return m;
   }
 

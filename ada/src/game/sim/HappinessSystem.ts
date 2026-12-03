@@ -147,7 +147,7 @@ export class HappinessSystem {
     let hSum = 0;
     let tSum = 0;
     const homeSums = new Map<number, { v: number; n: number }>();
-    const list = [...state.households.values()].sort((a, b) => a.id - b.id);
+    const list = state.householdsById();
     for (const h of list) {
       const home = state.world.buildings.get(h.home);
       if (!home) continue;

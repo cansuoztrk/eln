@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { ECONOMY } from "../src/game/sim/balance";
 import { accountExpense, accountIncome } from "../src/game/sim/state";
-import { flatGame, place } from "./helpers";
+import { flatGame, place, road } from "./helpers";
 
+/** Küçük kasaba; işe yol üzerinden gidildiği için önünden bir yol geçer (Aşama 3). */
 function town(money = 20_000_000, unlimited = false) {
   const g = flatGame({ money, unlimited });
   place(g, "wind_turbine", 2, 1);
   place(g, "water_pump", 2, 2);
   const homes = [place(g, "apartment", 4, 2), place(g, "apartment", 6, 2)];
   const shop = place(g, "shop", 8, 2);
+  road(g, 1, 4, 10, 4);
+  road(g, 1, 1, 1, 3);
+  road(g, 8, 3, 8, 3);
   return { g, homes, shop };
 }
 

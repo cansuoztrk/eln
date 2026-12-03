@@ -6,6 +6,11 @@ import { Economy, formatMoney } from "./economy/economy";
 import { applyNetwork, applyNetworkRemoval, planNetwork, planNetworkRemoval, type NetworkPlan, type NetworkRemovalPlan } from "./rules/networks";
 import { applyPlacement, checkPlacement, removeBuilding, type PlacementCheck } from "./rules/placement";
 import { applyRoad, applyRoadRemoval, planRoad, planRoadRemoval, roadPath, type RoadPlan, type RoadRemovalPlan } from "./rules/roads";
+import { applyBridge, planBridge, type BridgePlan } from "./rules/bridges";
+import { BRIDGE_TYPES, DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, LINE_VEHICLES, MODES, roadTypeDef, type BridgeTypeId, type LineModeId, type RoadTypeId } from "./catalog/transport";
+import { isStopFor, LINE_COLORS, normalizeHeadway, type LinePlan, type TransitLine } from "./transport/lines";
+import { TRANSIT } from "./sim/balance";
+import { fitWaypoints } from "./sim/TransitSystem";
 import { runBrush, type BrushInput, type BrushResult } from "./rules/terrainTools";
 import type { SimEvents } from "./sim/events";
 import { NETWORK_NAMES, type NetworkKind } from "./sim/networks";
@@ -48,9 +53,21 @@ export type GameEvents = {
   buildingChanged: Building;
   money: { money: number; delta: number };
   region: Region;
+  /** Toplu taşıma hatları ya da ücretleri değişti. */
+  lines: number;
   /** Kaydedilmemiş bir değişiklik oldu. */
   changed: number;
 } & SimEvents;
+
+/** Oyuncunun kurduğu ya da düzenlediği hat taslağı. */
+export interface LineDraft {
+  mode: LineModeId;
+  name?: string;
+  stops: number[];
+  loop: boolean;
+  headway?: number;
+  waypoints?: number[][];
+}
 
 export interface ActionResult {
   ok: boolean;
@@ -98,6 +115,7 @@ export class Game {
       const p = payload as SimEvents["budgetChanged"];
       this.events.emit("money", { money: p.money, delta: p.delta });
     }
+    if (type === "linesChanged") this.events.emit("lines", this.sim.transit.version);
     // Zaman ilerledikçe kayıt da değişir: her oyun saatinde bir kez "değişti" sayılır.
     if (type === "hour") this.touch();
   }
@@ -206,22 +224,52 @@ export class Game {
 
   // ───────────── Yollar ─────────────
 
-  planRoad(ax: number, az: number, bx: number, bz: number): RoadPlan {
-    return planRoad(this.world, roadPath(ax, az, bx, bz), this.economy.money, this.economy.unlimited);
+  planRoad(ax: number, az: number, bx: number, bz: number, type: RoadTypeId = DEFAULT_ROAD_TYPE): RoadPlan {
+    return planRoad(this.world, roadPath(ax, az, bx, bz), this.economy.money, this.economy.unlimited, type);
   }
 
-  buildRoad(ax: number, az: number, bx: number, bz: number): ActionResult {
-    const plan = this.planRoad(ax, az, bx, bz);
+  buildRoad(ax: number, az: number, bx: number, bz: number, type: RoadTypeId = DEFAULT_ROAD_TYPE): ActionResult {
+    const plan = this.planRoad(ax, az, bx, bz, type);
     if (!plan.ok) return { ok: false, message: plan.reason ?? "Yol kurulamaz." };
-    if (!this.spend(plan.cost, `Yol (${plan.newTiles} kare)`, "road")) return { ok: false, message: "Bütçe yetersiz." };
+    const def = roadTypeDef(type);
+    const parts: string[] = [];
+    if (plan.newTiles) parts.push(`${plan.newTiles} kare`);
+    if (plan.changedTiles) parts.push(`${plan.changedTiles} kare dönüşüm`);
+    if (plan.cost > 0 && !this.spend(plan.cost, `${def.name} (${parts.join(", ")})`, "road")) return { ok: false, message: "Bütçe yetersiz." };
     const rect = applyRoad(this.world, plan);
-    this.sim.onSurroundingsChanged();
+    this.sim.onRoadsChanged();
     if (rect) {
       this.events.emit("roads", rectExpand(rect, 1));
       this.events.emit("tiles", rect);
     }
     this.touch();
-    return { ok: true, message: `${plan.newTiles} kare yol yapıldı.`, cost: plan.cost };
+    const name = def.name.toLocaleLowerCase("tr");
+    const message =
+      plan.newTiles && plan.changedTiles
+        ? `${plan.newTiles} kare ${name} yapıldı, ${plan.changedTiles} kare yol ${name} oldu.`
+        : plan.newTiles
+          ? `${plan.newTiles} kare ${name} yapıldı.`
+          : `${plan.changedTiles} kare yol ${name} oldu.`;
+    return { ok: true, message, cost: plan.cost };
+  }
+
+  planBridge(ax: number, az: number, bx: number, bz: number, bridgeType: BridgeTypeId = DEFAULT_BRIDGE_TYPE, roadType: RoadTypeId = DEFAULT_ROAD_TYPE): BridgePlan {
+    return planBridge(this.world, ax, az, bx, bz, bridgeType, roadType, this.economy.money, this.economy.unlimited);
+  }
+
+  buildBridge(ax: number, az: number, bx: number, bz: number, bridgeType: BridgeTypeId = DEFAULT_BRIDGE_TYPE, roadType: RoadTypeId = DEFAULT_ROAD_TYPE): ActionResult {
+    const plan = this.planBridge(ax, az, bx, bz, bridgeType, roadType);
+    if (!plan.ok) return { ok: false, message: plan.reason ?? "Köprü kurulamaz." };
+    const def = BRIDGE_TYPES[bridgeType];
+    if (!this.spend(plan.cost, `${def.name} (${plan.span} kare)`, "bridge")) return { ok: false, message: "Bütçe yetersiz." };
+    const rect = applyBridge(this.world, plan);
+    this.sim.onRoadsChanged();
+    if (rect) {
+      this.events.emit("roads", rectExpand(rect, 1));
+      this.events.emit("tiles", rect);
+    }
+    this.touch();
+    return { ok: true, message: `${def.name} kuruldu: ${plan.span} karelik açıklık.`, cost: plan.cost };
   }
 
   planRoadRemoval(ax: number, az: number, bx: number, bz: number): RoadRemovalPlan {
@@ -232,11 +280,16 @@ export class Game {
     const plan = this.planRoadRemoval(ax, az, bx, bz);
     if (!plan.tiles.length) return { ok: false, message: "Bu güzergâhta kaldırılacak yol yok." };
     const rect = applyRoadRemoval(this.world, plan);
-    this.sim.onSurroundingsChanged();
-    this.refund(plan.refund, `Yol kaldırıldı (${plan.tiles.length} kare)`, "road");
-    if (rect) this.events.emit("roads", rectExpand(rect, 1));
+    this.sim.onRoadsChanged();
+    const label = plan.bridgeTiles ? `Yol ve köprü kaldırıldı (${plan.tiles.length} kare)` : `Yol kaldırıldı (${plan.tiles.length} kare)`;
+    this.refund(plan.refund, label, plan.bridgeTiles ? "bridge" : "road");
+    if (rect) {
+      this.events.emit("roads", rectExpand(rect, 1));
+      this.events.emit("tiles", rect);
+    }
     this.touch();
-    return { ok: true, message: `${plan.tiles.length} kare yol kaldırıldı.`, cost: -plan.refund };
+    const bridge = plan.bridgeTiles ? ` (${plan.bridgeTiles} karesi köprü)` : "";
+    return { ok: true, message: `${plan.tiles.length} kare yol kaldırıldı${bridge}.`, cost: -plan.refund };
   }
 
   // ───────────── Elektrik hattı ve su borusu ─────────────
@@ -271,6 +324,101 @@ export class Game {
     if (rect) this.events.emit("network", { kind, rect: rectExpand(rect, 1) });
     this.touch();
     return { ok: true, message: `${plan.tiles.length} kare ${name.toLocaleLowerCase("tr")} kaldırıldı.`, cost: -plan.refund };
+  }
+
+  // ───────────── Toplu taşıma hatları ─────────────
+
+  private draftLine(d: LineDraft, base?: TransitLine): TransitLine {
+    const line: TransitLine = {
+      id: base?.id ?? 0,
+      mode: d.mode,
+      name: (d.name ?? base?.name ?? "").trim().slice(0, 40) || `${MODES[d.mode].name} hattı ${this.sim.transit.nextLineId}`,
+      stops: [...d.stops],
+      loop: d.loop,
+      headway: normalizeHeadway(d.headway ?? base?.headway ?? TRANSIT.defaultHeadway[d.mode], d.mode),
+      waypoints: (d.waypoints ?? base?.waypoints ?? []).map((w) => [...w]),
+      color: base?.color ?? (this.sim.transit.nextLineId - 1) % LINE_COLORS.length,
+    };
+    fitWaypoints(line);
+    return line;
+  }
+
+  /** Hat taslağının o anki dünyadaki çözümü (güzergâh, süre, araç; sorunlar). */
+  previewLine(d: LineDraft, editing?: number): LinePlan {
+    this.sim.ensureFresh();
+    const base = editing !== undefined ? (this.sim.transit.lineOf(editing) ?? undefined) : undefined;
+    return this.sim.transit.planDraft(this.draftLine(d, base));
+  }
+
+  /** Durak seçimi için: yapı bu hat türüne durak olabilir mi (değilse neden). */
+  stopProblem(mode: LineModeId, id: number): string | null {
+    const b = this.world.buildings.get(id);
+    if (!b) return "Yapı bulunamadı.";
+    if (!isStopFor(mode, b.defId)) return mode === "bus" ? "Otobüs hattına yalnızca otobüs durakları eklenebilir." : "Feribot hattına yalnızca feribot terminalleri eklenebilir.";
+    return null;
+  }
+
+  createLine(d: LineDraft): ActionResult & { line?: TransitLine } {
+    const transit = this.sim.transit;
+    if (transit.lines.length >= TRANSIT.maxLines) return { ok: false, message: `En fazla ${TRANSIT.maxLines} hat kurulabilir.` };
+    for (const id of d.stops) {
+      const p = this.stopProblem(d.mode, id);
+      if (p) return { ok: false, message: p };
+    }
+    const plan = this.previewLine(d);
+    if (!plan.ok) return { ok: false, message: plan.problems[0] ?? "Hat kurulamaz." };
+    const draft = this.draftLine(d);
+    const line = transit.addLine({ mode: draft.mode, name: draft.name, stops: draft.stops, loop: draft.loop, headway: draft.headway, waypoints: draft.waypoints, color: draft.color });
+    this.sim.onLinesChanged();
+    this.events.emit("lines", transit.version);
+    this.touch();
+    const v = LINE_VEHICLES[line.mode];
+    return { ok: true, message: `${line.name} kuruldu: ${plan.vehicles} ${v.name.toLocaleLowerCase("tr")}, ${line.headway} dakikada bir sefer.`, line };
+  }
+
+  updateLine(id: number, d: Partial<LineDraft>): ActionResult {
+    const transit = this.sim.transit;
+    const cur = transit.lineOf(id);
+    if (!cur) return { ok: false, message: "Hat bulunamadı." };
+    const merged: LineDraft = {
+      mode: cur.mode,
+      name: d.name ?? cur.name,
+      stops: d.stops ?? cur.stops,
+      loop: d.loop ?? cur.loop,
+      headway: d.headway ?? cur.headway,
+      waypoints: d.waypoints ?? cur.waypoints,
+    };
+    if (d.stops) {
+      for (const sid of merged.stops) {
+        const p = this.stopProblem(cur.mode, sid);
+        if (p) return { ok: false, message: p };
+      }
+      const plan = this.previewLine(merged, id);
+      if (!plan.ok) return { ok: false, message: plan.problems[0] ?? "Hat bu duraklarla çalışamaz." };
+    }
+    const draft = this.draftLine(merged, cur);
+    transit.updateLine(id, { name: draft.name, stops: draft.stops, loop: draft.loop, headway: draft.headway, waypoints: draft.waypoints });
+    this.sim.onLinesChanged();
+    this.events.emit("lines", transit.version);
+    this.touch();
+    return { ok: true, message: `${draft.name} güncellendi.` };
+  }
+
+  deleteLine(id: number): ActionResult {
+    const transit = this.sim.transit;
+    const line = transit.lineOf(id);
+    if (!line || !transit.removeLine(id)) return { ok: false, message: "Hat bulunamadı." };
+    this.sim.onLinesChanged();
+    this.events.emit("lines", transit.version);
+    this.touch();
+    return { ok: true, message: `${line.name} kaldırıldı.` };
+  }
+
+  setFare(mode: LineModeId, fare: number): void {
+    this.sim.transit.setFare(mode, fare);
+    this.sim.onLinesChanged();
+    this.events.emit("lines", this.sim.transit.version);
+    this.touch();
   }
 
   // ───────────── Vergiler ─────────────

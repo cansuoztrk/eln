@@ -395,7 +395,7 @@ export const BUILDINGS: readonly BuildingDef[] = [
     size: [2, 2],
     cost: 90_000,
     upkeep: 1_500,
-    stats: { jobs: 16, visitors: 600, power: -40, water: -4 },
+    stats: { jobs: 16, visitors: 600, serviceRadius: 8, power: -40, water: -4 },
     placement: "coast",
     maxFlatten: 1.2,
   }),

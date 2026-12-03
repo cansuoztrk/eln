@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildingColor, computeInfoLayer, hexToRgb, INFO_LAYERS, LAYER_COLORS, type InfoLayerData } from "../src/game/sim/overlays";
 import type { Game } from "../src/game/game";
 import type { Building } from "../src/game/world/world";
-import { flatGame, line, people, place } from "./helpers";
+import { flatGame, line, people, place, road } from "./helpers";
 
 /** Lejanttaki bir öğenin sayısı (öğe yoksa undefined: sıfır sayılı durumlar gösterilmez). */
 const count = (d: InfoLayerData, label: string) => d.legend.find((i) => i.label === label)?.count;
@@ -108,14 +108,16 @@ describe("bilgi katmanları", () => {
     expect(tileRgb(g, d, 6, 2)).toEqual(hexToRgb(LAYER_COLORS.pipe));
   });
 
-  it("kapsam katmanı: yarıçap içindeki konut iyi, dışındaki kapsam dışında; uzaklık yolculuk süresi sayılmaz", () => {
+  it("kapsam katmanı: yolla süre sınırı içindeki konut iyi, dışındaki kapsam dışında; süre yol üzerinden ölçülür", () => {
     const g = flatGame({ size: 64, money: 50_000_000 });
     utilities(g, 2, 2);
     const near = place(g, "house", 4, 2);
-    const hospital = place(g, "hospital", 5, 2); // yarıçap 18
-    const far = place(g, "house", 30, 3); // 23,5 kare uzakta
+    const hospital = place(g, "hospital", 5, 2); // yarıçap 18 → yol üzerinden 4,68 dk
+    const far = place(g, "house", 50, 4); // yolla ~44 kare
+    road(g, 1, 5, 62, 5);
+    road(g, 4, 3, 4, 4);
     const d = computeInfoLayer(g.sim, "coverage", "health")!;
-    expect(d.note).toContain("yolculuk süresi değildir");
+    expect(d.note).toContain("yol üzerinden");
     expect(d.smooth).toBe(true);
     expect(buildingColor(d, hospital)).toBe(LAYER_COLORS.service);
     expect(count(d, "Hizmet yapısı")).toBe(1);
@@ -123,8 +125,10 @@ describe("bilgi katmanları", () => {
     expect(count(d, "Konut: kapsam dışında")).toBe(1);
     expect(buildingColor(d, near)).toBe(LAYER_COLORS.good);
     expect(buildingColor(d, far)).toBe(LAYER_COLORS.empty);
-    expect(tileAlpha(g, d, 10, 3)).toBeGreaterThan(0);
-    expect(tileAlpha(g, d, 40, 3)).toBe(0);
+    expect(tileAlpha(g, d, 10, 5)).toBeGreaterThan(0);
+    expect(tileAlpha(g, d, 55, 5)).toBe(0);
+    // Yolun geçmediği kare, hastaneye kuş uçuşu yakın olsa da boyanmaz.
+    expect(tileAlpha(g, d, 10, 3)).toBe(0);
 
     // Başka bir hizmet seçilince bu hastane sayılmaz.
     const school = computeInfoLayer(g.sim, "coverage", "primary")!;

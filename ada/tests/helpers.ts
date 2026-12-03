@@ -1,6 +1,7 @@
 import { Economy } from "../src/game/economy/economy";
 import { Game } from "../src/game/game";
 import type { Rotation } from "../src/game/core/math";
+import type { Household, HouseholdKind } from "../src/game/sim/state";
 import { Terrain } from "../src/game/world/terrain";
 import { World, type Building } from "../src/game/world/world";
 
@@ -48,4 +49,95 @@ export function line(game: Game, kind: "power" | "water", ax: number, az: number
 
 export function people(game: Game, building: Building): number {
   return game.sim.city.sims.get(building.id)?.occupants ?? 0;
+}
+
+/** Yol (L biçimli güzergâh); `type` yol türü (1 şehir yolu, 2 yerel, 3 ana arter, 4 bulvar, 5 otoyol). */
+export function road(game: Game, ax: number, az: number, bx: number, bz: number, type: 1 | 2 | 3 | 4 | 5 = 1): void {
+  const r = game.buildRoad(ax, az, bx, bz, type);
+  if (!r.ok) throw new Error(`yol ${ax},${az} → ${bx},${bz}: ${r.message}`);
+}
+
+/** Haritayı x = a..b köşe sütunlarında denize indirir (a..b−1 kareleri tamamen su). */
+export function channel(game: Game, a: number, b: number, depth = -1): void {
+  const w = game.world;
+  for (let j = 0; j <= w.height; j++) for (let i = a; i <= b; i++) w.heights[w.vidx(i, j)] = depth;
+}
+
+/** Elektrik ve su: üç rüzgâr türbini (x..x+2, z) ve altında su pompası (x..x+1, z+1..z+2). */
+export function utilities(game: Game, x: number, z: number): void {
+  place(game, "wind_turbine", x, z);
+  place(game, "wind_turbine", x + 1, z);
+  place(game, "wind_turbine", x + 2, z);
+  place(game, "water_pump", x, z + 1);
+}
+
+/**
+ * Konuta doğrudan hane ekler (göçü beklemeden). İşe yerleştirme `sim.employment.assign`
+ * ya da bir sonraki saat adımıyla yapılır.
+ */
+export function households(game: Game, home: Building, count: number, opts: { size?: number; workers?: number; kind?: HouseholdKind; kids?: number; teens?: number; students?: number } = {}): Household[] {
+  const out: Household[] = [];
+  for (let i = 0; i < count; i++) {
+    const size = opts.size ?? 2;
+    const h: Household = {
+      id: game.sim.city.nextHouseholdId++,
+      kind: opts.kind ?? 1,
+      home: home.id,
+      size,
+      kids: opts.kids ?? 0,
+      teens: opts.teens ?? 0,
+      students: opts.students ?? 0,
+      workers: opts.workers ?? size,
+      jobs: [],
+      education: 1,
+      happiness: 60,
+      unrest: 0,
+      since: 0,
+    };
+    game.sim.city.addHousehold(h);
+    out.push(h);
+  }
+  return out;
+}
+
+/** Haneler kimlik sırasıyla (işe yerleştirme bu sırayı ister). */
+export function sortedHouseholds(game: Game): Household[] {
+  return [...game.sim.city.households.values()].sort((a, b) => a.id - b.id);
+}
+
+/**
+ * Otobüs koridoru: doğu–batı ana yolu (z = 10, x 5–60). Batıda beş apartman (x 6–15), doğuda
+ * beş ofis (x 46–55); batı durağı (10,11) konutların, doğu durağı (51,12) ofislerin önünde,
+ * orta durak (30,11) yolun ortasında. Doğu durağı ana yoldan güneye inen kısa bir sapak yolun
+ * (x = 50, z 11–13) kenarındadır. Her apartmana `perHome` hane (ikişer çalışan) eklenir.
+ */
+export function busCorridor(opts: { kind?: HouseholdKind; perHome?: number } = {}): {
+  g: Game;
+  homes: Building[];
+  offices: Building[];
+  west: Building;
+  east: Building;
+  mid: Building;
+} {
+  const g = flatGame({ size: 64, money: 100_000_000, unlimited: true });
+  utilities(g, 2, 2);
+  road(g, 5, 10, 60, 10);
+  road(g, 50, 11, 50, 13);
+  for (const kind of ["power", "water"] as const) {
+    line(g, kind, 2, 5, 5, 5);
+    line(g, kind, 5, 5, 5, 7);
+    line(g, kind, 5, 7, 56, 7);
+  }
+  const homes = [6, 8, 10, 12, 14].map((x) => place(g, "apartment", x, 8));
+  const offices = [46, 48, 52, 54, 56].map((x) => place(g, "office", x, 8));
+  const west = place(g, "bus_stop", 10, 11, 2);
+  const mid = place(g, "bus_stop", 30, 11, 2);
+  const east = place(g, "bus_stop", 51, 12, 3);
+  g.sim.refresh();
+  for (const b of [...homes, ...offices]) {
+    if (!g.sim.city.sims.get(b.id)?.active) throw new Error(`${b.defId} #${b.id} çalışmıyor`);
+  }
+  for (const h of homes) households(g, h, opts.perHome ?? 10, { size: 2, workers: 2, kind: opts.kind ?? 1 });
+  g.sim.employment.assign(sortedHouseholds(g));
+  return { g, homes, offices, west, east, mid };
 }

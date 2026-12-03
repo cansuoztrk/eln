@@ -1,4 +1,5 @@
 import type { BuildingDef } from "../catalog/buildings";
+import { roadTypeDef } from "../catalog/transport";
 import type { Rect, Rotation } from "../core/math";
 import { hash2i } from "../core/rng";
 import { BALANCE } from "../economy/balance";
@@ -78,8 +79,18 @@ export function perimeterTiles(x: number, z: number, w: number, d: number): { x:
   return out;
 }
 
+/**
+ * Yapının giriş alabileceği bir yol karesi mi: yol türü giriş vermeli (otoyol vermez) ve
+ * köprü tabliyesi olmamalı.
+ */
+export function isEntranceRoad(world: World, x: number, z: number): boolean {
+  if (!world.inBounds(x, z)) return false;
+  const i = world.idx(x, z);
+  return world.road[i] !== 0 && world.bridge[i] === 0 && roadTypeDef(world.road[i]).entrances;
+}
+
 export function hasRoadAccess(world: World, x: number, z: number, w: number, d: number): boolean {
-  return perimeterTiles(x, z, w, d).some((t) => world.hasRoad(t.x, t.z));
+  return perimeterTiles(x, z, w, d).some((t) => isEntranceRoad(world, t.x, t.z));
 }
 
 export function buildingHasRoadAccess(world: World, b: Building): boolean {
@@ -223,7 +234,7 @@ export function checkPlacement(
     } else if (def.placement === "nearWater") {
       if (!nearWater(world, x, z, w, d, 3)) fail("Denize en fazla 3 kare uzaklıkta olmalı.");
     } else if (def.placement === "roadside") {
-      if (!front.some((t) => world.hasRoad(t.x, t.z))) fail("Ön cephesinde yol olmalı (R ile döndür).");
+      if (!front.some((t) => isEntranceRoad(world, t.x, t.z))) fail("Ön cephesinde giriş verebilen bir yol olmalı (otoyol ve köprü olmaz; R ile döndür).");
     }
   }
 
@@ -288,7 +299,7 @@ export function autoRotation(world: World, def: BuildingDef, cx: number, cz: num
     const front = frontTiles(x, z, w, d, rot);
     if (def.placement === "coast") {
       if (coastFrontOk(world, front)) return rot;
-    } else if (front.some((t) => world.hasRoad(t.x, t.z))) {
+    } else if (front.some((t) => isEntranceRoad(world, t.x, t.z))) {
       return rot;
     }
   }

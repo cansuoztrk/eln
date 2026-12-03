@@ -1,4 +1,6 @@
+import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
+import { TRANSPORT } from "./balance";
 import type { CityState } from "./CityState";
 import type { Household } from "./state";
 
@@ -17,70 +19,182 @@ export interface EmploymentTotals {
   openJobs: number;
   /** Personeli eksik çalışan yapı sayısı. */
   understaffed: number;
+  /** İşsiz olup yol/hat ile hiçbir çalışan iş yerine ulaşamayan çalışanlar (son eşleştirme). */
+  unreachable: number;
 }
 
 /**
- * İstihdam. Her yetişkin çalışan aynı adadaki, çalışır durumdaki (elektriği ve suyu olan)
- * en yakın boş işe yerleşir. Yol ağı ya da yolculuk hesabı yoktur; uzaklık yapı merkezleri
- * arasındaki düz mesafedir ve yalnızca "hangi iş yeri" seçimini belirler. Çalışmayan bir
- * iş yeri personelini korur ama yeni kimseyi işe almaz.
+ * Toplu taşımanın iş eşleştirmesine katkısı (otobüs ve feribot hatları, `TransitSystem`).
+ * Yol ağı tek başına bir adadan ötekine ulaşmaz; feribot hattı ulaşır.
+ */
+export interface TransitAccess {
+  /** Evden yürüme + hat + yürümeyle `limit` dakikada ulaşılan yapılar (süreye göre artan sırada). */
+  candidates(home: Building, limit: number, isTarget: (id: number) => boolean): { id: number; time: number }[];
+  /** İki yapı arasında, süre sınırı olmadan, toplu taşımayla bir bağlantı var mı. */
+  connects(a: Building, b: Building): boolean;
+}
+
+/**
+ * İstihdam. Her yetişkin çalışan, çalışır durumdaki (elektriği ve suyu olan) iş yerleri
+ * içinde **yolculuk süresi** en kısa olan boş işe yerleşir: yol ağı üzerinde otomobil süresi
+ * (dünün tıkanıklığıyla) ya da otobüs/feribot hattıyla kapı kapıya süre; hangisi kısaysa.
+ * En fazla `TRANSPORT.maxCommuteMinutes` dakikalık iş kabul edilir. Aynı iş iki kez
+ * verilmez, iş yerinin kapasitesi aşılmaz; yolu olmayan evden kimse işe gidemez ("ışınlanma"
+ * yoktur).
+ *
+ * Ulaşamayan çalışan: işsiz kalır ve "işe ulaşamayan" sayılır (evinin yolu yok ya da yol/hat
+ * ile ulaşılabilen hiçbir çalışan iş yeri yok). Yol ya da hat değişip mevcut işine bağlantı
+ * tamamen koparsa işini bırakır; yalnızca yolculuğu uzadıysa işini korur. Eşleştirme her saat
+ * değil, yalnızca bir şey değişince (boş iş açıldı, yol/hat değişti, tıkanıklık çarpanları
+ * güncellendi, hane taşındı) yeniden yapılır; değişiklik yoksa sonucu zaten aynıdır.
+ * Çalışmayan bir iş yeri personelini korur ama yeni kimseyi işe almaz.
  */
 export class EmploymentSystem {
-  constructor(private readonly city: CityState) {}
+  transit: TransitAccess | null = null;
+  /** Son eşleştirmede işsiz kalıp hiçbir işe ulaşamayan çalışanlar. */
+  unreachable = 0;
+  private pending = true;
+  private reachPending = true;
 
-  /** Boş işlere yerleştirme (saatlik ve yeni gelen haneler için). */
+  constructor(
+    private readonly city: CityState,
+    private readonly net: TransportNetwork,
+  ) {}
+
+  /** İşe yerleştirmeyi değiştirebilecek bir şey oldu: bir sonraki saatte eşleştirme yapılır. */
+  markChanged(): void {
+    this.pending = true;
+  }
+
+  /** Yol ya da hat değişti: mevcut işlere bağlantı da yeniden denetlenir. */
+  markReach(): void {
+    this.reachPending = true;
+    this.pending = true;
+  }
+
+  /**
+   * Saatlik adım: önce (gerekirse) bağlantısı kopan işler bırakılır, sonra (gerekirse) işsizler
+   * yerleştirilir. Dönüş: işini bırakmak zorunda kalan çalışan sayısı.
+   */
+  update(households: () => readonly Household[]): { released: number; hired: number } {
+    let released = 0;
+    let hired = 0;
+    if (this.reachPending) {
+      this.reachPending = false;
+      released = this.enforceReach(households());
+    }
+    if (this.pending) {
+      this.pending = false;
+      hired = this.assign(households());
+    }
+    return { released, hired };
+  }
+
+  /** Boş işlere yerleştirme (değişiklik olunca ve yeni gelen haneler için). */
   assign(households: readonly Household[]): number {
     const city = this.city;
+    const net = this.net;
+    const world = city.world;
     const idx = city.index();
-    let hired = 0;
-    // Ada başına boş iş listesi (ilk kez gerektiğinde kurulur).
-    const open = new Map<number, { b: Building; cx: number; cz: number; free: number }[]>();
-    const openFor = (region: number) => {
-      let list = open.get(region);
-      if (list) return list;
-      list = [];
-      for (const b of idx.regions.get(region)?.workplaces ?? []) {
-        const s = city.sims.get(b.id);
-        if (!s?.active) continue;
-        const free = city.profileOf(b).jobsCapacity - s.employees;
-        if (free > 0) list.push({ b, cx: b.x + b.w / 2, cz: b.z + b.d / 2, free });
-      }
-      open.set(region, list);
-      return list;
+    const limit = TRANSPORT.maxCommuteMinutes;
+    const free = new Map<number, number>();
+    const workComps = new Set<number>();
+    for (const b of idx.workplaces) {
+      const s = city.sims.get(b.id);
+      if (!s?.active) continue;
+      const p = net.access(b);
+      if (p) workComps.add(p.comp);
+      const f = city.profileOf(b).jobsCapacity - s.employees;
+      if (f > 0) free.set(b.id, f);
+    }
+    const isOpen = (id: number) => (free.get(id) ?? 0) > 0;
+    const isActiveWork = (id: number) => {
+      const b = world.buildings.get(id);
+      return !!b && city.profileOf(b).jobsCapacity > 0 && !!city.sims.get(id)?.active;
     };
+    let hired = 0;
+    let unreachable = 0;
+    const exhausted = new Set<number>();
+    const cost = net.car;
     for (const h of households) {
       if (h.jobs.length >= h.workers) continue;
-      const home = city.world.buildings.get(h.home);
+      const home = world.buildings.get(h.home);
       if (!home) continue;
-      const list = openFor(city.regionOf(home));
-      if (!list.length) continue;
-      const hx = home.x + home.w / 2;
-      const hz = home.z + home.d / 2;
-      while (h.jobs.length < h.workers) {
-        let best = -1;
-        let bestD = Infinity;
-        for (let i = 0; i < list.length; i++) {
-          const o = list[i];
-          if (o.free <= 0) continue;
-          const d = (o.cx - hx) * (o.cx - hx) + (o.cz - hz) * (o.cz - hz);
-          if (d < bestD) {
-            bestD = d;
-            best = i;
-          }
+      let need = h.workers - h.jobs.length;
+      const from = net.access(home);
+      const take = (id: number) => {
+        let f = free.get(id) ?? 0;
+        while (need > 0 && f > 0) {
+          f--;
+          need--;
+          hired++;
+          h.jobs.push(id);
+          city.sim(id).employees++;
         }
-        if (best < 0) break;
-        const o = list[best];
-        o.free--;
-        h.jobs.push(o.b.id);
-        city.sim(o.b.id).employees++;
-        hired++;
+        free.set(id, f);
+      };
+      if (free.size) {
+        const tc = from && this.transit ? this.transit.candidates(home, limit, isOpen) : [];
+        let ti = 0;
+        const transitUpTo = (t: number) => {
+          while (need > 0 && ti < tc.length && tc[ti].time <= t) take(tc[ti++].id);
+        };
+        if (from && !exhausted.has(from.comp)) {
+          const done = net.nearest(from, cost, limit, isOpen, (id, t) => {
+            transitUpTo(t);
+            if (need > 0) take(id);
+            return need > 0 ? "continue" : "stop";
+          });
+          if (done && need > 0) exhausted.add(from.comp);
+        }
+        transitUpTo(Infinity);
+      }
+      if (need > 0) {
+        // Hiçbir işe ulaşamıyor mu (kapasiteden bağımsız)?
+        const reach = !!from && (workComps.has(from.comp) || (!!this.transit && this.transit.candidates(home, limit, isActiveWork).length > 0));
+        if (!reach) unreachable += need;
       }
     }
+    if (households.length === city.households.size) this.unreachable = unreachable;
     return hired;
+  }
+
+  /**
+   * Bağlantısı tamamen kopan işler bırakılır (yolculuğu uzayan işler korunur). Dönüş: işini
+   * bırakan çalışan sayısı.
+   */
+  enforceReach(households: readonly Household[]): number {
+    const city = this.city;
+    const world = city.world;
+    const net = this.net;
+    let released = 0;
+    for (const h of households) {
+      if (!h.jobs.length) continue;
+      const home = world.buildings.get(h.home);
+      const hp = home ? net.access(home) : null;
+      const keep = h.jobs.filter((j) => {
+        const b = world.buildings.get(j);
+        if (!b || !home || !hp) return false;
+        const jp = net.access(b);
+        if (jp && jp.comp === hp.comp) return true;
+        return !!this.transit && this.transit.connects(home, b);
+      });
+      if (keep.length === h.jobs.length) continue;
+      for (const j of h.jobs) {
+        if (keep.includes(j)) continue;
+        const s = city.sims.get(j);
+        if (s) s.employees = Math.max(0, s.employees - 1);
+      }
+      released += h.jobs.length - keep.length;
+      h.jobs = keep;
+    }
+    if (released) this.pending = true;
+    return released;
   }
 
   /** Yıkılan iş yerinin çalışanları işsiz kalır. */
   release(buildingId: number): void {
+    this.pending = true;
     for (const h of this.city.households.values()) {
       if (!h.jobs.includes(buildingId)) continue;
       h.jobs = h.jobs.filter((j) => j !== buildingId);
@@ -91,6 +205,7 @@ export class EmploymentSystem {
 
   /** İş kapasitesi azalmışsa fazla çalışanları çıkarır (en son işe girenler önce). */
   enforceCapacity(b: Building): void {
+    this.pending = true;
     const cap = this.city.profileOf(b).jobsCapacity;
     const s = this.city.sims.get(b.id);
     if (!s || s.employees <= cap) return;
@@ -106,6 +221,8 @@ export class EmploymentSystem {
 
   /** Kayıttan gelen ya da artık var olmayan iş yerlerine bağlı işleri temizler. */
   sanitize(): void {
+    this.pending = true;
+    this.reachPending = true;
     for (const h of this.city.households.values()) {
       if (h.jobs.length > h.workers) h.jobs.length = h.workers;
       h.jobs = h.jobs.filter((j) => {
@@ -148,6 +265,7 @@ export class EmploymentSystem {
       jobsFilled: filled,
       openJobs,
       understaffed,
+      unreachable: Math.min(this.unreachable, unemployed),
     };
   }
 }

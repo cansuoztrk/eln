@@ -53,7 +53,7 @@ export async function persistCopy(game: Game, camera: CameraState | null, name: 
   return summary;
 }
 
-export async function restoreGame(id: string): Promise<{ game: Game; camera: CameraState | null }> {
+export async function restoreGame(id: string): Promise<{ game: Game; camera: CameraState | null; fromVersion: number }> {
   const data = await loadSave(id);
   if (!data) throw new SaveError("Kayıt bulunamadı; silinmiş olabilir.");
   return deserializeGame(data);

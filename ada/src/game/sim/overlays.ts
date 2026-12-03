@@ -266,7 +266,7 @@ function coverageLayer(sim: Simulation, type: ServiceType): InfoLayerData {
     tiles,
     buildings,
     smooth: true,
-    note: `${SERVICE_NAMES[type]}: hizmet alanı aynı adada ve yarıçap içinde kuş uçuşu ölçülür; bu bir yolculuk süresi değildir. Kapasitesi aşılan yapının kapsamı zayıflar.`,
+    note: `${SERVICE_NAMES[type]}: kapsam yol üzerinden, serbest akıştaki otomobil süresiyle ölçülür (yarıçap × 100 m × 1,3 ÷ 500 m/dk sınırı); yolu olmayan konut kapsam dışındadır. Kapasitesi aşılan yapının kapsamı zayıflar.`,
     legend: visible([
       item(LAYER_COLORS.service, "Hizmet yapısı", "star", c.get("service")),
       item(LAYER_COLORS.stopped, "Hizmet yapısı çalışmıyor", "pause", c.get("stopped")),

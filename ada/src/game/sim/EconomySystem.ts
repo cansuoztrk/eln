@@ -4,24 +4,42 @@ import { ECONOMY, JOB_WAGE_FACTOR } from "./balance";
 import { daysInMonth, formatMonth } from "./calendar";
 import { seniorsOf } from "./CitizenSystem";
 import type { CityState } from "./CityState";
-import { accountExpense, accountIncome, emptyAccount, EXPENSE_KEYS, INCOME_KEYS, ACCOUNT_LABELS, type Household, type MonthAccount, type MonthReport } from "./state";
+import { accountExpense, accountIncome, DAILY_KEYS, emptyAccount, EXPENSE_KEYS, INCOME_KEYS, ACCOUNT_LABELS, type Household, type MonthAccount, type MonthReport } from "./state";
 
-/** Hat/boru/yol kare sayıları (bakım hesabı için; şebeke değişince güncellenir). */
+/** Hat/boru/yol kare sayıları ve yol/köprü bakımı (₺/ay; şebeke değişince güncellenir). */
 export interface NetworkTiles {
   road: number;
   power: number;
   pipes: number;
+  /** Yol türlerine göre kare başına bakımın toplamı (₺/ay). */
+  roadUpkeep: number;
+  /** Köprü türlerine göre kare başına bakımın toplamı (₺/ay). */
+  bridgeUpkeep: number;
 }
+
+/** Hatların günlük gelir ve gideri (ay tahmini için; gerçekleşen tutar gün sonunda işlenir). */
+export type TransitDaily = Pick<MonthAccount, (typeof DAILY_KEYS)[number]>;
 
 const KIND_OF: Record<keyof MonthAccount, TransactionKind> = {
   residentialTax: "tax",
   commercialTax: "tax",
   operating: "operating",
+  busFares: "transit",
+  ferryFares: "transit",
   maintenance: "upkeep",
   electricity: "utility",
   water: "utility",
   services: "service",
+  roadUpkeep: "upkeep",
+  bridgeUpkeep: "upkeep",
+  busOperating: "transit",
+  ferryOperating: "transit",
+  stationUpkeep: "upkeep",
+  transportInfra: "upkeep",
 };
+
+const DAILY: ReadonlySet<string> = new Set(DAILY_KEYS);
+const HOURLY_KEYS = [...INCOME_KEYS, ...EXPENSE_KEYS].filter((k) => !DAILY.has(k));
 
 /** Bir iş yerinde çalışan bir kişinin aylık brüt ücreti. */
 export function wageOf(education: number, jobType: string | null): number {
@@ -44,7 +62,9 @@ export interface BuildingMoney {
  * hesaplardan gelir: nüfus yoksa konut vergisi, müşteri yoksa ticari gelir yoktur.
  */
 export class EconomySystem {
-  tiles: NetworkTiles = { road: 0, power: 0, pipes: 0 };
+  tiles: NetworkTiles = { road: 0, power: 0, pipes: 0, roadUpkeep: 0, bridgeUpkeep: 0 };
+  /** Hatların günlük gelir/gider tahmini (toplu taşıma sistemi bağlar). */
+  transitDaily: () => TransitDaily = () => ({ busFares: 0, ferryFares: 0, busOperating: 0, ferryOperating: 0 });
 
   constructor(private readonly city: CityState) {}
 
@@ -95,8 +115,11 @@ export class EconomySystem {
     return out;
   }
 
-  /** Şu anki durum bir ay sürerse oluşacak gelir ve giderler (₺/ay). */
-  rates(): MonthAccount {
+  /**
+   * Şu anki durum bir ay sürerse oluşacak gelir ve giderler (₺/ay). Hat gelir ve giderleri
+   * günlük değerlerin `days` katıdır (gelir: dünkü gerçekleşen, gider: bugünkü araç sayısı).
+   */
+  rates(days = 30): MonthAccount {
     const city = this.city;
     const a = emptyAccount();
     for (const h of city.households.values()) a.residentialTax += this.householdIncome(h) * city.taxes.residential;
@@ -107,9 +130,12 @@ export class EconomySystem {
       a.operating += m.operating;
       a[city.profileOf(b).expense] += m.maintenance + m.production;
     }
-    a.maintenance += this.tiles.road * ECONOMY.roadUpkeepPerTile;
+    a.roadUpkeep += this.tiles.roadUpkeep;
+    a.bridgeUpkeep += this.tiles.bridgeUpkeep;
     a.electricity += this.tiles.power * ECONOMY.powerLineUpkeepPerTile;
     a.water += this.tiles.pipes * ECONOMY.pipeUpkeepPerTile;
+    const t = this.transitDaily();
+    for (const k of DAILY_KEYS) a[k] += t[k] * days;
     return a;
   }
 
@@ -129,18 +155,25 @@ export class EconomySystem {
     };
   }
 
-  /** `hours` saatlik birikim. Ay uzunluğu gerçek takvimden gelir. */
+  /** `hours` saatlik birikim. Ay uzunluğu gerçek takvimden gelir. Hat kalemleri gün sonunda işlenir. */
   accrue(hours: number, year: number, month: number): void {
-    const r = this.rates();
-    const share = hours / (daysInMonth(year, month) * 24);
+    const days = daysInMonth(year, month);
+    const r = this.rates(days);
+    const share = hours / (days * 24);
     const a = this.city.account;
-    for (const k of [...INCOME_KEYS, ...EXPENSE_KEYS]) a[k] += r[k] * share;
+    for (const k of HOURLY_KEYS) a[k] += r[k] * share;
+  }
+
+  /** Gün sonunda gerçekleşen hat gelir ve giderleri. */
+  accrueDaily(values: TransitDaily): void {
+    const a = this.city.account;
+    for (const k of DAILY_KEYS) a[k] += values[k];
   }
 
   /** Ayın kalanı için tahmin: şimdiye kadarki birikim + kalan saatler × şu anki oranlar. */
   estimate(year: number, month: number, minutesLeft: number): { soFar: MonthAccount; projected: MonthAccount; rates: MonthAccount } {
     const soFar = { ...this.city.account };
-    const rates = this.rates();
+    const rates = this.rates(daysInMonth(year, month));
     const share = Math.max(0, minutesLeft) / 60 / (daysInMonth(year, month) * 24);
     const projected = { ...soFar };
     for (const k of [...INCOME_KEYS, ...EXPENSE_KEYS]) projected[k] += rates[k] * share;

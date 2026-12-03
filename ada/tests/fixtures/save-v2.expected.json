@@ -1,0 +1,288 @@
+{
+  "version": 2,
+  "seed": 2024,
+  "size": "small",
+  "difficulty": "relaxed",
+  "playTimeSec": 4234,
+  "money": 210115,
+  "ledger": 49,
+  "camera": {
+    "x": 67.45579268292683,
+    "z": 66.16768292682927,
+    "viewSize": 30,
+    "azimuth": 0.7853981633974483
+  },
+  "buildings": [
+    {
+      "id": 1,
+      "defId": "house",
+      "x": 67,
+      "z": 66,
+      "rot": 0,
+      "level": 2
+    },
+    {
+      "id": 2,
+      "defId": "house",
+      "x": 68,
+      "z": 66,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 3,
+      "defId": "house",
+      "x": 67,
+      "z": 67,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 4,
+      "defId": "house",
+      "x": 68,
+      "z": 67,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 5,
+      "defId": "apartment",
+      "x": 69,
+      "z": 66,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 6,
+      "defId": "shop",
+      "x": 67,
+      "z": 65,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 7,
+      "defId": "cafe",
+      "x": 68,
+      "z": 65,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 8,
+      "defId": "office",
+      "x": 67,
+      "z": 68,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 9,
+      "defId": "primary_school",
+      "x": 69,
+      "z": 68,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 10,
+      "defId": "police",
+      "x": 69,
+      "z": 64,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 11,
+      "defId": "water_tower",
+      "x": 66,
+      "z": 66,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 12,
+      "defId": "power_plant",
+      "x": 71,
+      "z": 65,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 13,
+      "defId": "water_treatment",
+      "x": 67,
+      "z": 70,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 14,
+      "defId": "park",
+      "x": 65,
+      "z": 64,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 15,
+      "defId": "apartment",
+      "x": 60,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 16,
+      "defId": "apartment",
+      "x": 62,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 17,
+      "defId": "apartment",
+      "x": 64,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 18,
+      "defId": "house",
+      "x": 66,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 19,
+      "defId": "house",
+      "x": 67,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 20,
+      "defId": "house",
+      "x": 68,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 21,
+      "defId": "house",
+      "x": 69,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 22,
+      "defId": "shop",
+      "x": 70,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 23,
+      "defId": "cafe",
+      "x": 71,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 24,
+      "defId": "office",
+      "x": 72,
+      "z": 77,
+      "rot": 2,
+      "level": 1
+    },
+    {
+      "id": 25,
+      "defId": "house",
+      "x": 60,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 26,
+      "defId": "house",
+      "x": 61,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 27,
+      "defId": "house",
+      "x": 62,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 28,
+      "defId": "house",
+      "x": 63,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 29,
+      "defId": "house",
+      "x": 64,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 30,
+      "defId": "house",
+      "x": 65,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 31,
+      "defId": "shop",
+      "x": 66,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    },
+    {
+      "id": 32,
+      "defId": "cafe",
+      "x": 67,
+      "z": 75,
+      "rot": 0,
+      "level": 1
+    }
+  ],
+  "roadTiles": 47,
+  "powerTiles": 29,
+  "pipeTiles": 23,
+  "minutes": 57600,
+  "speed": 2,
+  "taxes": {
+    "residential": 0.12,
+    "commercial": 0.09
+  },
+  "population": 250,
+  "households": 102,
+  "employed": 136,
+  "reports": 1,
+  "samples": 40,
+  "rng": 2107494303
+}

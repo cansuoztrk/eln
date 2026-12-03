@@ -3,7 +3,8 @@ import { SERVICES } from "../src/game/sim/balance";
 import type { Household } from "../src/game/sim/state";
 import type { Game } from "../src/game/game";
 import type { Building } from "../src/game/world/world";
-import { flatGame, line, place } from "./helpers";
+import { accessWeight, serviceLimitMinutes } from "../src/game/transport/accessibility";
+import { channel, flatGame, line, place, road } from "./helpers";
 
 /** Konuta doğrudan hane ekler (hizmet yükünü denetimli kurmak için). */
 function fill(g: Game, home: Building, families: number, kids = 2) {
@@ -37,31 +38,66 @@ function utilities(g: Game, x: number, z: number) {
 const access = (g: Game, b: Building) => g.sim.city.sims.get(b.id)!.access!;
 
 describe("hizmet kapsamı", () => {
-  it("yalnızca hizmet yarıçapı içindeki konutlar erişir", () => {
+  it("yalnızca yol üzerinden süre sınırı içindeki konutlar erişir; yolu olmayan konut erişemez", () => {
     const g = flatGame({ size: 64, money: 50_000_000 });
     utilities(g, 2, 2);
     const near = place(g, "house", 4, 2);
-    const hospital = place(g, "hospital", 5, 2); // merkez (6.5, 3.5), yarıçap 18
-    const far = place(g, "house", 30, 3); // 23.5 kare uzakta
+    const hospital = place(g, "hospital", 5, 2); // yarıçap 18 → yol üzerinden 4,68 dk sınırı
+    const far = place(g, "house", 50, 4); // yolla ~44 kare: sınırın dışında
+    const roadless = place(g, "house", 9, 1); // hastaneye kuş uçuşu 3 kare ama yolu yok
+    road(g, 1, 5, 62, 5);
+    road(g, 4, 3, 4, 4);
     g.sim.refresh();
     expect(g.sim.city.sims.get(hospital.id)!.active).toBe(true);
     expect(access(g, near).service.health).toBe(1);
+    expect(access(g, near).serviceTime.health).toBeGreaterThan(0);
     expect(access(g, far).service.health).toBe(0);
+    expect(access(g, far).serviceTime.health).toBeUndefined();
+    expect(access(g, roadless).service.health).toBe(0);
+    expect(access(g, roadless).roadAccess).toBe(false);
+    const reach = g.sim.services.reachOf(hospital.id)!;
+    expect(reach.roadAccess).toBe(true);
+    expect(reach.limit).toBeCloseTo(serviceLimitMinutes(18), 9);
+    expect(reach.homes).toContain(near.id);
+    expect(reach.homes).not.toContain(far.id);
+    expect(reach.homes).not.toContain(roadless.id);
+    // Katman yolun ulaştığı yeri boyar; kuş uçuşu yakın ama yolsuz kare boştur.
     const field = g.sim.services.field("health");
-    expect(field[g.world.idx(10, 3)]).toBe(1);
-    expect(field[g.world.idx(40, 3)]).toBe(0);
+    expect(field[g.world.idx(10, 5)]).toBe(1);
+    expect(field[g.world.idx(55, 5)]).toBe(0);
+    expect(field[g.world.idx(9, 1)]).toBe(0);
   });
 
-  it("başka adaya hizmet ulaşmaz (uzaklık değil ada sınırı)", () => {
-    const g = flatGame({ size: 48, regions: 2, money: 50_000_000 });
-    utilities(g, 18, 2);
-    const hospital = place(g, "hospital", 20, 2); // x 20–22: ada 1
-    const other = place(g, "house", 24, 2); // x 24: ada 2 (x ≥ 24)
-    const same = place(g, "house", 23, 4);
+  it("süre arttıkça erişim azalır: sınırın %60'ına kadar tam, sınırda yarım", () => {
+    expect(accessWeight(0, 10)).toBe(1);
+    expect(accessWeight(6, 10)).toBe(1);
+    expect(accessWeight(8, 10)).toBeCloseTo(0.75, 9);
+    expect(accessWeight(10, 10)).toBeCloseTo(0.5, 9);
+    expect(accessWeight(10.01, 10)).toBe(0);
+  });
+
+  it("suyun öbür yakasına hizmet ulaşmaz; köprü kurulunca ulaşır", () => {
+    const g = flatGame({ size: 48, money: 50_000_000 });
+    channel(g, 20, 26); // 20–25 arası su
+    utilities(g, 11, 2);
+    place(g, "house", 13, 2); // hastaneyi elektriğe/suya bağlar
+    const hospital = place(g, "hospital", 14, 2);
+    const across = place(g, "house", 28, 2); // kuş uçuşu ~13 kare
+    road(g, 10, 5, 18, 5);
+    road(g, 27, 5, 34, 5);
+    road(g, 28, 3, 28, 4);
     g.sim.refresh();
     expect(g.sim.city.sims.get(hospital.id)!.active).toBe(true);
-    expect(access(g, same).service.health).toBe(1);
-    expect(access(g, other).service.health).toBe(0);
+    expect(access(g, across).roadAccess).toBe(true);
+    expect(access(g, across).service.health).toBe(0);
+    const r = g.buildBridge(18, 5, 27, 5, 1, 1);
+    expect(r.ok).toBe(true);
+    g.sim.refresh();
+    expect(access(g, across).service.health).toBe(1);
+    // Köprü kaldırılınca erişim yeniden kopar.
+    g.removeRoads(22, 5, 22, 5);
+    g.sim.refresh();
+    expect(access(g, across).service.health).toBe(0);
   });
 
   it("kapasitesinin üstünde yüklenen hizmetin erişimi düşer", () => {
@@ -70,6 +106,8 @@ describe("hizmet kapsamı", () => {
     const school = place(g, "primary_school", 4, 2);
     const a = place(g, "skyscraper", 7, 2);
     const b = place(g, "skyscraper", 9, 2);
+    road(g, 2, 5, 12, 5);
+    road(g, 4, 4, 11, 4);
     fill(g, a, 40); // 80 çocuk
     g.sim.refresh();
     const light = access(g, a).service.primary;
@@ -92,6 +130,7 @@ describe("hizmet kapsamı", () => {
     utilities(g, 2, 2);
     const police = place(g, "police", 4, 2);
     const home = place(g, "skyscraper", 6, 2);
+    road(g, 4, 4, 9, 4);
     fill(g, home, 20, 0);
     g.sim.refresh();
     const empty = g.sim.city.sims.get(police.id)!.serviceCapacity;
@@ -126,6 +165,7 @@ describe("hizmet kapsamı", () => {
     expect(access(g, near).pollution).toBe(0); // güneş kirletmez
     place(g, "waste", 7, 9);
     line(g, "water", 4, 4, 6, 9); // atık tesisine su
+    road(g, 6, 5, 6, 12); // atık kamyonu eve bu yoldan gider
     g.sim.refresh();
     expect(access(g, near).pollution).toBeGreaterThan(0);
     expect(access(g, near).service.waste).toBe(1);

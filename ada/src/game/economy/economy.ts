@@ -3,6 +3,8 @@ export type TransactionKind =
   | "upgrade"
   | "demolish"
   | "road"
+  | "bridge"
+  | "transit"
   | "network"
   | "terrain"
   | "region"

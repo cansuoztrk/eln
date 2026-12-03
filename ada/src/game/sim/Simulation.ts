@@ -1,10 +1,12 @@
+import { BRIDGE_TYPES, bridgeTypeOf, roadTypeDef } from "../catalog/transport";
 import type { Economy } from "../economy/economy";
+import { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building, World } from "../world/world";
 import { ECONOMY, TIME } from "./balance";
 import { dateParts, dayIndex, minutesToMonthEnd, monthIndex } from "./calendar";
 import { CitizenSystem, seniorsOf } from "./CitizenSystem";
 import { CityState } from "./CityState";
-import { EconomySystem } from "./EconomySystem";
+import { EconomySystem, type NetworkTiles } from "./EconomySystem";
 import { ElectricitySystem } from "./ElectricitySystem";
 import { EmploymentSystem } from "./EmploymentSystem";
 import type { SimEmit } from "./events";
@@ -12,6 +14,8 @@ import { attractionOf, cityContext, HappinessSystem, type Attraction } from "./H
 import type { NetworkKind } from "./networks";
 import { PopulationSystem } from "./PopulationSystem";
 import { ServiceCoverageSystem } from "./ServiceCoverageSystem";
+import { TrafficSystem } from "./TrafficSystem";
+import { TransitSystem } from "./TransitSystem";
 import { emptyNetworkTotals } from "./NetworkSystem";
 import { accountExpense, type CityTotals, type DaySample, type EducationLevel, type HouseholdKind, type MonthAccount, type NetworkTotals, type WaterTotals } from "./state";
 import { TimeSystem, type Speed } from "./TimeSystem";
@@ -35,7 +39,13 @@ export class Simulation {
   readonly city: CityState;
   readonly power = new ElectricitySystem();
   readonly water = new WaterSystem();
+  /** Yol ağı: grafik, girişler, rota ağaçları (yalnızca yol/köprü değişince yeniden kurulur). */
+  readonly transport: TransportNetwork;
   readonly services: ServiceCoverageSystem;
+  /** Otobüs ve feribot hatları. */
+  readonly transit: TransitSystem;
+  /** Yolculuklar, trafik ataması, tıkanıklık. */
+  readonly traffic: TrafficSystem;
   readonly citizens: CitizenSystem;
   readonly population: PopulationSystem;
   readonly employment: EmploymentSystem;
@@ -61,12 +71,17 @@ export class Simulation {
     private readonly emit: SimEmit,
   ) {
     this.city = new CityState(world, seed);
-    this.services = new ServiceCoverageSystem(this.city);
+    this.transport = new TransportNetwork(world);
+    this.services = new ServiceCoverageSystem(this.city, this.transport);
     this.citizens = new CitizenSystem(this.city);
     this.population = new PopulationSystem(this.city, this.citizens);
-    this.employment = new EmploymentSystem(this.city);
+    this.employment = new EmploymentSystem(this.city, this.transport);
+    this.transit = new TransitSystem(this.city, this.transport);
+    this.employment.transit = this.transit;
+    this.traffic = new TrafficSystem(this.city, this.transport, this.transit, this.services);
     this.happiness = new HappinessSystem(this.city);
     this.finance = new EconomySystem(this.city);
+    this.finance.transitDaily = () => this.transit.daily();
     this.totals = this.computeTotals();
     economy.clock = () => this.time.minutes;
   }
@@ -129,9 +144,11 @@ export class Simulation {
     this.water.flowHour(city, this.storageList(), net, this.working);
     this.solveUtilities();
 
-    // 2. Hizmet kapsamı ve istihdam.
+    // 2. Hizmet kapsamı ve istihdam (eşleştirme yalnızca bir şey değiştiyse yapılır).
     this.services.update();
-    this.employment.assign(this.sortedHouseholds());
+    const jobs = this.employment.update(() => this.sortedHouseholds());
+    if (jobs.released > 0) this.emit("accessLost", { workers: jobs.released });
+    if (jobs.released > 0 || jobs.hired > 0) this.traffic.markDirty();
     let emp = this.employment.totals();
 
     // 3. Mutluluk ve memnuniyetsiz hanelerin ayrılması.
@@ -140,6 +157,8 @@ export class Simulation {
     const { leaving } = this.happiness.update(1);
     if (leaving.length) {
       const gone = this.population.depart(leaving);
+      this.employment.markChanged();
+      this.traffic.markDirty();
       this.recordDepartures(gone.people);
       this.emit("citizenDeparted", { people: gone.people, households: gone.households, reason: "unhappy" });
       emp = this.employment.totals();
@@ -159,6 +178,7 @@ export class Simulation {
       },
     );
     if (arrived.households > 0) {
+      this.traffic.markDirty();
       this.recordArrivals(arrived.people);
       this.emit("citizenArrived", arrived);
     }
@@ -166,7 +186,8 @@ export class Simulation {
     // 5. Gelir ve gider birikimi.
     this.finance.accrue(1, last.year, last.month);
 
-    // 6. Özet.
+    // 6. Trafik (gösterilen atama gerekiyorsa yenilenir) ve özet.
+    this.traffic.hourly(Math.floor(minutes / 60) % 24);
     if (leaving.length || arrived.households) this.happiness.update(0);
     this.publish();
     this.emit("hour", minutes);
@@ -181,6 +202,16 @@ export class Simulation {
    */
   private dayTick(before: number, after: number): void {
     const city = this.city;
+    // Biten günün yolculukları: hat gelir/gideri biten günün ayına yazılır, tıkanıklık çarpanları güncellenir.
+    const dayStart = after - 24 * 60;
+    const end = this.traffic.endOfDay(dayStart);
+    this.finance.accrueDaily(this.transit.settleDay(end.assignment.plans, end.assignment.loads));
+    this.employment.markChanged();
+    if (end.routingChanged) {
+      this.transit.invalidate();
+      this.traffic.markDirty();
+    }
+    this.emit("trafficDay", end.day);
     if (monthIndex(after) !== monthIndex(before)) {
       const ended = dateParts(before);
       const t = this.totals;
@@ -261,6 +292,10 @@ export class Simulation {
 
   /** Yapı kuruldu. */
   onBuildingAdded(): void {
+    this.transport.onBuildingsChanged();
+    this.employment.markChanged();
+    this.transit.invalidate(true);
+    this.traffic.markDirty(true);
     this.invalidateAll();
   }
 
@@ -286,8 +321,14 @@ export class Simulation {
       }
     }
     this.employment.release(b.id);
+    this.employment.markReach();
     city.dropSim(b.id);
     this.prev.delete(b.id);
+    this.transport.onBuildingsChanged(b.id);
+    const lines = this.transit.onBuildingRemoved(b.id);
+    this.transit.invalidate(true);
+    this.traffic.markDirty(true);
+    if (lines.length) this.emit("linesChanged", { ids: lines, reason: "stopRemoved" });
     this.invalidateAll();
     return { moved, departed: departedPeople };
   }
@@ -301,6 +342,7 @@ export class Simulation {
       this.emit("citizenDeparted", { people: departed.people, households: departed.households, reason: "capacity" });
     }
     this.employment.enforceCapacity(b);
+    this.traffic.markDirty(true);
     this.invalidateAll();
   }
 
@@ -310,9 +352,34 @@ export class Simulation {
     this.dirty = true;
   }
 
-  /** Ağaç, zemin ya da yol değişti (çevre ve yol bağlantısı). */
+  /** Ağaç ya da zemin değişti (çevre). */
   onSurroundingsChanged(): void {
     this.services.invalidateSurroundings();
+    // Zemin değişince deniz yolu (feribot) değişebilir.
+    this.transit.invalidate(true);
+    this.employment.markReach();
+    this.traffic.markDirty(true);
+    this.dirty = true;
+  }
+
+  /**
+   * Yol ya da köprü değişti: yol grafiği, girişler ve rotalar yeniden kurulur; hizmet erişimi
+   * yeniden hesaplanır, bağlantısı kopan işler bir sonraki saatte bırakılır.
+   */
+  onRoadsChanged(): void {
+    this.transport.onRoadsChanged();
+    this.services.invalidateReach();
+    this.employment.markReach();
+    this.transit.invalidate(true);
+    this.traffic.markDirty(true);
+    this.dirty = true;
+  }
+
+  /** Hat ya da bilet ücreti değişti: yolculuklar ve işe erişim yeniden hesaplanır. */
+  onLinesChanged(): void {
+    this.transit.invalidate();
+    this.employment.markReach();
+    this.traffic.markDirty(true);
     this.dirty = true;
   }
 
@@ -321,6 +388,7 @@ export class Simulation {
     this.power.invalidate();
     this.water.invalidate();
     this.services.invalidateSurroundings();
+    this.services.invalidateReach();
     this.dirty = true;
   }
 
@@ -352,21 +420,28 @@ export class Simulation {
     this.emit("simUpdated", this.version);
   }
 
-  private countTiles(): { road: number; power: number; pipes: number } {
+  private countTiles(): NetworkTiles {
     const w = this.world;
     let road = 0;
     let power = 0;
     let pipes = 0;
+    let roadUpkeep = 0;
+    let bridgeUpkeep = 0;
     for (let i = 0; i < w.road.length; i++) {
-      if (w.road[i]) road++;
+      if (w.road[i]) {
+        road++;
+        roadUpkeep += roadTypeDef(w.road[i]).upkeepPerTile;
+        const bt = bridgeTypeOf(w.bridge[i]);
+        if (bt) bridgeUpkeep += BRIDGE_TYPES[bt].upkeepPerTile;
+      }
       if (w.power[i]) power++;
       if (w.pipes[i]) pipes++;
     }
-    return { road, power, pipes };
+    return { road, power, pipes, roadUpkeep, bridgeUpkeep };
   }
 
   private sortedHouseholds() {
-    return [...this.city.households.values()].sort((a, b) => a.id - b.id);
+    return this.city.householdsById();
   }
 
   private storageList(): Building[] {
@@ -424,6 +499,7 @@ export class Simulation {
     const shortage: number[] = [];
     const activated: number[] = [];
     const disabled: number[] = [];
+    let stopFlip = false;
     for (const b of all) {
       const p = city.profileOf(b);
       const s = city.sim(b.id);
@@ -446,7 +522,18 @@ export class Simulation {
         }
         if (before && before.active !== s.active) (s.active ? activated : disabled).push(b.id);
       }
+      if (s.active && !before?.active && p.jobsCapacity > 0) this.employment.markChanged();
+      // İlk çözümde (yeni yapı ya da kayıt yüklendikten sonra) önceki durum yoktur: o ana kadar
+      // "çalışmıyor" sayılan yapı çalışıyorsa bu da bir değişikliktir (ör. hat planları yenilenir).
+      if (before ? before.active !== s.active : s.active) {
+        this.traffic.markDirty(true);
+        if (p.stopRadius > 0) stopFlip = true;
+      }
       this.prev.set(b.id, { powered: s.powered, watered: s.watered, active: s.active });
+    }
+    if (stopFlip) {
+      this.transit.invalidate();
+      this.employment.markReach();
     }
     if (connected.length) this.emit("electricityConnected", { ids: connected });
     if (outage.length) this.emit("electricityOutage", { ids: outage });
@@ -500,6 +587,7 @@ export class Simulation {
       jobsFilled: emp.jobsFilled,
       openJobs: emp.openJobs,
       understaffed: emp.understaffed,
+      unreachable: emp.unreachable,
       happiness: this.happiness.city,
       happinessTarget: this.happiness.target,
       attraction: this.attraction.value,
@@ -538,10 +626,12 @@ export class Simulation {
       if (!home || city.profileOf(home).residentialCapacity <= 0) city.households.delete(h.id);
     }
     this.employment.sanitize();
+    this.transit.sanitize();
     city.rebuildCounters();
     for (const home of city.index().homes) this.population.enforceCapacity(home);
     for (const b of city.index().workplaces) this.employment.enforceCapacity(b);
     this.quiet = true;
+    this.traffic.markDirty(true);
     this.invalidateAll();
   }
 }

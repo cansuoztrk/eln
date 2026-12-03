@@ -96,8 +96,7 @@ export const ECONOMY = {
   revenuePerJob: { commerce: 600, office: 700, industry: 650 } as Record<string, number>,
   /** Kişi başına aylık alışveriş harcaması (₺): ticaretin müşteri havuzu (aynı adada). */
   spendingPerResident: 420,
-  /** Yol, elektrik hattı ve su borusunun kare başına aylık bakımı (₺). */
-  roadUpkeepPerTile: 8,
+  /** Elektrik hattı ve su borusunun kare başına aylık bakımı (₺). Yol ve köprü bakımı türe göredir (`catalog/transport.ts`). */
   powerLineUpkeepPerTile: 2,
   pipeUpkeepPerTile: 3,
   /** Bütçe uyarısı: para bu kadar aylık gider karşılayamıyorsa uyarılır. */
@@ -197,4 +196,172 @@ export const ATTRACTION = {
   workersPerResident: 0.4,
   /** Vergi teriminin en düşük katkısı. */
   taxFloor: 0.5,
+} as const;
+
+// ───────────── Aşama 3: ulaşım ─────────────
+// Yol, köprü, ulaşım biçimi ve hat aracı tanımları `catalog/transport.ts` içindedir.
+
+/** Saatlik yolculuk dağılımı: günün 24 saatine düşen pay (toplamı yüklenirken 1'e ölçeklenir). */
+export type HourProfile = readonly number[];
+
+export const TRANSPORT = {
+  /** Yürüme hızı (m/dk). */
+  walkMetersPerMinute: 80,
+  /** Kavşak gecikmesi (dk): üç ve dört kollu kavşak; yol türünün kavşak çarpanıyla ölçeklenir. */
+  junctionDelay3: 0.1,
+  junctionDelay4: 0.16,
+  /** Yayanın kavşakta karşıya geçmesi (dk). */
+  walkJunctionDelay: 0.05,
+  /** Bir işe gidiş en fazla bu kadar sürebilir (dk); daha uzaktaki iş kabul edilmez. */
+  maxCommuteMinutes: 60,
+  /**
+   * Kavşaksız uzun yollar en fazla bu kadar adımlık (kare) kesimlere bölünür: trafik hacmi ve
+   * tıkanıklık kesim başına hesaplandığından 1,2 km'den uzun yollar parça parça izlenir.
+   */
+  maxSectionTiles: 12,
+  /**
+   * Hizmet yarıçapı (kare) yol üzerinden bir süre sınırına çevrilir:
+   * sınır (dk) = yarıçap × 100 m × dolambaç ÷ referans hız. 18 karelik hastane ≈ 4,7 dk.
+   */
+  serviceDetour: 1.3,
+  serviceReferenceMetersPerMinute: 500,
+  /** Süre sınırının bu oranına kadar erişim tamdır, sınırda yarıya iner (yakın olan daha iyi). */
+  serviceFullShare: 0.6,
+  serviceEdgeWeight: 0.5,
+} as const;
+
+/** Günlük yolculuk üretimi: hepsi kentteki gerçek nüfus ve yapı kapasitelerinden hesaplanır. */
+export const TRIPS = {
+  /** Kişi başına günlük hastane ziyareti olasılığı; hastanenin günlük hasta kapasitesiyle sınırlanır. */
+  healthPerPerson: 0.012,
+  /** Kişi başına günlük alışveriş ve eğlence yolculuğu (gidiş). */
+  shoppingPerPerson: 0.3,
+  leisurePerPerson: 0.18,
+  /** Alışveriş/eğlence hedefi en fazla bu kadar uzakta olabilir (dk). */
+  shoppingMaxMinutes: 30,
+  leisureMaxMinutes: 45,
+  /** Çekim modeli: puan = günlük ziyaretçi kapasitesi × e^(−β × süre); en iyi K hedef paylaşır. */
+  gravityBeta: 0.08,
+  gravityTopK: 5,
+  /** Ticari araç: ticaret/ofis işi başına günlük servis aracı seferi; sanayi işi başına yük seferi. */
+  vansPerJob: 0.05,
+  trucksPerIndustryJob: 0.12,
+  /** Ticari araç hedefi en fazla bu kadar uzakta (dk) ve en iyi K hedef. */
+  freightMaxMinutes: 40,
+  freightTopK: 4,
+  /** Hizmet araçları: yapı başına günlük sefer (çöp kamyonu için ulaştığı konut başına). */
+  patrolsPerPolice: 8,
+  patrolsPerFire: 3,
+  ambulancePerPatient: 0.15,
+  wasteTripsPerHome: 0.02,
+  /** Okul ve hastane en fazla bu kadar uzakta olabilir (dk). */
+  schoolMaxMinutes: 45,
+  healthMaxMinutes: 60,
+  /** Konaklama yapıları: katalogdaki ziyaretçi sayısı orada kalan turisttir (alışveriş hedefi değildir). */
+  lodging: ["hotel"] as readonly string[],
+  /** Turist başına günlük gezi (alışveriş + eğlence) ve bunun alışverişe düşen payı. */
+  touristTrips: 1.5,
+  touristShoppingShare: 0.4,
+} as const;
+
+/** Ulaşım biçimi seçimi (logit, genelleştirilmiş maliyet dakika cinsinden). */
+export const MODE_CHOICE = {
+  /** Duyarlılık (1/dk): büyüdükçe en hızlı seçenek daha baskın olur. */
+  theta: 0.08,
+  /** Biçime özgü sabitler (fayda birimi). */
+  constants: { walk: 0, car: 0.4, taxi: -1.6, transit: -0.3 } as Record<"walk" | "car" | "taxi" | "transit", number>,
+  /** Hane türüne göre otomobil sahipliği: [aile, genç yetişkin, öğrenci, emekli]. */
+  carOwnership: [0.85, 0.6, 0.25, 0.55] as readonly number[],
+  /** Araç başına ortalama yolcu: işe gidiş, okul, diğer. */
+  occupancy: { commute: 1.15, school: 1.4, other: 1.5 },
+  taxiOccupancy: 1.3,
+  /** Park etme ve araca ulaşma (dk). */
+  parkingMinutes: 2,
+  /** Otomobil işletme gideri karşılığı (dk/km). */
+  carMinutesPerKm: 0.9,
+  /**
+   * Taksi: bekleme (dk) ve ücretin dakika karşılığı (açılış + km başı). Zaman değeriyle ₺'ye
+   * çevrildiğinde açılış ≈ 1,8 ₺, km ≈ 1,2 ₺: 3 km'lik yol otobüs biletinin ~5 katı.
+   */
+  taxiWaitMinutes: 5,
+  taxiFareMinutes: 12,
+  taxiMinutesPerKm: 8,
+  /** Bilet ücretinin dakika karşılığı: ücret (₺) ÷ bu değer. */
+  valueOfTimePerMinute: 0.15,
+  /** Toplu taşımada binme ve aktarma cezası (dk). */
+  boardingPenalty: 2,
+  transferPenalty: 5,
+  /** En uzun yürüme ve toplu taşıma yolculuğu (dk). */
+  maxWalkMinutes: 50,
+  maxTransitMinutes: 120,
+  /** Kapasitesi aşılan hatta bekleme artar: aşım oranı × bu değer kadar dakika. */
+  crowdingMinutes: 15,
+} as const;
+
+/** Trafik: BPR süre formülü ve yoğunluk düzeyleri. */
+export const TRAFFIC = {
+  /** t = t0 × (1 + α × (hacim/kapasite)^β) */
+  bprAlpha: 0.15,
+  bprBeta: 4,
+  /** Hacim/kapasite eşikleri: akıcı < 0,6 ≤ yoğun < 0,85 ≤ sıkışık < 1 ≤ tıkalı. */
+  levels: [0.6, 0.85, 1.0] as readonly number[],
+  /** Süre çarpanının üst sınırı (aşırı yükte bile yolculuk biter). */
+  maxFactor: 6,
+  /** Günlük tıkanıklık çarpanının dünkü değerle harmanlanması (0–1, yeni günün payı). */
+  smoothing: 0.5,
+  /** Rotalamada kullanılan çarpanın adımı: çarpan bu adıma yuvarlanır (küçük oynamalar rotaları değiştirmez). */
+  routingStep: 0.05,
+  /**
+   * Çok yollu yükleme (Dial): en kısa yoldan d dakika uzun bir yol e^(−θ·d) ağırlık alır;
+   * paralel yollar trafiği paylaşır.
+   */
+  dialTheta: 0.5,
+  /** Gösterilen trafik, değişiklik olunca en geç bu kadar saatte bir yenilenir (yol/hat değişince hemen). */
+  refreshHours: 3,
+  /** Geçmiş: saklanan gün sayısı. */
+  historyDays: 30,
+  /** Zirve saatleri (işe/okula gidiş-dönüş) ve gündüz saatleri (diğer yolculuklar). */
+  peakHours: [7, 8, 16, 17, 18] as readonly number[],
+  dayHours: [10, 11, 12, 13, 14, 15] as readonly number[],
+} as const;
+
+/**
+ * Saatlik yolculuk dağılımları (gidiş ve dönüş ayrı). Sıra: 00:00–01:00, 01:00–02:00, …
+ * Her dizi yüklenirken toplamı 1 olacak biçimde ölçeklenir.
+ */
+export const PROFILES: Record<"commuteOut" | "commuteBack" | "schoolOut" | "schoolBack" | "otherOut" | "otherBack" | "commercial" | "service", HourProfile> = {
+  commuteOut: [0, 0, 0, 0, 0.2, 1, 4, 10, 9, 4, 1.5, 1, 1, 1, 0.8, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.1, 0, 0],
+  commuteBack: [0.1, 0, 0, 0, 0, 0, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 1.2, 1.2, 1, 1.5, 4, 9, 8, 3, 1.4, 0.8, 0.4, 0.2],
+  schoolOut: [0, 0, 0, 0, 0, 0, 1, 8, 6, 1, 0.3, 0.2, 0.2, 0.2, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  schoolBack: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2, 0.4, 1, 3, 5, 4, 2, 1, 0.3, 0, 0, 0, 0, 0],
+  otherOut: [0, 0, 0, 0, 0, 0, 0.2, 0.5, 1, 2, 3, 3.5, 3.5, 3, 3, 3, 3, 3.5, 3.5, 3, 2, 1, 0.4, 0.1],
+  otherBack: [0.2, 0.1, 0, 0, 0, 0, 0, 0.2, 0.4, 0.8, 1.5, 2.5, 3, 3.2, 3, 3, 3, 3.2, 3.5, 3.5, 3.2, 2.5, 1.5, 0.6],
+  commercial: [0, 0, 0, 0, 0.2, 0.6, 1.5, 2.5, 3, 3, 3, 2.8, 2.5, 2.5, 2.5, 2.2, 2, 1.5, 0.8, 0.4, 0.2, 0.1, 0, 0],
+  service: [0.3, 0.2, 0.2, 0.2, 0.3, 0.6, 1, 1.5, 1.8, 1.8, 1.8, 1.6, 1.5, 1.5, 1.5, 1.5, 1.5, 1.4, 1.2, 1, 0.8, 0.6, 0.5, 0.4],
+};
+
+/** Toplu taşıma hatları (otobüs, feribot). */
+export const TRANSIT = {
+  /** Seçilebilen sefer aralıkları (dk). */
+  headways: [5, 10, 15, 20, 30, 45, 60] as readonly number[],
+  defaultHeadway: { bus: 10, ferry: 20 } as Record<"bus" | "ferry", number>,
+  /** Seferlerin başladığı ve bittiği saat (bu aralık dışında hat çalışmaz). */
+  serviceStartHour: 6,
+  serviceEndHour: 23,
+  /** Bilet ücreti (₺): varsayılan, en fazla ve adım. */
+  defaultFare: { bus: 1, ferry: 2 } as Record<"bus" | "ferry", number>,
+  maxFare: { bus: 5, ferry: 8 } as Record<"bus" | "ferry", number>,
+  fareStep: 0.25,
+  /** Bir hattaki en fazla durak ve en fazla hat sayısı. */
+  maxStops: 24,
+  maxLines: 40,
+  /**
+   * Durağın yürüme alanı: katalogdaki yarıçap (kare) yürüme süresine çevrilir:
+   * sınır (dk) = yarıçap × 100 m × dolambaç ÷ yürüme hızı. Otobüs durağı (6 kare) ≈ 9,8 dk.
+   */
+  stopWalkDetour: 1.3,
+  /** İki durak arasında aktarma için en uzun yürüme (dk). */
+  transferWalkMinutes: 6,
+  /** Feribotun geçebildiği en sığ su (kare ortalama yüksekliği); kıyı yapılarının ön cephe kuralıyla aynı. */
+  navigableDepth: -0.06,
 } as const;

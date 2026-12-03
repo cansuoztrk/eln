@@ -48,14 +48,17 @@ export interface Household {
 /** Konutun hizmetlere erişimi (0–1) ve çevre değerleri. */
 export interface HomeAccess {
   service: Record<ServiceType, number>;
+  /** Çalışan en yakın hizmet yapısına yol üzerinden süre (dk, serbest akış); ulaşan yoksa alan yok. */
+  serviceTime: Partial<Record<ServiceType, number>>;
   /** Çevre puanı (0–1). */
   environment: number;
   /** Kirlilik (0–1, çevreden düşülen). */
   pollution: number;
   /** Yeşil alan (ağaç) puanı (0–1). */
   green: number;
-  /** Yakında park/meydan/plaj var mı. */
+  /** Yol üzerinden ulaşılan çalışan bir park/meydan/plaj var mı. */
   park: boolean;
+  /** Konutun yola bağlı bir girişi var mı. */
   roadAccess: boolean;
 }
 
@@ -120,35 +123,78 @@ export interface MonthAccount {
   residentialTax: number;
   commercialTax: number;
   operating: number;
+  /** Aşama 3: hat bilet gelirleri (gün sonunda taşınan yolcudan). */
+  busFares: number;
+  ferryFares: number;
   maintenance: number;
   electricity: number;
   water: number;
   services: number;
+  /** Aşama 3: yol bakımı (yol türüne göre kare başına), köprü bakımı (köprü türüne göre). */
+  roadUpkeep: number;
+  bridgeUpkeep: number;
+  /** Aşama 3: hat işletmesi (araç başına günlük gider, gün sonunda). */
+  busOperating: number;
+  ferryOperating: number;
+  /** Aşama 3: otobüs durakları ve feribot terminallerinin bakımı. */
+  stationUpkeep: number;
+  /** Aşama 3: diğer ulaşım yapıları (istasyon, havalimanı) bakımı. */
+  transportInfra: number;
 }
 
 export function emptyAccount(): MonthAccount {
-  return { residentialTax: 0, commercialTax: 0, operating: 0, maintenance: 0, electricity: 0, water: 0, services: 0 };
+  return {
+    residentialTax: 0,
+    commercialTax: 0,
+    operating: 0,
+    busFares: 0,
+    ferryFares: 0,
+    maintenance: 0,
+    electricity: 0,
+    water: 0,
+    services: 0,
+    roadUpkeep: 0,
+    bridgeUpkeep: 0,
+    busOperating: 0,
+    ferryOperating: 0,
+    stationUpkeep: 0,
+    transportInfra: 0,
+  };
 }
 
-export const INCOME_KEYS = ["residentialTax", "commercialTax", "operating"] as const;
-export const EXPENSE_KEYS = ["maintenance", "electricity", "water", "services"] as const;
+export const INCOME_KEYS = ["residentialTax", "commercialTax", "operating", "busFares", "ferryFares"] as const;
+export const EXPENSE_KEYS = ["maintenance", "electricity", "water", "services", "roadUpkeep", "bridgeUpkeep", "busOperating", "ferryOperating", "stationUpkeep", "transportInfra"] as const;
+/** Saat saat değil, gün sonunda (o günün gerçekleşen yolcu ve seferlerinden) işlenen kalemler. */
+export const DAILY_KEYS = ["busFares", "ferryFares", "busOperating", "ferryOperating"] as const;
 
 export const ACCOUNT_LABELS: Record<keyof MonthAccount, string> = {
   residentialTax: "Konut vergisi",
   commercialTax: "Ticari vergi",
   operating: "İşletme geliri",
+  busFares: "Otobüs biletleri",
+  ferryFares: "Feribot biletleri",
   maintenance: "Bakım giderleri",
   electricity: "Elektrik üretimi",
   water: "Su üretimi",
   services: "Kamu hizmetleri",
+  roadUpkeep: "Yol bakımı",
+  bridgeUpkeep: "Köprü bakımı",
+  busOperating: "Otobüs işletmesi",
+  ferryOperating: "Feribot işletmesi",
+  stationUpkeep: "Durak ve terminal bakımı",
+  transportInfra: "Ulaşım altyapısı",
 };
 
 export function accountIncome(a: MonthAccount): number {
-  return a.residentialTax + a.commercialTax + a.operating;
+  let v = 0;
+  for (const k of INCOME_KEYS) v += a[k];
+  return v;
 }
 
 export function accountExpense(a: MonthAccount): number {
-  return a.maintenance + a.electricity + a.water + a.services;
+  let v = 0;
+  for (const k of EXPENSE_KEYS) v += a[k];
+  return v;
 }
 
 /** Kapanmış bir ayın raporu. */
@@ -260,6 +306,8 @@ export interface CityTotals {
   /** Çalışan yapılardaki boş iş. */
   openJobs: number;
   understaffed: number;
+  /** İşsiz olup yol ya da hatla hiçbir çalışan iş yerine ulaşamayan çalışanlar. */
+  unreachable: number;
   happiness: number | null;
   /** Hanelerin yöneldiği mutluluk (şu anki koşullar sürerse); eğilimi gösterir. */
   happinessTarget: number | null;

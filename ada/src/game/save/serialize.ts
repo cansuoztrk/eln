@@ -1,4 +1,5 @@
 import { BUILDINGS_BY_ID } from "../catalog/buildings";
+import { bridgeTypeOf, DEFAULT_ROAD_TYPE, isBridgeTypeId, isRoadTypeId } from "../catalog/transport";
 import { DIFFICULTIES } from "../economy/balance";
 import { Economy, type EconomyState } from "../economy/economy";
 import { Game, type CameraState, type GameMeta } from "../game";
@@ -11,9 +12,11 @@ export const SAVE_FORMAT = "ada-save";
  * Kayıt sürümü.
  * 1: Aşama 1 (harita, yapılar, yollar, bütçe, kamera).
  * 2: Aşama 2 — elektrik hattı ve su borusu katmanları, şehir simülasyonu (`sim`).
+ * 3: Aşama 3 — yol türleri (`road` artık 1–5), köprüler (`world.bridge`), hatlar, bilet
+ *    ücretleri, tıkanıklık çarpanları ve trafik geçmişi (`sim.transit`, `sim.traffic`).
  * Eski sürümler güvenli varsayılanlarla açılır; hiçbir kayıt sessizce silinmez.
  */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export interface SaveWorld {
   width: number;
@@ -27,6 +30,8 @@ export interface SaveWorld {
   /** Sürüm 2. */
   power?: Uint8Array;
   pipes?: Uint8Array;
+  /** Sürüm 3: köprüler (`World.bridge`). */
+  bridge?: Uint8Array;
   region: Uint8Array;
   regions: Region[];
   buildings: Building[];
@@ -67,6 +72,7 @@ export function serializeGame(game: Game, camera: CameraState | null): SaveGame 
       road: w.road.slice(),
       power: w.power.slice(),
       pipes: w.pipes.slice(),
+      bridge: w.bridge.slice(),
       region: w.region.slice(),
       regions: w.regions.map((r) => ({ ...r })),
       buildings: [...w.buildings.values()].map((b) => ({ ...b })),
@@ -96,9 +102,10 @@ function expectArray<T extends ArrayBufferView>(
 
 /**
  * Kaydı doğrular ve oyunu kurar. Bozuk ya da başka bir sürümden gelen kayıt oyunu
- * çökertmez; anlaşılır bir SaveError fırlatır.
+ * çökertmez; anlaşılır bir SaveError fırlatır. `fromVersion`: kaydın yapıldığı sürüm
+ * (arayüz, eski bir kayıt açılınca yeni kuralları bildirmek için kullanır).
  */
-export function deserializeGame(data: unknown): { game: Game; camera: CameraState | null } {
+export function deserializeGame(data: unknown): { game: Game; camera: CameraState | null; fromVersion: number } {
   if (!isObj(data) || data.format !== SAVE_FORMAT) throw new SaveError("Bu bir ADA kaydı değil.");
   if (!isNum(data.version) || data.version > SAVE_VERSION) {
     throw new SaveError("Bu kayıt oyunun daha yeni bir sürümüyle yapılmış.");
@@ -123,6 +130,8 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   // Sürüm 1 kayıtlarında hat ve boru yoktur: boş başlar.
   if (sw.power !== undefined) world.power.set(expectArray(sw.power, Uint8Array, tiles, "elektrik hattı"));
   if (sw.pipes !== undefined) world.pipes.set(expectArray(sw.pipes, Uint8Array, tiles, "su borusu"));
+  // Sürüm 3 öncesinde köprü yoktur.
+  if (sw.bridge !== undefined) world.bridge.set(expectArray(sw.bridge, Uint8Array, tiles, "köprü"));
   world.region.set(expectArray(sw.region, Uint8Array, tiles, "bölge"));
   for (let i = 0; i < world.heights.length; i++) {
     if (!Number.isFinite(world.heights[i])) throw new SaveError("Kayıt bozuk: geçersiz yükseklik.");
@@ -189,12 +198,20 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   }
   world.nextBuildingId = Math.max(isNum(sw.nextBuildingId) ? sw.nextBuildingId : 1, maxId + 1);
   world.buildSerial = Math.max(isNum(sw.buildSerial) ? sw.buildSerial : 0, maxSerial);
-  // Yapıların altındaki yollar, hatlar ve borular (eski/bozuk kayıt) temizlenir.
+  // Yapıların altındaki yollar, köprüler, hatlar ve borular (eski/bozuk kayıt) temizlenir.
   for (let i = 0; i < tiles; i++) {
     if (!occupied[i]) continue;
     world.road[i] = 0;
+    world.bridge[i] = 0;
     world.power[i] = 0;
     world.pipes[i] = 0;
+  }
+  // Yol türleri ve köprü kodları doğrulanır: bilinmeyen yol türü şehir yolu olur (sürüm 1–2'de
+  // her yol 1 = şehir yoludur), yolsuz ya da bilinmeyen türdeki köprü kaydı silinir.
+  for (let i = 0; i < tiles; i++) {
+    if (world.road[i] !== 0 && !isRoadTypeId(world.road[i])) world.road[i] = DEFAULT_ROAD_TYPE;
+    const code = world.bridge[i];
+    if (code !== 0 && (world.road[i] === 0 || !isBridgeTypeId(bridgeTypeOf(code)))) world.bridge[i] = 0;
   }
   world.rebuildDerived();
 
@@ -243,7 +260,7 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   const game = new Game(world, economy, gameMeta);
   // Sürüm 1'de `sim` yoktur: 01.01.2026, boş nüfus, varsayılan vergiler.
   simFromState(game.sim, data.version >= 2 ? data.sim : undefined);
-  return { game, camera };
+  return { game, camera, fromVersion: data.version };
 }
 
 // ───────────── Dosyaya aktarma (taşınabilir JSON) ─────────────
@@ -265,8 +282,8 @@ function fromBase64(text: string): Uint8Array {
 }
 
 const TYPED_KEYS = ["heights", "terrain", "treeCount", "treeKind", "road", "region"] as const;
-/** Sürüm 2 ile gelen katmanlar: eski dosyalarda yoktur. */
-const OPTIONAL_TYPED_KEYS = ["power", "pipes"] as const;
+/** Sürüm 2 (hat, boru) ve sürüm 3 (köprü) ile gelen katmanlar: eski dosyalarda yoktur. */
+const OPTIONAL_TYPED_KEYS = ["power", "pipes", "bridge"] as const;
 
 /** Kaydı tek bir JSON metnine çevirir (yedek almak ya da başka cihaza taşımak için). */
 export function exportSave(save: SaveGame): string {

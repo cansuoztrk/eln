@@ -108,6 +108,16 @@ export class CityState {
     return this.world.region[this.world.idx(b.x, b.z)];
   }
 
+  /**
+   * Bütün haneler kimlik sırasıyla. Kimlikler artarak verildiği ve kayıt kimlik sırasıyla
+   * yazıldığı için tablo zaten bu sıradadır; yalnızca denetlenir, gerekirse sıralanır.
+   */
+  householdsById(): Household[] {
+    const list = [...this.households.values()];
+    for (let i = 1; i < list.length; i++) if (list[i - 1].id > list[i].id) return list.sort((a, b) => a.id - b.id);
+    return list;
+  }
+
   householdsIn(homeId: number): Household[] {
     const ids = this.homeIndex.get(homeId);
     if (!ids) return [];

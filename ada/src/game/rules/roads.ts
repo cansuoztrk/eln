@@ -1,12 +1,17 @@
-import type { Rect } from "../core/math";
+import { DEFAULT_ROAD_TYPE, roadTypeDef, type RoadTypeId } from "../catalog/transport";
+import { rectUnion, type Rect } from "../core/math";
 import { BALANCE } from "../economy/balance";
 import type { World } from "../world/world";
+import { bridgeSpanAt, bridgeTileCost } from "./bridges";
 
 export interface RoadTilePlan {
   x: number;
   z: number;
   ok: boolean;
+  /** Bu karede zaten aynı türde yol (ya da köprü) var: dokunulmaz. */
   existing: boolean;
+  /** Bu karedeki yolun türü değişecek. */
+  change: boolean;
 }
 
 export interface RoadPlan {
@@ -14,7 +19,11 @@ export interface RoadPlan {
   ok: boolean;
   reason: string | null;
   unaffordable: boolean;
+  /** Kurulacak yol türü. */
+  type: RoadTypeId;
   newTiles: number;
+  /** Türü değişecek mevcut yol kareleri. */
+  changedTiles: number;
   treesCleared: number;
   cost: number;
 }
@@ -47,33 +56,59 @@ export function roadTileProblem(world: World, x: number, z: number): string | nu
   const i = world.idx(x, z);
   if (!world.regions[world.region[i]]?.unlocked) return "Bu ada henüz keşfedilmedi.";
   if (world.occupant[i]) return "Yol bir yapının içinden geçemez.";
-  if (world.tileMin(x, z) < 0.03) return "Yol suya kurulamaz.";
+  if (world.tileMin(x, z) < 0.03) return "Yol suya kurulamaz. Suyu geçmek için köprü kur.";
   if (world.tileSlope(x, z) > ROAD_MAX_SLOPE) return "Arazi yol için fazla dik.";
   return null;
 }
 
+/** Bir karedeki yolu başka türe çevirmenin bedeli: yalnızca yükseltme ücretlidir. */
+export function roadChangeCost(from: number, to: RoadTypeId): number {
+  return Math.max(0, roadTypeDef(to).costPerTile - roadTypeDef(from).costPerTile);
+}
+
+/**
+ * Yol planı. Boş karelere seçilen türde yol kurulur; güzergâhtaki başka türde yollar bu türe
+ * çevrilir (yükseltme farkı ödenir, küçültme ücretsizdir ve iade yapılmaz). Köprü karelerine
+ * dokunulmaz: köprünün yolu köprüyle birlikte kurulur ve kaldırılır.
+ */
 export function planRoad(
   world: World,
   path: { x: number; z: number }[],
   money: number,
   unlimited: boolean,
+  type: RoadTypeId = DEFAULT_ROAD_TYPE,
 ): RoadPlan {
   const tiles: RoadTilePlan[] = [];
   let reason: string | null = null;
   let newTiles = 0;
+  let changedTiles = 0;
   let trees = 0;
+  let upgrade = 0;
   const seen = new Set<number>();
+  const def = roadTypeDef(type);
   for (const p of path) {
     if (!world.inBounds(p.x, p.z)) {
       reason ??= "Harita sınırının dışında.";
-      tiles.push({ x: p.x, z: p.z, ok: false, existing: false });
+      tiles.push({ x: p.x, z: p.z, ok: false, existing: false, change: false });
       continue;
     }
     const i = world.idx(p.x, p.z);
     if (seen.has(i)) continue;
     seen.add(i);
-    if (world.road[i]) {
-      tiles.push({ x: p.x, z: p.z, ok: true, existing: true });
+    const current = world.road[i];
+    if (current) {
+      if (world.bridge[i] || current === type) {
+        tiles.push({ x: p.x, z: p.z, ok: true, existing: true, change: false });
+        continue;
+      }
+      if (!world.regions[world.region[i]]?.unlocked) {
+        reason ??= "Bu ada henüz keşfedilmedi.";
+        tiles.push({ x: p.x, z: p.z, ok: false, existing: false, change: true });
+        continue;
+      }
+      changedTiles++;
+      upgrade += roadChangeCost(current, type);
+      tiles.push({ x: p.x, z: p.z, ok: true, existing: false, change: true });
       continue;
     }
     const problem = roadTileProblem(world, p.x, p.z);
@@ -82,16 +117,16 @@ export function planRoad(
       newTiles++;
       trees += world.treeCount[i];
     }
-    tiles.push({ x: p.x, z: p.z, ok: !problem, existing: false });
+    tiles.push({ x: p.x, z: p.z, ok: !problem, existing: false, change: false });
   }
-  const cost = newTiles * BALANCE.roadPerTile + trees * BALANCE.treeClear;
+  const cost = newTiles * def.costPerTile + trees * BALANCE.treeClear + upgrade;
   let unaffordable = false;
-  if (!reason && newTiles === 0) reason = "Bu güzergâhta zaten yol var.";
+  if (!reason && newTiles === 0 && changedTiles === 0) reason = `Bu güzergâhta zaten ${def.name.toLocaleLowerCase("tr")} var.`;
   if (!reason && !unlimited && cost > money) {
     reason = "Bütçe yetersiz.";
     unaffordable = true;
   }
-  return { tiles, ok: reason === null, reason, unaffordable, newTiles, treesCleared: trees, cost };
+  return { tiles, ok: reason === null, reason, unaffordable, type, newTiles, changedTiles, treesCleared: trees, cost };
 }
 
 export function applyRoad(world: World, plan: RoadPlan): Rect | null {
@@ -99,32 +134,59 @@ export function applyRoad(world: World, plan: RoadPlan): Rect | null {
   for (const t of plan.tiles) {
     if (t.existing || !t.ok) continue;
     const i = world.idx(t.x, t.z);
-    world.road[i] = 1;
-    world.treeCount[i] = 0;
-    world.lockTileVertices(t.x, t.z, 1);
-    rect = rect
-      ? { x0: Math.min(rect.x0, t.x), z0: Math.min(rect.z0, t.z), x1: Math.max(rect.x1, t.x), z1: Math.max(rect.z1, t.z) }
-      : { x0: t.x, z0: t.z, x1: t.x, z1: t.z };
+    if (t.change) {
+      if (!world.road[i] || world.bridge[i]) continue;
+      world.road[i] = plan.type;
+    } else {
+      if (world.road[i]) continue;
+      world.road[i] = plan.type;
+      world.treeCount[i] = 0;
+      world.lockTileVertices(t.x, t.z, 1);
+    }
+    rect = rectUnion(rect, { x0: t.x, z0: t.z, x1: t.x, z1: t.z });
   }
   return rect;
 }
 
 export interface RoadRemovalPlan {
   tiles: { x: number; z: number }[];
+  /** Bunlardan kaçı köprü karesi (köprünün tamamı birlikte kaldırılır). */
+  bridgeTiles: number;
   refund: number;
 }
 
+/**
+ * Kaldırma planı. Güzergâh bir köprüye değerse köprünün bütün açıklığı kaldırılır: yarım
+ * köprü bırakılmaz.
+ */
 export function planRoadRemoval(world: World, path: { x: number; z: number }[]): RoadRemovalPlan {
   const tiles: { x: number; z: number }[] = [];
   const seen = new Set<number>();
+  let bridgeTiles = 0;
+  let value = 0;
+  const add = (x: number, z: number) => {
+    const i = world.idx(x, z);
+    if (seen.has(i)) return;
+    seen.add(i);
+    tiles.push({ x, z });
+    value += roadTypeDef(world.road[i]).costPerTile;
+    if (world.bridge[i]) {
+      bridgeTiles++;
+      value += bridgeTileCost(world.bridge[i]);
+    }
+  };
   for (const p of path) {
     if (!world.inBounds(p.x, p.z)) continue;
     const i = world.idx(p.x, p.z);
     if (seen.has(i) || !world.road[i] || !world.regions[world.region[i]]?.unlocked) continue;
-    seen.add(i);
-    tiles.push(p);
+    if (world.bridge[i]) {
+      const span = bridgeSpanAt(world, p.x, p.z);
+      if (span) for (const t of span.tiles) add(t % world.width, Math.floor(t / world.width));
+      continue;
+    }
+    add(p.x, p.z);
   }
-  return { tiles, refund: Math.round(tiles.length * BALANCE.roadPerTile * BALANCE.roadRefund) };
+  return { tiles, bridgeTiles, refund: Math.round(value * BALANCE.roadRefund) };
 }
 
 export function applyRoadRemoval(world: World, plan: RoadRemovalPlan): Rect | null {
@@ -133,10 +195,9 @@ export function applyRoadRemoval(world: World, plan: RoadRemovalPlan): Rect | nu
     const i = world.idx(t.x, t.z);
     if (!world.road[i]) continue;
     world.road[i] = 0;
+    world.bridge[i] = 0;
     world.lockTileVertices(t.x, t.z, -1);
-    rect = rect
-      ? { x0: Math.min(rect.x0, t.x), z0: Math.min(rect.z0, t.z), x1: Math.max(rect.x1, t.x), z1: Math.max(rect.z1, t.z) }
-      : { x0: t.x, z0: t.z, x1: t.x, z1: t.z };
+    rect = rectUnion(rect, { x0: t.x, z0: t.z, x1: t.x, z1: t.z });
   }
   return rect;
 }
