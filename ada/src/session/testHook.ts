@@ -46,6 +46,15 @@ export interface AdaTestHook {
    */
   findBridge(bridgeType: number, minWater?: number): { ax: number; az: number; bx: number; bz: number; span: number } | null;
   state(): Record<string, unknown> | null;
+  /**
+   * Ulaşım (simülasyondan): hatlar ve çözümleri, son günün yolcuları, o saatin yolculuk ve trafik
+   * özeti, hizmet yapılarının yol üzerinden ulaştığı konutlar, trafik geçmişinin uzunluğu.
+   */
+  transport(): Record<string, unknown> | null;
+  /** Görsel araçlar: türlere göre sayı, otobüs ve feribot konumları (çizim yoksa null). */
+  vehicles(): Record<string, unknown> | null;
+  /** Ekrandaki gece payı (0 gündüz, 1 gece; yalnızca görünüm). */
+  night(): number;
 }
 
 export interface Placement {
@@ -193,6 +202,55 @@ export function installTestHook(session: GameSession): void {
         roadTypes: g.world.road.reduce((acc, v) => (v ? { ...acc, [v]: (acc[v] ?? 0) + 1 } : acc), {} as Record<number, number>),
         bridgeTiles: g.world.bridge.reduce((n, v) => n + (v ? 1 : 0), 0),
       };
+    },
+    transport() {
+      const g = session.game;
+      if (!g) return null;
+      const sim = g.sim;
+      const hour = Math.floor(sim.time.minutes / 60) % 24;
+      const o = sim.traffic.overview(hour);
+      const lines = sim.transit.lines.map((l) => {
+        const p = sim.transit.planOf(l.id);
+        const d = sim.transit.lastDay.get(l.id);
+        return {
+          id: l.id,
+          mode: l.mode,
+          stops: l.stops.length,
+          ok: !!p?.ok,
+          vehicles: p?.vehicles ?? 0,
+          cycle: p?.cycle ?? 0,
+          problems: p?.problems ?? [],
+          lastDay: d ? { riders: d.riders, carried: d.carried, revenue: d.revenue, cost: d.cost } : null,
+        };
+      });
+      const services: { id: number; defId: string; homes: number }[] = [];
+      for (const b of g.world.buildings.values()) {
+        if (!sim.city.profileOf(b).serviceType) continue;
+        services.push({ id: b.id, defId: b.defId, homes: sim.services.reachOf(b.id)?.homes.length ?? 0 });
+      }
+      const last = sim.traffic.history[sim.traffic.history.length - 1] ?? null;
+      return {
+        hour,
+        lines,
+        trips: o.trips,
+        byMode: o.byMode,
+        avgMinutes: o.avgMinutes,
+        vehicleTrips: o.vehicleTrips,
+        flow: o.current.flow,
+        vehicleKm: o.current.vehicleKm,
+        congested: o.current.congested,
+        unreachable: o.unreachable,
+        commuteTrips: o.summary.byPurpose[0] * 2,
+        services,
+        history: sim.traffic.history.length,
+        lastDay: last,
+      };
+    },
+    vehicles() {
+      return (session.engine?.vehicleStats() as Record<string, unknown> | null | undefined) ?? null;
+    },
+    night() {
+      return session.engine?.nightAmount ?? 0;
     },
   };
 }

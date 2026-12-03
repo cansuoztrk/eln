@@ -20,6 +20,14 @@ const CATS = ROAD_CATEGORIES.length;
 const OUT_PROFILE: readonly (keyof typeof PROFILES)[] = ["commuteOut", "schoolOut", "otherOut", "commercial", "service"];
 const BACK_PROFILE: readonly (keyof typeof PROFILES)[] = ["commuteBack", "schoolBack", "otherBack", "commercial", "service"];
 
+/**
+ * Bir yol kategorisinin bu saatteki gidiş (köke doğru) ve dönüş payı: günlük aracın o saate
+ * düşen kesri. Saatlik hacimle aynı paylar; görsel araçlar akımları bununla saate böler.
+ */
+export function categoryShares(cat: number, hour: number): [number, number] {
+  return [profileShares(OUT_PROFILE[cat])[hour], profileShares(BACK_PROFILE[cat])[hour]];
+}
+
 /** Kişi yolculuğu amaçları. */
 export const PURPOSES = ["commute", "school", "health", "shopping", "leisure", "tourism"] as const;
 export const PURPOSE_NAMES: Record<(typeof PURPOSES)[number], string> = {
@@ -332,6 +340,23 @@ export class TrafficSystem {
     const stale = !this.display || this.display.graphVersion !== this.net.version;
     if (stale || (this.dirty && (this.urgent || this.sinceRefresh >= TRAFFIC.refreshHours))) this.refresh();
     this.hourCache = this.hourState(this.assignment(), hour);
+    return this.hourCache;
+  }
+
+  /**
+   * Gösterilen atama, yeniden hesaplatmadan: yol ağı değiştiyse ve atama henüz yenilenmediyse
+   * null. Çizim döngüsü bunu kullanır (hesabı simülasyonun saat adımına bırakır).
+   */
+  peek(): Assignment | null {
+    const a = this.display;
+    return a && a.graphVersion === this.net.version && a.sections === this.net.graph.sectionCount ? a : null;
+  }
+
+  /** Saatin yol durumu, atamayı yeniden hesaplatmadan (çizim); atama eskimişse null. */
+  peekHour(hour: number): HourState | null {
+    const a = this.peek();
+    if (!a) return null;
+    if (!this.hourCache || this.hourCache.hour !== hour || this.hourCache.flow.length !== a.sections * 2) this.hourCache = this.hourState(a, hour);
     return this.hourCache;
   }
 

@@ -79,6 +79,24 @@ export const SKY = {
   sun: "#fff0d6",
 };
 
+/** Gece (ay ışığı) renkleri: gün ışığı eğrisi gündüzle bunlar arasında karışır. */
+export const SKY_NIGHT = {
+  background: "#06182a",
+  hemiSky: "#7d93c9",
+  hemiGround: "#2a2b3b",
+  sun: "#b4c6ff",
+};
+
+/** Şafak ve gün batımının sıcak tonları (gün ışığı eğrisinin alacakaranlık payıyla). */
+export const SKY_TWILIGHT = {
+  background: "#2d2f57",
+  hemiSky: "#ffc9a3",
+  sun: "#ffa05c",
+};
+
+/** Işık şiddetleri: gündüz ve gece (gece sahne okunur kalır, pencereler ve farlar yanar). */
+export const LIGHT = { hemiDay: 1.55, sunDay: 2.2, hemiNight: 0.6, sunNight: 0.48 };
+
 export const WATER = {
   deep: "#0b3f66",
   mid: "#15699a",

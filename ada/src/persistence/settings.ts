@@ -8,6 +8,8 @@ export interface Settings {
   reducedMotion: boolean;
   /** Oyun saatine göre gün ışığı, gece ve araç farları (yalnızca görünüm). */
   dayNight: boolean;
+  /** Yollarda araçlar, otobüsler ve feribotlar (yalnızca görünüm; simülasyon her durumda çalışır). */
+  vehicles: boolean;
   /** Otomatik kayıt aralığı (dakika); 0 = kapalı. */
   autosaveMinutes: 0 | 1 | 2 | 5 | 10;
   /** Yerleştirirken imlecin çevresinde kare ızgarası. */
@@ -42,6 +44,7 @@ export function defaultSettings(): Settings {
     resolution: "auto",
     reducedMotion: media("(prefers-reduced-motion: reduce)"),
     dayNight: true,
+    vehicles: true,
     autosaveMinutes: 2,
     showGrid: true,
     autoRotate: true,
@@ -74,6 +77,7 @@ export function loadSettings(): Settings {
     resolution: pick(r.resolution, ["auto", "low", "high"] as const, d.resolution),
     reducedMotion: typeof r.reducedMotion === "boolean" ? r.reducedMotion : d.reducedMotion,
     dayNight: typeof r.dayNight === "boolean" ? r.dayNight : d.dayNight,
+    vehicles: typeof r.vehicles === "boolean" ? r.vehicles : d.vehicles,
     autosaveMinutes: pick(r.autosaveMinutes, AUTOSAVE_CHOICES, d.autosaveMinutes),
     showGrid: typeof r.showGrid === "boolean" ? r.showGrid : d.showGrid,
     autoRotate: typeof r.autoRotate === "boolean" ? r.autoRotate : d.autoRotate,

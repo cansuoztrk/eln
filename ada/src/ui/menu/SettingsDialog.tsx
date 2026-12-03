@@ -26,10 +26,10 @@ function Segmented<T extends string | number>({
   );
 }
 
-function Toggle({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+function Toggle({ checked, onChange, children, testId }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; testId?: string }) {
   return (
     <label className="toggle">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
       <span className="toggle-track" aria-hidden="true" />
       <span>{children}</span>
     </label>
@@ -95,6 +95,9 @@ export function SettingsDialog() {
           </Toggle>
           <Toggle checked={s.dayNight} onChange={(v) => set({ dayNight: v })}>
             Gece ve gündüz (ışık oyun saatine göre değişir; gece pencereler ve araç farları yanar)
+          </Toggle>
+          <Toggle checked={s.vehicles} onChange={(v) => set({ vehicles: v })} testId="setting-vehicles">
+            Araçlar (yollarda trafik, otobüsler ve feribotlar; kapatmak yavaş cihazlarda akıcılığı artırır, simülasyonu değiştirmez)
           </Toggle>
         </section>
 

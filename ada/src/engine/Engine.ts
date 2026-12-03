@@ -12,7 +12,9 @@ import type { InfoLayerData } from "../game/sim/overlays";
 import { NetworkLayer } from "./networks/NetworkLayer";
 import { GhostBuilding, type GhostState } from "./overlays/GhostBuilding";
 import { TileOverlay, type OverlayTile } from "./overlays/TileOverlay";
-import { SKY } from "./palette";
+import { TIME } from "../game/sim/balance";
+import { daylight } from "./daylight";
+import { LIGHT, SKY, SKY_NIGHT, SKY_TWILIGHT } from "./palette";
 import { BridgeLayer } from "./roads/BridgeLayer";
 import { DeckHeights } from "./roads/deck";
 import { RoadLayer } from "./roads/RoadLayer";
@@ -20,6 +22,7 @@ import { createSharedUniforms, type SharedUniforms } from "./shared";
 import { TerrainLayer } from "./terrain/TerrainLayer";
 import { WorldTextures } from "./textures";
 import { TreeLayer } from "./trees/TreeLayer";
+import { VehicleLayer, type ViewRect } from "./vehicles/VehicleLayer";
 import { WaterLayer } from "./water/WaterLayer";
 
 export type ShadowQuality = "off" | "low" | "high";
@@ -31,6 +34,8 @@ export interface EngineSettings {
   reducedMotion: boolean;
   /** Oyun saatine göre gün ışığı ve gece. Kapalıyken hep öğle ışığı. */
   dayNight: boolean;
+  /** Yollarda araçlar, otobüsler ve feribotlar. Kapalıyken araç katmanı hiç çalışmaz. */
+  vehicles: boolean;
 }
 
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
@@ -38,6 +43,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   resolution: "auto",
   reducedMotion: false,
   dayNight: true,
+  vehicles: true,
 };
 
 export interface PickResult {
@@ -55,6 +61,8 @@ interface Layers {
   deck: DeckHeights;
   roads: RoadLayer;
   bridges: BridgeLayer;
+  /** Görsel araçlar: yol araçları, otobüsler, feribotlar. */
+  vehicles: VehicleLayer;
   buildings: BuildingLayer;
   ghost: GhostBuilding;
   tiles: TileOverlay;
@@ -71,6 +79,11 @@ interface Layers {
 const INFO_BLD_WIDTH = 256;
 
 const SUN_DIR = new THREE.Vector3(-0.55, 1.05, 0.62).normalize();
+
+const C = (hex: string) => new THREE.Color(hex);
+const DAY_COL = { bg: C(SKY.background), sky: C(SKY.hemiSky), ground: C(SKY.hemiGround), sun: C(SKY.sun) };
+const NIGHT_COL = { bg: C(SKY_NIGHT.background), sky: C(SKY_NIGHT.hemiSky), ground: C(SKY_NIGHT.hemiGround), sun: C(SKY_NIGHT.sun) };
+const DUSK_COL = { bg: C(SKY_TWILIGHT.background), sky: C(SKY_TWILIGHT.hemiSky), sun: C(SKY_TWILIGHT.sun) };
 
 /**
  * Çizim motoru: sahne, ışıklar, kamera ve katmanlar. Oyun durumunu yalnızca okur;
@@ -99,6 +112,14 @@ export class Engine {
   private disposed = false;
   private infoTarget = 0;
   private infoBld: THREE.DataTexture | null = null;
+  private readonly tmpGround = new THREE.Vector3();
+  /** Ana menü arka planı (her zaman gündüz). */
+  private menu = false;
+  /** Gün ışığı: yumuşatılmış gece payı ve alacakaranlık; son uygulanan değerler. */
+  private night = 0;
+  private twilight = 0;
+  private litNight = -1;
+  private litTwilight = -1;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -147,6 +168,7 @@ export class Engine {
       this.sun.shadow.map = null;
     }
     this.camera.reducedMotion = s.reducedMotion;
+    if (!s.vehicles) this.layers?.vehicles.clear();
     this.resize();
     this.shadowDirty = true;
   }
@@ -200,6 +222,7 @@ export class Engine {
       deck,
       roads: new RoadLayer(world, this.shared, deck),
       bridges: new BridgeLayer(world, this.shared, deck),
+      vehicles: new VehicleLayer(world, this.shared, deck),
       buildings: new BuildingLayer(world, this.shared),
       ghost: new GhostBuilding(world, this.shared),
       tiles: new TileOverlay(world, 5, deck),
@@ -216,6 +239,7 @@ export class Engine {
       layers.trees.group,
       layers.roads.group,
       layers.bridges.group,
+      layers.vehicles.group,
       layers.buildings.group,
       layers.ghost.mesh,
       layers.tiles.mesh,
@@ -234,6 +258,7 @@ export class Engine {
       this.camera.setState({ x: start?.cx ?? world.width / 2, z: start?.cz ?? world.height / 2, viewSize: 34, azimuth: Math.PI / 4 });
     }
     this.camera.orbitSpeed = opts.menu ? 0.05 : 0;
+    this.menu = !!opts.menu;
 
     const ev = game.events;
     this.unsubs.push(
@@ -306,6 +331,7 @@ export class Engine {
         L.trees.group,
         L.roads.group,
         L.bridges.group,
+        L.vehicles.group,
         L.buildings.group,
         L.ghost.mesh,
         L.tiles.mesh,
@@ -319,6 +345,7 @@ export class Engine {
       L.trees.dispose();
       L.roads.dispose();
       L.bridges.dispose();
+      L.vehicles.dispose();
       L.buildings.dispose();
       L.ghost.dispose();
       L.tiles.dispose();
@@ -339,6 +366,43 @@ export class Engine {
 
   setMenuMode(menu: boolean): void {
     this.camera.orbitSpeed = menu ? 0.05 : 0;
+    this.menu = menu;
+  }
+
+  /**
+   * Gün ışığı (yalnızca görünüm): oyun saatine göre ışıkların rengi ve şiddeti, gökyüzü ve
+   * gece payı (`uNight`: pencereler, farlar). Ayar kapalıyken ya da menüde hep gündüz. Bilgi
+   * katmanı açıkken gece etkisi azalır, katman renkleri okunur kalır.
+   */
+  private updateDaylight(dt: number): void {
+    let target = { night: 0, twilight: 0 };
+    const g = this.game;
+    if (g && !this.menu && this.settings.dayNight) {
+      const t = g.sim.time;
+      target = daylight(((t.minutes + t.stepFraction * TIME.stepMinutes) / 60) % 24);
+    }
+    const k = this.settings.reducedMotion ? 1 : Math.min(1, dt * 1.5);
+    this.night += (target.night - this.night) * k;
+    this.twilight += (target.twilight - this.twilight) * k;
+    const info = this.shared.uInfoOn.value;
+    const n = this.night * (1 - 0.7 * info);
+    const tw = this.twilight * (1 - info) * Math.min(1, this.night * 2.5 + 0.15);
+    if (Math.abs(n - this.litNight) < 5e-4 && Math.abs(tw - this.litTwilight) < 5e-4) return;
+    this.litNight = n;
+    this.litTwilight = tw;
+    this.shared.uNight.value = n;
+    const bg = this.scene.background as THREE.Color;
+    bg.lerpColors(DAY_COL.bg, NIGHT_COL.bg, n).lerp(DUSK_COL.bg, 0.35 * tw);
+    this.hemi.color.lerpColors(DAY_COL.sky, NIGHT_COL.sky, n).lerp(DUSK_COL.sky, 0.45 * tw);
+    this.hemi.groundColor.lerpColors(DAY_COL.ground, NIGHT_COL.ground, n);
+    this.sun.color.lerpColors(DAY_COL.sun, NIGHT_COL.sun, n).lerp(DUSK_COL.sun, 0.6 * tw);
+    this.hemi.intensity = LIGHT.hemiDay + (LIGHT.hemiNight - LIGHT.hemiDay) * n;
+    this.sun.intensity = (LIGHT.sunDay + (LIGHT.sunNight - LIGHT.sunDay) * n) * (1 - 0.2 * tw);
+  }
+
+  /** Görünen gece payı (0–1; testler ve araç farları için). */
+  get nightAmount(): number {
+    return this.shared.uNight.value;
   }
 
   // ───────────── Döngü ─────────────
@@ -357,9 +421,14 @@ export class Engine {
       info.value += (this.infoTarget - info.value) * k;
       if (Math.abs(info.value - this.infoTarget) < 0.01) info.value = this.infoTarget;
     }
+    this.updateDaylight(dt);
     this.camera.update(dt);
     for (const f of this.frameListeners) f(dt);
     const L = this.layers;
+    if (L && this.game && !this.menu && this.settings.vehicles) {
+      const small = Math.min(this.camera.viewportWidth, this.camera.viewportHeight) < 600;
+      L.vehicles.update(this.game, dt, this.viewRect(), this.camera.viewSize, this.time, this.shared.uNight.value, small ? 280 : 700);
+    }
     if (L) {
       if (L.buildings.flush()) this.shadowDirty = true;
       if (L.networks.flush()) this.shadowDirty = true;
@@ -376,6 +445,38 @@ export class Engine {
     this.shadowDirty = false;
     this.renderer.render(this.scene, this.camera.camera);
   };
+
+  /** Ekranın köşelerinin zemin düzlemine izdüşümünden görünen alan (kare). */
+  private viewRect(): ViewRect {
+    const w = this.camera.viewportWidth;
+    const h = this.camera.viewportHeight;
+    let x0 = Infinity;
+    let z0 = Infinity;
+    let x1 = -Infinity;
+    let z1 = -Infinity;
+    const p = this.tmpGround;
+    for (const [px, py] of [
+      [0, 0],
+      [w, 0],
+      [0, h],
+      [w, h],
+    ]) {
+      for (const y of [0, MAX_HEIGHT * 0.6]) {
+        if (!this.camera.groundAt(px, py, y, p)) continue;
+        x0 = Math.min(x0, p.x);
+        z0 = Math.min(z0, p.z);
+        x1 = Math.max(x1, p.x);
+        z1 = Math.max(z1, p.z);
+      }
+    }
+    if (!Number.isFinite(x0)) return { x0: 0, z0: 0, x1: 1e9, z1: 1e9 };
+    return { x0, z0, x1, z1 };
+  }
+
+  /** Görsel araçların durumu (test kancası ve ölçüm). */
+  vehicleStats(): ReturnType<VehicleLayer["stats"]> | null {
+    return this.layers?.vehicles.stats() ?? null;
+  }
 
   /** Gölge kamerasını görünen alana oturtur; titremeyi önlemek için doku hücresine hizalar. */
   private fitShadow(): void {

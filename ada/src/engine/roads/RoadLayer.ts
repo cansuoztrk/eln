@@ -4,6 +4,7 @@ import { LINK_DX, LINK_DZ, type World } from "../../game/world/world";
 import { patchShared, type SharedUniforms } from "../shared";
 import { CHUNK } from "../terrain/TerrainLayer";
 import type { DeckHeights } from "./deck";
+import { ROAD_PROFILE_GLSL } from "./profile";
 
 export const ROAD_LIFT = 0.012;
 
@@ -32,24 +33,7 @@ varying vec2 vRoadUv;
 varying float vMask;
 varying float vType;
 varying float vNbr;
-float adaHalfW(int t) {
-  if (t == 2) return 0.27;
-  if (t == 3) return 0.40;
-  if (t == 4) return 0.45;
-  if (t == 5) return 0.46;
-  return 0.35;
-}
-float adaMedian(int t) {
-  if (t == 3) return 0.03;
-  if (t == 4) return 0.07;
-  if (t == 5) return 0.03;
-  return 0.0;
-}
-float adaLanes(int t) {
-  if (t == 3) return 2.0;
-  if (t == 4 || t == 5) return 3.0;
-  return 1.0;
-}
+${ROAD_PROFILE_GLSL}
 float adaLine(float x, float w, float aa) {
   return 1.0 - smoothstep(w, w + aa, abs(x));
 }

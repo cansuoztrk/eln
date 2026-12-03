@@ -2,51 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LINE_VEHICLES } from "../src/game/catalog/transport";
 import type { Game } from "../src/game/game";
 import { TRANSIT } from "../src/game/sim/balance";
-import type { Building } from "../src/game/world/world";
-import { channel, flatGame, households, line, place, road, sortedHouseholds, utilities } from "./helpers";
-
-/**
- * Boğaz: x 28–35 deniz, kıyılar alçak. Batı adasında beş apartman (yol x = 25) ve batı iskelesi (26,20);
- * doğu adasında beş ofis, bir itfaiye (yol x = 38) ve doğu iskelesi (36,20). Adalar arasında
- * köprü yok. `island`: boğazın ortasında (x 30–33, z 16–25) bir adacık.
- */
-function strait(opts: { island?: boolean } = {}): { g: Game; homes: Building[]; offices: Building[]; west: Building; east: Building; fire: Building } {
-  const g = flatGame({ size: 64, money: 100_000_000, unlimited: true });
-  const w = g.world;
-  // Alçak kıyılar (köşe x 24–39): yolun kilitlediği köşeyle deniz dibi arasındaki fark iskelenin
-  // düzleştirme sınırında (1,2) kalır.
-  for (let j = 0; j <= w.height; j++) for (let i = 24; i <= 39; i++) w.heights[w.vidx(i, j)] = 0.15;
-  channel(g, 28, 36);
-  if (opts.island) {
-    for (let j = 16; j <= 26; j++) for (let i = 30; i <= 34; i++) w.heights[w.vidx(i, j)] = 1;
-  }
-  // Batı adası
-  utilities(g, 2, 2);
-  road(g, 25, 10, 25, 30);
-  for (const kind of ["power", "water"] as const) {
-    line(g, kind, 2, 5, 22, 5);
-    line(g, kind, 22, 5, 22, 27);
-    line(g, kind, 22, 20, 25, 20);
-  }
-  const homes = [12, 14, 16, 24, 26].map((z) => place(g, "apartment", 23, z, 1));
-  const west = place(g, "ferry_terminal", 26, 20, 1);
-  // Doğu adası
-  utilities(g, 44, 2);
-  road(g, 38, 10, 38, 30);
-  for (const kind of ["power", "water"] as const) {
-    line(g, kind, 41, 5, 45, 5);
-    line(g, kind, 41, 5, 41, 27);
-    line(g, kind, 38, 20, 41, 20);
-  }
-  const offices = [12, 14, 16, 24, 26].map((z) => place(g, "office", 39, z, 3));
-  const fire = place(g, "fire_station", 39, 18, 3);
-  const east = place(g, "ferry_terminal", 36, 20, 3);
-  g.sim.refresh();
-  for (const b of [...homes, ...offices, west, east, fire]) expect(g.sim.city.sims.get(b.id)!.active, b.defId).toBe(true);
-  for (const h of homes) households(g, h, 10, { size: 2, workers: 2, kind: 1 });
-  g.sim.employment.assign(sortedHouseholds(g));
-  return { g, homes, offices, west, east, fire };
-}
+import { channel, ferryStrait as strait, flatGame, line, place, road, sortedHouseholds, utilities } from "./helpers";
 
 function employedAt(g: Game, ids: Set<number>): number {
   let n = 0;
