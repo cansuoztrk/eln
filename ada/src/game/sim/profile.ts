@@ -66,7 +66,7 @@ export interface BuildingProfile {
   students: number;
   /** Aşama 3: hastanenin günlük hasta kapasitesi (hastane yolculukları). */
   patients: number;
-  /** Aşama 3: toplu taşıma durağının yürüme alanı yarıçapı (kare); durak değilse 0. */
+  /** Aşama 3: toplu taşıma durağının (Aşama 4: istasyon girişinin de) yürüme alanı yarıçapı (kare); durak değilse 0. */
   stopRadius: number;
   /** Aşama 4: raylı istasyon, depo ya da metro girişi mi (çalışma durumu değişince hat planları yenilenir). */
   railFacility: boolean;
@@ -160,7 +160,7 @@ export function buildingProfile(def: BuildingDef, level = 1): BuildingProfile {
     visitors: Math.max(0, s.visitors ?? 0),
     students: Math.max(0, s.students ?? 0),
     patients: Math.max(0, s.patients ?? 0),
-    stopRadius: STOP_BUILDINGS.has(def.id) ? Math.max(0, s.serviceRadius ?? 0) : 0,
+    stopRadius: STOP_BUILDINGS.has(def.id) || def.entrance ? Math.max(0, s.serviceRadius ?? 0) : 0,
     railFacility: Boolean(def.station || def.depot || def.entrance),
     upgradeEffects: def.upgrades.slice(Math.max(0, level - 1)),
   };

@@ -301,8 +301,6 @@ export interface RailVehicleDef {
   dailyCost: number;
   /** Elektrik gideri: araç-km başına ₺ (yalnızca elektrikli araçlar). */
   energyPerKm: number;
-  /** Bir aracın çektiği elektrik (kW, sefer sırasında). */
-  powerKw: number;
   /** Bir depo yerinin kaç araç kapladığı. */
   depotSlots: number;
 }
@@ -323,7 +321,6 @@ export const RAIL_VEHICLES: Readonly<Record<RailModeId, RailVehicleDef>> = {
     price: 60_000,
     dailyCost: 150,
     energyPerKm: 0.25,
-    powerKw: 25,
     depotSlots: 1,
   },
   metro: {
@@ -341,7 +338,6 @@ export const RAIL_VEHICLES: Readonly<Record<RailModeId, RailVehicleDef>> = {
     price: 240_000,
     dailyCost: 420,
     energyPerKm: 0.6,
-    powerKw: 80,
     depotSlots: 1,
   },
   rail: {
@@ -359,7 +355,6 @@ export const RAIL_VEHICLES: Readonly<Record<RailModeId, RailVehicleDef>> = {
     price: 320_000,
     dailyCost: 600,
     energyPerKm: 0.8,
-    powerKw: 110,
     depotSlots: 1,
   },
   highSpeedRail: {
@@ -377,7 +372,6 @@ export const RAIL_VEHICLES: Readonly<Record<RailModeId, RailVehicleDef>> = {
     price: 900_000,
     dailyCost: 2_200,
     energyPerKm: 2.0,
-    powerKw: 300,
     depotSlots: 2,
   },
 };

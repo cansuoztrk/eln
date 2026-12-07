@@ -1,6 +1,7 @@
 import { Engine } from "../engine/Engine";
 import { getBuildingDef, type CategoryId, type ServiceType } from "../game/catalog/buildings";
-import { VISIBLE_CATEGORIES } from "../game/catalog/availability";
+import { isTrackAvailable, VISIBLE_CATEGORIES } from "../game/catalog/availability";
+import { trackTypeDef, type TrackTypeId } from "../game/catalog/rail";
 import type { BridgeTypeId, LineModeId, RoadTypeId } from "../game/catalog/transport";
 import { LINE_COLORS, type LinePlan } from "../game/transport/lines";
 import { addDraftStop, addDraftWaypoint, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
@@ -34,6 +35,7 @@ import {
   type StatsTab,
   type TerrainOptions,
   type ToolId,
+  type UIState,
 } from "../store/ui";
 import { generateGame } from "./generate";
 import { decorateMenuWorld } from "./menuScene";
@@ -110,6 +112,8 @@ export class GameSession {
   /** Bilgi katmanının en son çizildiği simülasyon sürümü. */
   /** Açık katmanın hesaplandığı durum (simülasyon sürümü, katman, hizmet, seçim). */
   private layerKey = "";
+  /** Yer altı görünümünü bir araç kendiliğinden açtı (araç bırakılınca kapanır). */
+  private autoUnderground = false;
   /** Seçim vurgusunun çizildiği durum. */
   private selectionKey = "";
 
@@ -354,6 +358,7 @@ export class GameSession {
     );
     game.sim.time.setDaySeconds(useUI.getState().settings.daySeconds);
     this.layerKey = "";
+    this.autoUnderground = false;
     this.unhappyToday = 0;
     this.lastNotice.clear();
     useUI.setState({
@@ -366,6 +371,7 @@ export class GameSession {
       buildDefId: null,
       buildRot: 0,
       roadMode: "build",
+      trackRemove: false,
       lineDraft: null,
       selectedRoadTile: null,
       selectedLineId: null,
@@ -656,6 +662,7 @@ export class GameSession {
   setLayer(id: InfoLayerId): void {
     const ui = useUI.getState();
     const next = ui.layer === id ? "none" : id;
+    this.autoUnderground = false;
     useUI.setState({ layer: next });
     this.layerKey = "";
     this.updateLayer();
@@ -705,6 +712,26 @@ export class GameSession {
     this.engine?.setPipesVisible(ui.layer === "water" || (ui.tool === "network" && ui.networkKind === "water"));
   }
 
+  /**
+   * Metro tüneli, yer altı metro yapısı ya da metro hattı seçiliyken yer altı görünümü kendiliğinden
+   * açılır (başka bir katman açık değilse); araç bırakılınca kapanır. Oyuncunun açtığı katmana
+   * dokunulmaz.
+   */
+  private syncUnderground(): void {
+    const ui = useUI.getState();
+    const want = wantsUnderground(ui);
+    if (want && ui.layer === "none") {
+      this.autoUnderground = true;
+      useUI.setState({ layer: "underground" });
+    } else if (!want && this.autoUnderground) {
+      this.autoUnderground = false;
+      if (ui.layer !== "underground") return;
+      useUI.setState({ layer: "none" });
+    } else return;
+    this.layerKey = "";
+    this.updateLayer();
+  }
+
   setNetworkKind(kind: NetworkKind): void {
     useUI.setState({ networkKind: kind });
     if (useUI.getState().tool !== "network") this.setTool("network");
@@ -743,6 +770,7 @@ export class GameSession {
     }
     this.updateGrid();
     this.updatePipes();
+    this.syncUnderground();
     next.refresh();
   }
 
@@ -755,7 +783,26 @@ export class GameSession {
     } else {
       this.setTool("build");
     }
+    this.syncUnderground();
     if (window.innerWidth < 720) useUI.setState({ category: null });
+  }
+
+  /** Ray aracını seçilen türle açar (inşa menüsündeki ray kartları). */
+  chooseTrack(type: TrackTypeId): void {
+    if (!this.tools || !isTrackAvailable(type)) return;
+    useUI.setState({ trackType: type, trackRemove: false });
+    if (useUI.getState().tool === "track") {
+      useUI.setState({ category: null });
+      this.syncUnderground();
+      this.tool?.refresh();
+    } else {
+      this.setTool("track");
+    }
+  }
+
+  setTrackRemove(on: boolean): void {
+    useUI.setState({ trackRemove: on });
+    this.tool?.refresh();
   }
 
   openCategory(id: CategoryId | null): void {
@@ -845,6 +892,7 @@ export class GameSession {
 
   updateLineDraft(patch: Partial<LineDraftState>): void {
     useUI.setState((s) => (s.lineDraft ? { lineDraft: settleDraft({ ...s.lineDraft, ...patch }) } : s));
+    if (patch.mode) this.syncUnderground();
   }
 
   /** `k`. duraktan (0'dan) sonra araya durak eklemeye başlar; haritada seçilen duraklar oraya girer. */
@@ -1417,4 +1465,15 @@ function linePayload(d: LineDraftState) {
     lastHour: d.lastHour,
     nightHeadway: d.nightHeadway,
   };
+}
+
+/** Seçili araç yer altıyla mı çalışıyor (metro tüneli, yer altı peronlu yapı ya da giriş, metro hattı). */
+function wantsUnderground(ui: UIState): boolean {
+  if (ui.tool === "track") return trackTypeDef(ui.trackType)?.level === 1;
+  if (ui.tool === "build" && ui.buildDefId) {
+    const def = getBuildingDef(ui.buildDefId);
+    return def.station?.platform === "under" || def.depot?.connect === "under" || !!def.entrance;
+  }
+  if (ui.tool === "line") return ui.lineDraft?.mode === "metro";
+  return false;
 }

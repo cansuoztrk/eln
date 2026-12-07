@@ -4,6 +4,7 @@ import {
   dirTo,
   isDiagonalDir,
   oppositeDir,
+  stepMeters,
   TRACK_TYPES,
   trackTypeDef,
   tracksConnect,
@@ -202,6 +203,74 @@ function onAxis(d: number, axis: 0 | 1): boolean {
 }
 
 /**
+ * Yüzey karesinin bu ray türü için biçimi ve (yönden bağımsız) sorunu: yapı, yol, su, eğim.
+ * Yöne bağlı kurallar (köprü ekseni, düz geçit, kavşak) planda ayrıca denetlenir.
+ */
+function surfaceTile(world: World, i: number, def: TrackTypeDef): { form: TrackForm; problem: string | null } {
+  if (world.occupant[i]) return { form: "ground", problem: "Ray bir yapının içinden geçemez." };
+  if (world.trackBridge[i]) return { form: "bridge", problem: null };
+  if (world.road[i]) {
+    if (def.road === "none") return { form: "ground", problem: `${def.name} bir yolun üstüne kurulamaz.` };
+    if (def.road === "shared") return { form: "street", problem: null };
+    return { form: "viaduct", problem: world.bridge[i] ? "Demiryolu bir yol köprüsünün üstünden geçemez." : null };
+  }
+  const x = i % world.width;
+  const z = (i - x) / world.width;
+  if (world.tileMin(x, z) < WET_TILE) return { form: "bridge", problem: def.bridges ? null : `${def.name} suya kurulamaz.` };
+  if (world.tileSlope(x, z) > def.maxSlope) return { form: "ground", problem: "Arazi bu ray için fazla dik." };
+  return { form: "ground", problem: null };
+}
+
+/**
+ * Tek bir karenin bu ray türüne uygunluğu (imleç ipucu): sorun yoksa null. Bağlantı, viraj ve
+ * köprü kuralları güzergâh sürüklenirken `planTrack` ile denetlenir.
+ */
+export function trackTileProblem(world: World, x: number, z: number, typeId: TrackTypeId): string | null {
+  const def = TRACK_TYPES[typeId];
+  if (!world.inBounds(x, z)) return "Harita sınırının dışında.";
+  const i = world.idx(x, z);
+  if (!world.regions[world.region[i]]?.unlocked) return "Bu ada henüz keşfedilmedi.";
+  const cur = world.trackLayer(def.level).type[i];
+  if (cur && !tracksConnect(cur, typeId)) return `Burada başka türde bir ray var (${trackTypeDef(cur)?.name ?? "ray"}).`;
+  return def.level === 1 ? null : surfaceTile(world, i, def).problem;
+}
+
+/** Planın güzergâh uzunluğu (m): kenar komşusu 100 m, köşe komşusu 141,4 m. */
+export function trackPlanMeters(plan: TrackPlan): number {
+  let m = 0;
+  for (let k = 1; k < plan.tiles.length; k++) {
+    const d = dirTo(plan.tiles[k - 1].x, plan.tiles[k - 1].z, plan.tiles[k].x, plan.tiles[k].z);
+    if (d >= 0) m += stepMeters(d);
+  }
+  return m;
+}
+
+/**
+ * Plan uygulanırsa aylık ray bakımının artışı (₺/ay): simülasyonun ay sonunda kare başına
+ * düştüğü tutarla aynı kurallar (`trackTileUpkeep`): ray türü + köprü ya da yol üstü geçit.
+ */
+export function trackPlanUpkeep(world: World, plan: TrackPlan): number {
+  const def = TRACK_TYPES[plan.type];
+  const bridgeType = new Map<number, BridgeTypeId>();
+  for (const b of plan.bridges) for (const tile of b.tiles) bridgeType.set(tile, b.type);
+  const layer = world.trackLayer(plan.level);
+  let v = 0;
+  for (const t of plan.tiles) {
+    if (!world.inBounds(t.x, t.z)) continue;
+    const i = world.idx(t.x, t.z);
+    if (t.kind === "new") {
+      v += def.upkeepPerTile;
+      const bt = bridgeType.get(i);
+      if (bt) v += BRIDGE_TYPES[bt].upkeepPerTile;
+      else if (t.form === "viaduct") v += VIADUCT_UPKEEP_PER_TILE;
+    } else if (t.kind === "change") {
+      v += def.upkeepPerTile - (trackTypeDef(layer.type[i])?.upkeepPerTile ?? 0);
+    }
+  }
+  return v;
+}
+
+/**
  * Ray planı. Güzergâh boyunca yeni ray kareleri kurulur, mevcut aynı aileden raya bağlanılır
  * (tür farklıysa çevrilir: yükseltme farkı ödenir), su ray köprüsüyle, demiryolunda yol düz bir
  * geçitle geçilir. Plan dünyayı değiştirmez.
@@ -290,29 +359,18 @@ export function planTrack(world: World, path: TileXZ[], typeId: TrackTypeId, mon
     }
     if (level === 1) continue;
     const alongDirs = [din, dout].filter((d) => d >= 0);
-    if (world.occupant[i]) {
-      bad("Ray bir yapının içinden geçemez.");
-    } else if (world.trackBridge[i]) {
-      tile.form = "bridge";
+    const surface = surfaceTile(world, i, def);
+    tile.form = surface.form;
+    if (surface.problem) {
+      bad(surface.problem);
+    } else if (surface.form === "bridge" && world.trackBridge[i]) {
       const axis = bridgeAxisOf(world.trackBridge[i]);
       if (!alongDirs.every((d) => onAxis(d, axis))) bad("Ray köprüsüne yalnızca köprü boyunca bağlanılır.");
-    } else if (world.road[i]) {
-      if (def.road === "none") {
-        bad(`${def.name} bir yolun üstüne kurulamaz.`);
-      } else if (def.road === "shared") {
-        tile.form = "street";
-        if (world.bridge[i] && !alongDirs.every((d) => onAxis(d, bridgeAxisOf(world.bridge[i])))) bad("Tramvay köprüde yalnızca köprü boyunca gidebilir.");
-      } else {
-        tile.form = "viaduct";
-        if (world.bridge[i]) bad("Demiryolu bir yol köprüsünün üstünden geçemez.");
-        else if (din < 0 || dout < 0 || din !== dout) bad("Demiryolu yolun üstünden yalnızca düz bir geçitle geçer: geçidin iki ucu yolun dışında olmalı.");
-      }
-    } else if (world.tileMin(x, z) < WET_TILE) {
-      tile.form = "bridge";
-      if (!def.bridges) bad(`${def.name} suya kurulamaz.`);
-    } else if (world.tileSlope(x, z) > def.maxSlope) {
-      bad("Arazi bu ray için fazla dik.");
-    } else if (tile.kind === "new") {
+    } else if (surface.form === "street") {
+      if (world.bridge[i] && !alongDirs.every((d) => onAxis(d, bridgeAxisOf(world.bridge[i])))) bad("Tramvay köprüde yalnızca köprü boyunca gidebilir.");
+    } else if (surface.form === "viaduct") {
+      if (din < 0 || dout < 0 || din !== dout) bad("Demiryolu yolun üstünden yalnızca düz bir geçitle geçer: geçidin iki ucu yolun dışında olmalı.");
+    } else if (surface.form === "ground" && tile.kind === "new") {
       trees += world.treeCount[i];
     }
   }

@@ -3,6 +3,7 @@ import { withSuffix } from "../core/turkish";
 import type { Building } from "../world/world";
 import { SERVICE_NAMES } from "./ServiceCoverageSystem";
 import { Counter, hexToRgb, item, LAYER_COLORS, paintTile, rampColor, rgba, visible, type InfoLayerData, type RGBA } from "./layerKit";
+import { undergroundLayer } from "./railLayers";
 import type { Simulation } from "./Simulation";
 import { linesLayer, roadAccessLayer, roadLinksLayer, roadNetworkLayer, serviceTimeLayer, trafficLayer } from "./transportLayers";
 
@@ -25,7 +26,8 @@ export type InfoLayerId =
   | "roadAccess"
   | "busLines"
   | "ferryLines"
-  | "serviceTime";
+  | "serviceTime"
+  | "underground";
 
 /** Katman menüsündeki öbek: şehir (Aşama 2) ve ulaşım (Aşama 3). */
 export type InfoLayerGroup = "city" | "transport";
@@ -44,6 +46,7 @@ export const INFO_LAYERS: readonly { id: Exclude<InfoLayerId, "none">; name: str
   { id: "busLines", name: "Otobüs hatları", group: "transport" },
   { id: "ferryLines", name: "Feribot hatları", group: "transport" },
   { id: "serviceTime", name: "Hizmet erişim süreleri", group: "transport" },
+  { id: "underground", name: "Yer altı (metro)", group: "transport" },
 ];
 
 export const INFO_LAYER_NAMES: Record<InfoLayerId, string> = {
@@ -382,6 +385,8 @@ export function computeInfoLayer(sim: Simulation, id: InfoLayerId, service: Serv
       return linesLayer(sim, "ferry");
     case "serviceTime":
       return serviceTimeLayer(sim, service, opts.selected ?? null);
+    case "underground":
+      return undergroundLayer(sim);
     case "power":
       return utilityLayer(sim, "power");
     case "water":

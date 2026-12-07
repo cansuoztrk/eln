@@ -8,6 +8,9 @@ import type { ActionResult, Game } from "../game/game";
 import { anchorFromCenter, autoRotation, buildingSeed, frontTiles, type PlacementCheck } from "../game/rules/placement";
 import { networkTileCost, networkTileProblem } from "../game/rules/networks";
 import { roadTileProblem } from "../game/rules/roads";
+import { trackPlanMeters, trackPlanUpkeep, trackTileProblem } from "../game/rules/rail";
+import { TRACK_TYPES } from "../game/catalog/rail";
+import { formatKm } from "../ui/format";
 import { BRIDGE_TYPES, roadTypeDef, TILE_METERS } from "../game/catalog/transport";
 import { isStopFor, LINE_COLORS, type LinePlan } from "../game/transport/lines";
 import { NETWORK_NAMES, type NetworkKind } from "../game/sim/networks";
@@ -512,6 +515,176 @@ export class RoadTool extends BaseTool {
             ? this.game.buildBridge(a.x, a.z, b.x, b.z, s.bridgeType, s.roadType)
             : this.game.buildRoad(a.x, a.z, b.x, b.z, s.roadType);
       this.host.report(res, p, this.mode !== "bridge");
+    }
+    this.engine.setToolTiles([]);
+    this.hover(p.pointerType === "touch" ? null : p);
+  }
+
+  override refresh(): void {
+    if (this.start && this.last) {
+      this.planKey = "";
+      this.preview(this.last);
+      return;
+    }
+    super.refresh();
+  }
+
+  override cancel(): boolean {
+    if (!this.start) return false;
+    this.start = null;
+    this.end = null;
+    this.planKey = "";
+    this.planHint = null;
+    this.engine.setToolTiles([]);
+    clearHint();
+    return true;
+  }
+}
+
+// ───────────── Ray ─────────────
+
+/**
+ * Ray aracı: tramvay yolu, metro tüneli ve demiryolu aynı araçla döşenir (tür inşa menüsünden
+ * seçilir). Sürüklenen iki kare arasında düz + çapraz bir güzergâh önerilir; çok keskin viraj,
+ * geçersiz kavşak, kesişen çapraz raylar ya da kurallara uymayan köprü kareleri kırmızı görünür
+ * ve döşenmez. Shift basılıyken kaldırma ile döşeme yer değiştirir.
+ */
+export class TrackTool extends BaseTool {
+  readonly id = "track" as const;
+  override readonly drags = true;
+  private start: { x: number; z: number } | null = null;
+  private end: { x: number; z: number } | null = null;
+  /** Sürükleme başladığındaki iş (Shift ile geçici olarak değişebilir). */
+  private remove = false;
+  private planKey = "";
+  private planHint: Omit<CursorHint, "x" | "y"> | null = null;
+
+  override enter(): void {
+    this.host.setCursor("crosshair");
+  }
+
+  private removeFor(p: PointerInfo | null): boolean {
+    const r = useUI.getState().trackRemove;
+    return p?.shift ? !r : r;
+  }
+
+  override hover(p: PointerInfo | null): void {
+    super.hover(p);
+    if (this.start) return;
+    const r = p ? this.host.pick(p, false) : null;
+    if (!p || !r?.tile) {
+      this.engine.setToolTiles([]);
+      clearHint();
+      return;
+    }
+    const world = this.game.world;
+    const { x, z } = r.tile;
+    const s = useUI.getState();
+    const def = TRACK_TYPES[s.trackType];
+    if (this.removeFor(p)) {
+      const i = world.idx(x, z);
+      const has = world.trackLayer(def.level).type[i] > 0;
+      this.engine.setToolTiles([{ x, z, color: has ? BAD : NEUTRAL, alpha: 0.45 }]);
+      const what = def.level === 1 ? "tünel" : "ray";
+      hint(p, {
+        title: def.level === 1 ? "Tünel kaldır" : "Ray kaldır",
+        lines: [has ? (def.level === 0 && world.trackBridge[i] ? "Köprünün bütün açıklığı birlikte kaldırılır." : "Sürükleyerek bir güzergâhı kaldır.") : `Burada ${what} yok.`],
+        cost: null,
+        tone: has ? "warn" : "info",
+      });
+      return;
+    }
+    const problem = trackTileProblem(world, x, z, s.trackType);
+    this.engine.setToolTiles([{ x, z, color: problem ? BAD : OK, alpha: 0.45 }]);
+    const lines = problem
+      ? [problem]
+      : ["Basılı tutup sürükle: önce düz, sonra çapraz kısım çizilir.", `${formatMoney(def.costPerTile)}/kare · bakım ${formatMoney(def.upkeepPerTile)}/ay`];
+    hint(p, { title: def.name, lines, cost: null, tone: problem ? "error" : "info" });
+  }
+
+  override dragStart(p: PointerInfo): void {
+    const r = this.host.pick(p, false);
+    if (!r.tile) return;
+    this.remove = this.removeFor(p);
+    this.start = r.tile;
+    this.end = r.tile;
+    this.planKey = "";
+    this.preview(p);
+  }
+
+  override dragMove(p: PointerInfo): void {
+    this.last = p;
+    if (!this.start) return;
+    const r = this.host.pick(p, false);
+    if (r.tile) this.end = r.tile;
+    this.preview(p);
+  }
+
+  /** Önizleme planı: uçlar ya da seçenekler değişmedikçe yeniden hesaplanmaz, ipucu imleci izler. */
+  private preview(p: PointerInfo): void {
+    const a = this.start;
+    const b = this.end;
+    if (!a || !b) return;
+    const s = useUI.getState();
+    const key = `${this.remove}:${a.x},${a.z}:${b.x},${b.z}:${s.trackType}:${this.game.revision}:${Math.floor(this.game.economy.money)}`;
+    if (key !== this.planKey || !this.planHint) {
+      this.planKey = key;
+      this.planHint = this.computePreview(a, b);
+    }
+    hint(p, this.planHint);
+  }
+
+  private computePreview(a: { x: number; z: number }, b: { x: number; z: number }): Omit<CursorHint, "x" | "y"> {
+    const s = useUI.getState();
+    const def = TRACK_TYPES[s.trackType];
+    if (this.remove) {
+      const plan = this.game.planTrackRemoval(a.x, a.z, b.x, b.z, def.level);
+      this.engine.setToolTiles(plan.tiles.map((t) => ({ x: t.x, z: t.z, color: BAD, alpha: 0.55 })));
+      const what = def.level === 1 ? "tünel" : "ray";
+      const title = def.level === 1 ? "Tünel kaldır" : "Ray kaldır";
+      if (!plan.tiles.length) return { title, lines: [`Bu güzergâhta ${what} yok.`], cost: null, tone: "info" };
+      const bridge = plan.bridgeTiles ? ` (${plan.bridgeTiles} karesi köprü)` : "";
+      return { title, lines: [`${plan.tiles.length} kare ${what} kaldırılır${bridge}, bedelin yarısı iade edilir.`], cost: -plan.refund, tone: "warn" };
+    }
+    const plan = this.game.planTrack(a.x, a.z, b.x, b.z, s.trackType);
+    this.engine.setToolTiles(
+      plan.tiles.map((t) => ({
+        x: t.x,
+        z: t.z,
+        color: !t.ok ? BAD : t.kind === "existing" ? NEUTRAL : plan.unaffordable ? WARN : OK,
+        alpha: t.kind === "existing" ? 0.25 : 0.5,
+      })),
+    );
+    const lines: string[] = [];
+    if (plan.reason) lines.push(plan.reason);
+    else {
+      const parts: string[] = [];
+      if (plan.newTiles) parts.push(`${plan.newTiles} yeni kare`);
+      if (plan.changedTiles) parts.push(`${plan.changedTiles} kare dönüşür`);
+      if (!parts.length && plan.newLinks) parts.push("Yalnızca bağlantı kurulur");
+      lines.push(parts.join(" · "));
+    }
+    if (plan.tiles.length > 1) lines.push(`Uzunluk ${formatKm(trackPlanMeters(plan))}`);
+    if (plan.bridgeTiles) lines.push(`${plan.bridgeTiles} karesi ray köprüsü`);
+    if (plan.viaductTiles) lines.push(`${plan.viaductTiles} karesi yol üstü geçit`);
+    const upkeep = trackPlanUpkeep(this.game.world, plan);
+    if (upkeep > 0) lines.push(`Bakım +${formatMoney(upkeep)}/ay`);
+    if (plan.treesCleared) lines.push(`${plan.treesCleared} ağaç temizlenir`);
+    return { title: def.name, lines, cost: plan.cost || null, tone: plan.ok ? "ok" : plan.unaffordable ? "warn" : "error" };
+  }
+
+  override dragEnd(p: PointerInfo, cancelled: boolean): void {
+    const a = this.start;
+    const b = this.end;
+    this.start = null;
+    this.end = null;
+    this.planKey = "";
+    this.planHint = null;
+    if (!cancelled && a && b) {
+      const s = useUI.getState();
+      const def = TRACK_TYPES[s.trackType];
+      const res = this.remove ? this.game.removeTrack(a.x, a.z, b.x, b.z, def.level) : this.game.buildTrack(a.x, a.z, b.x, b.z, s.trackType);
+      this.host.report(res, p, true);
     }
     this.engine.setToolTiles([]);
     this.hover(p.pointerType === "touch" ? null : p);
@@ -1181,5 +1354,6 @@ export function createTools(host: ToolHost): Record<ToolId, Tool> {
     terrain: new TerrainTool(host),
     regions: new RegionTool(host),
     line: new LineTool(host),
+    track: new TrackTool(host),
   };
 }

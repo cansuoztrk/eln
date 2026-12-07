@@ -57,7 +57,7 @@ const hashText = (s: string): string => new Fnv().text(s).hex();
 function phase3View(transit: TransitSaveState): TransitSaveState {
   const fares: Record<string, number> = { ...transit.fares };
   for (const m of ALL_LINE_MODES) if (isRailMode(m) && fares[m] === TRANSIT.defaultFare[m]) delete fares[m];
-  return {
+  const out: TransitSaveState = {
     ...transit,
     fares: fares as TransitSaveState["fares"],
     lines: transit.lines.map((line) => {
@@ -70,6 +70,10 @@ function phase3View(transit: TransitSaveState): TransitSaveState {
       return l as unknown as TransitLine;
     }),
   };
+  // İstasyon kayıtları (Aşama 4) istasyon yokken boştur.
+  if (!out.stationCrowding?.length) delete out.stationCrowding;
+  if (!out.stationDay?.length) delete out.stationDay;
+  return out;
 }
 
 /** Aşama 4'ün ay hesabı kalemleri sıfırken görünmez (Aşama 3 hesabıyla aynı biçim). */

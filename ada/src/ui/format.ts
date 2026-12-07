@@ -49,6 +49,13 @@ export function formatKm(meters: number): string {
   return `${(meters / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} km`;
 }
 
+/** Rayın yolla ilişkisi (çizim kuralı: `rules/rail.ts`). */
+export const TRACK_ROAD_TEXT = {
+  shared: "Yolun üstünde, araçlarla birlikte gidebilir.",
+  viaduct: "Yolun üstünden yalnızca düz bir geçitle geçer.",
+  none: "Yola giremez.",
+} as const;
+
 /**
  * Panellerde gösterilen katalog değerleri: yalnızca simülasyonun gerçekten kullandıkları.
  * Ziyaretçi, öğrenci ve hasta kapasiteleri trafik atamasında (yolculuk hedefi) kullanılır;

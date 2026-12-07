@@ -22,6 +22,7 @@ const LAYER_ICON: Record<InfoLayerId, IconName> = {
   busLines: "bus",
   ferryLines: "ferry",
   serviceTime: "clock",
+  underground: "metro",
 };
 
 const GROUPS: readonly { id: InfoLayerGroup; title: string; eyebrow: string }[] = [

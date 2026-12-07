@@ -1,9 +1,11 @@
 import { Fragment } from "react";
-import { getBuildingDef } from "../../game/catalog/buildings";
+import { availableTracksInCategory, TRACK_FAMILY_CATEGORY } from "../../game/catalog/availability";
+import { CATEGORIES, getBuildingDef } from "../../game/catalog/buildings";
+import { TRACK_TYPES } from "../../game/catalog/rail";
 import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, LINE_MODES, LINE_VEHICLES, MODES, ROAD_TYPE_ORDER, ROAD_TYPES, roadCapacity } from "../../game/catalog/transport";
 import { TRANSIT } from "../../game/sim/balance";
 import { LINE_COLORS, lineDailyCost } from "../../game/transport/lines";
-import { formatKm, formatMinutes } from "../format";
+import { formatKm, formatMinutes, TRACK_ROAD_TEXT } from "../format";
 import { formatMoney, formatNumber } from "../../game/economy/economy";
 import { networkTileCost } from "../../game/rules/networks";
 import { NETWORK_NAMES, type NetworkKind } from "../../game/sim/networks";
@@ -113,6 +115,62 @@ function RoadOptions() {
       )}
       {mode === "remove" && <p className="muted small">Sürükleyerek güzergâhı kaldır; bedelin yarısı iade edilir. Köprüye değen kaldırma bütün açıklığı kaldırır. Ağ bölünecekse önizleme söyler.</p>}
       {mode === "build" && <p className="muted small">Mevcut bir yolun üstünden sürüklersen türü değişir (yükseltmede fark ödenir). Shift ile geçici olarak kaldırma moduna geçilir.</p>}
+    </div>
+  );
+}
+
+/** Ray aracı: aynı ailedeki ray türleri (tramvay: çift ya da tek hat; demiryolu: banliyö ya da hızlı tren), döşe ya da kaldır. */
+function TrackOptions() {
+  const type = useUI((s) => s.trackType);
+  const remove = useUI((s) => s.trackRemove);
+  const def = TRACK_TYPES[type];
+  const category = TRACK_FAMILY_CATEGORY[def.family];
+  const family = availableTracksInCategory(category);
+  const cat = CATEGORIES.find((c) => c.id === category);
+  return (
+    <div className="tool-options">
+      <div className="segmented" role="group" aria-label="Ray aracı">
+        <button type="button" className={remove ? "" : "on"} aria-pressed={!remove} onClick={() => session.setTrackRemove(false)} data-testid="track-mode-build">
+          Döşe
+        </button>
+        <button type="button" className={remove ? "on" : ""} aria-pressed={remove} onClick={() => session.setTrackRemove(true)} data-testid="track-mode-remove">
+          Kaldır
+        </button>
+      </div>
+      {!remove && (
+        <>
+          <div className="type-list" role="group" aria-label="Ray türü">
+            {family.map((d) => {
+              const on = type === d.id;
+              return (
+                <button key={d.id} type="button" className={on ? "on" : ""} aria-pressed={on} onClick={() => session.chooseTrack(d.id)} data-testid={`track-type-${d.key}`}>
+                  <span className="type-swatch" style={{ background: d.color }} aria-hidden="true" />
+                  <span className="grow">
+                    <strong>{d.name}</strong>
+                    <small className="muted">
+                      {d.maxSpeedKmh} km/sa · {d.tracks === 2 ? "çift hat" : "tek hat"}
+                    </small>
+                  </span>
+                  <span className="small">{formatMoney(d.costPerTile)}/kare</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="muted small">
+            {def.description} {def.level === 1 ? "" : TRACK_ROAD_TEXT[def.road]} {def.maxTurn === 0 ? "Dönemez." : `Bir karede en çok ${def.maxTurn * 45}° döner.`} Bakım kare başına {formatMoney(def.upkeepPerTile)}/ay.
+          </p>
+        </>
+      )}
+      <p className="muted small">
+        {remove
+          ? `Sürükleyerek güzergâhı kaldır; bedelin yarısı iade edilir. ${def.level === 1 ? "Yalnızca metro tünelleri kaldırılır." : "Köprüye değen kaldırma bütün açıklığı kaldırır."}`
+          : "Mevcut raya değen uçlar ona bağlanır; aynı ailedeki bir rayın üstünden sürüklersen türü değişir. Shift ile geçici olarak kaldırma moduna geçilir."}
+      </p>
+      {cat && (
+        <button type="button" className="btn btn-ghost" onClick={() => session.openCategory(category)} data-testid="track-category">
+          {cat.name} yapıları
+        </button>
+      )}
     </div>
   );
 }
@@ -415,6 +473,7 @@ const TOOL_TITLES: Partial<Record<ToolId, string>> = {
   build: "Yerleştir",
   road: "Yol",
   line: "Toplu taşıma hattı",
+  track: "Ray",
   network: "Şebeke",
   bulldoze: "Yıkım",
   terrain: "Arazi",
@@ -429,6 +488,8 @@ function ToolBody({ tool }: { tool: ToolId }) {
       return <RoadOptions />;
     case "line":
       return <LineOptions />;
+    case "track":
+      return <TrackOptions />;
     case "network":
       return <NetworkOptions />;
     case "bulldoze":
@@ -453,7 +514,8 @@ export function ToolOptions() {
   // Dokunmatikte yer seçilince alttaki onay çubuğu (Döndür · Kur · İptal) aynı işi görür;
   // panel açık kalırsa çubuğun altında kalıp ekranı kapatır.
   const touchPending = useUI((s) => s.touchUI && s.tool === "build" && s.pending !== null);
-  const title = TOOL_TITLES[tool];
+  const trackLevel = useUI((s) => TRACK_TYPES[s.trackType].level);
+  const title = tool === "track" && trackLevel === 1 ? "Metro tüneli" : TOOL_TITLES[tool];
   if (category || !title || touchPending) return null;
   return (
     <section className="panel tool-panel" aria-label={`${title} seçenekleri`}>

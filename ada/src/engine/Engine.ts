@@ -18,6 +18,9 @@ import { LIGHT, SKY, SKY_NIGHT, SKY_TWILIGHT } from "./palette";
 import { BridgeLayer } from "./roads/BridgeLayer";
 import { DeckHeights } from "./roads/deck";
 import { RoadLayer } from "./roads/RoadLayer";
+import { TrackHeights } from "./rail/geometry";
+import { TrackLayer } from "./rail/TrackLayer";
+import { TunnelLayer } from "./rail/TunnelLayer";
 import { createSharedUniforms, type SharedUniforms } from "./shared";
 import { TerrainLayer } from "./terrain/TerrainLayer";
 import { WorldTextures } from "./textures";
@@ -61,6 +64,13 @@ interface Layers {
   deck: DeckHeights;
   roads: RoadLayer;
   bridges: BridgeLayer;
+  /** Aşama 4: ray köprüsü tabliyeleri, ray yükseklikleri, yüzey rayları ve ray köprüleri. */
+  railDeck: DeckHeights;
+  railHeights: TrackHeights;
+  tracks: TrackLayer;
+  railBridges: BridgeLayer;
+  /** Yer altı görünümü (bilgi katmanı "underground" açıkken). */
+  tunnels: TunnelLayer;
   /** Görsel araçlar: yol araçları, otobüsler, feribotlar. */
   vehicles: VehicleLayer;
   buildings: BuildingLayer;
@@ -214,6 +224,8 @@ export class Engine {
     this.shared.uInfoOn.value = 0;
     this.infoTarget = 0;
     const deck = new DeckHeights(world);
+    const railDeck = new DeckHeights(world, (w) => w.trackBridge);
+    const railHeights = new TrackHeights(world, deck, railDeck);
     const layers: Layers = {
       textures,
       terrain: new TerrainLayer(world, this.shared, textures),
@@ -222,6 +234,11 @@ export class Engine {
       deck,
       roads: new RoadLayer(world, this.shared, deck),
       bridges: new BridgeLayer(world, this.shared, deck),
+      railDeck,
+      railHeights,
+      tracks: new TrackLayer(world, this.shared, railHeights),
+      railBridges: new BridgeLayer(world, this.shared, railDeck),
+      tunnels: new TunnelLayer(world, () => game.sim.transit.plans().values()),
       vehicles: new VehicleLayer(world, this.shared, deck),
       buildings: new BuildingLayer(world, this.shared),
       ghost: new GhostBuilding(world, this.shared),
@@ -239,8 +256,11 @@ export class Engine {
       layers.trees.group,
       layers.roads.group,
       layers.bridges.group,
+      layers.tracks.group,
+      layers.railBridges.group,
       layers.vehicles.group,
       layers.buildings.group,
+      layers.tunnels.group,
       layers.ghost.mesh,
       layers.tiles.mesh,
       layers.hover.mesh,
@@ -273,8 +293,16 @@ export class Engine {
           layers.deck.rebuild(world);
           layers.bridges.rebuild();
           layers.roads.updateTileRect(spans);
+          layers.tracks.updateTileRect(spans);
+        }
+        const railSpans = layers.railDeck.spansNear(tr);
+        if (railSpans) {
+          layers.railDeck.rebuild(world);
+          layers.railBridges.rebuild();
+          layers.tracks.updateTileRect(railSpans);
         }
         layers.roads.updateTileRect(tr);
+        layers.tracks.updateTileRect(tr);
         layers.networks.markAll();
         this.shadowDirty = true;
       }),
@@ -293,18 +321,34 @@ export class Engine {
         const after = layers.deck.spansNear(r);
         if (before || after) layers.bridges.rebuild();
         layers.roads.updateTileRect(r);
+        // Sokak tramvayı ve demiryolu geçidi altındaki yola göre çizilir.
+        layers.tracks.updateTileRect(r);
         // Yol karesindeki direk kenara çekilir.
         layers.networks.markPower();
         this.shadowDirty = true;
       }),
+      ev.on("tracks", (e) => {
+        if (e.level === 0) {
+          const before = layers.railDeck.spansNear(e.rect);
+          layers.railDeck.rebuild(world);
+          const after = layers.railDeck.spansNear(e.rect);
+          if (before || after) layers.railBridges.rebuild();
+          layers.tracks.updateTileRect(e.rect);
+        }
+        layers.tunnels.markDirty();
+        this.shadowDirty = true;
+      }),
+      ev.on("lines", () => layers.tunnels.markDirty()),
       ev.on("buildingAdded", (b) => {
         layers.networks.markAll();
+        layers.tunnels.markDirty();
         layers.buildings.set(b, this.time);
         layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time);
         layers.effects.ring(b.x + b.w / 2, b.z + b.d / 2, b.baseHeight, Math.max(b.w, b.d) * 0.85, this.time, "#bff5dc");
       }),
       ev.on("buildingRemoved", (b) => {
         layers.networks.markAll();
+        layers.tunnels.markDirty();
         layers.buildings.remove(b.id);
         layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time, 1.4);
       }),
@@ -331,6 +375,9 @@ export class Engine {
         L.trees.group,
         L.roads.group,
         L.bridges.group,
+        L.tracks.group,
+        L.railBridges.group,
+        L.tunnels.group,
         L.vehicles.group,
         L.buildings.group,
         L.ghost.mesh,
@@ -345,6 +392,9 @@ export class Engine {
       L.trees.dispose();
       L.roads.dispose();
       L.bridges.dispose();
+      L.tracks.dispose();
+      L.railBridges.dispose();
+      L.tunnels.dispose();
       L.vehicles.dispose();
       L.buildings.dispose();
       L.ghost.dispose();
@@ -432,6 +482,7 @@ export class Engine {
     if (L) {
       if (L.buildings.flush()) this.shadowDirty = true;
       if (L.networks.flush()) this.shadowDirty = true;
+      L.tunnels.flush();
       L.buildings.parts.update(this.time);
       L.effects.update(this.time);
       if (L.buildings.isAnimating(this.time)) this.shadowDirty = true;
@@ -640,6 +691,9 @@ export class Engine {
   setInfoLayer(data: InfoLayerData | null): void {
     const L = this.layers;
     if (!L) return;
+    // Yer altı görünümü: tüneller yalnızca bu katmanda çizilir; katman her yenilendiğinde (hat,
+    // ray ya da yapı değişince) yeniden kurulur.
+    L.tunnels.setVisible(data?.id === "underground");
     if (!data) {
       this.infoTarget = 0;
       return;

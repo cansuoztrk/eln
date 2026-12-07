@@ -212,7 +212,8 @@ export function sideTiles(b: Pick<Building, "x" | "z" | "w" | "d" | "rot">, side
 
 /** Bir sıra karede eksen boyunca birbirine bağlı ray dizileri (her biri bir peron adayı). */
 function runsAlong(world: World, level: TrackLevel, row: { x: number; z: number }[], axis: 0 | 1): number[][] {
-  const [plus] = axisDirs(axis);
+  // Kareler küçük koordinattan büyüğe dizilir: bir sonraki kare doğuda (x+) ya da güneyde (z+).
+  const plus = axis === 0 ? 2 : 4;
   const sorted = [...row].sort((p, q) => (axis === 0 ? p.x - q.x : p.z - q.z));
   const { type, link } = world.trackLayer(level);
   const dirs = axisDirs(axis);

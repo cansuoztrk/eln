@@ -322,6 +322,26 @@ const PATHS = {
       <path d="M7 13.5v5M17 13.5v5M12 8.5v5" />
     </>
   ),
+  tram: (
+    <>
+      <path d="M9 3.5h6M12 3.5V6" />
+      <rect x="5.5" y="6" width="13" height="11" rx="2.5" />
+      <path d="M5.5 11.5h13M9 17l-1.5 3M15 17l1.5 3M9 14.5h.01M15 14.5h.01" />
+    </>
+  ),
+  metro: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M7.8 15.5V8.5l4.2 4.8 4.2-4.8v7" />
+    </>
+  ),
+  train: (
+    <>
+      <path d="M7 3.5h10a2 2 0 012 2V15a2 2 0 01-2 2H7a2 2 0 01-2-2V5.5a2 2 0 012-2z" />
+      <path d="M5 10h14M9 13.5h.01M15 13.5h.01M8 17l-2 3.5M16 17l2 3.5M9.5 20h5" />
+    </>
+  ),
+  plane: <path d="M12 3c.9 0 1.5.8 1.5 2v4.5l7 4v2l-7-2V18l2 1.5V21L12 20l-3.5 1v-1.5l2-1.5v-4.5l-7 2v-2l7-4V5c0-1.2.6-2 1.5-2z" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

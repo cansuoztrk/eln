@@ -1,24 +1,20 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { isBuildingAvailable } from "../src/game/catalog/availability";
 import { getBuildingDef } from "../src/game/catalog/buildings";
 import { RAIL_MODES, RAIL_VEHICLES, TRACK_BY_KEY, VIADUCT_COST_PER_TILE, stepMeters, trainLengthM, vehicleFits } from "../src/game/catalog/rail";
 import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, MODES, bridgeTypeOf } from "../src/game/catalog/transport";
 import type { Game } from "../src/game/game";
 import { applyTrack, planTrack, trackPath } from "../src/game/rules/rail";
-import { railState, segmentSeconds, speedProfile, stateTile } from "../src/game/transport/RailNetwork";
+import { railState, segmentSeconds, speedProfile, stateTile, stationOf, stationPlatforms } from "../src/game/transport/RailNetwork";
 import type { Building } from "../src/game/world/world";
 import { channel, flatGame, line, place, road, utilities } from "./helpers";
 
 /**
- * Aşama 4.1: ortak raylı sistem çekirdeği. Çizim kuralları (viraj, kavşak, kesişme, yol ve su),
- * yönlü rota, gerçek hız profili, peronlar, depolar ve hat planı. Raylı biçimler bu dosyada açılır
- * (kapalıyken inşa menüsünde yoktur ve oyun kurulmalarına izin vermez: son test).
+ * Aşama 4: ortak raylı sistem çekirdeği. Çizim kuralları (viraj, kavşak, kesişme, yol ve su),
+ * yönlü rota, gerçek hız profili, peronlar, depolar ve hat planı. Kapalı bir biçimin yapıları
+ * inşa menüsünde yoktur ve oyun kurulmalarına izin vermez (son test biçimi geçici olarak kapatır).
  */
-const RAIL = ["tram", "metro", "rail", "highSpeedRail"] as const;
-const saved = RAIL.map((m) => MODES[m].available);
-const setOpen = (m: (typeof RAIL)[number], on: boolean) => ((MODES[m] as { available: boolean }).available = on);
-beforeAll(() => RAIL.forEach((m) => setOpen(m, true)));
-afterAll(() => RAIL.forEach((m, k) => setOpen(m, saved[k])));
+const setOpen = (m: "tram", on: boolean) => ((MODES[m] as { available: boolean }).available = on);
 
 const T = TRACK_BY_KEY;
 
@@ -477,6 +473,102 @@ describe("istasyon, depo ve raylı hat planı", () => {
     // Halka: c → a bacağı bütün dikdörtgeni dolaşır (geri dönüş yok).
     const total = plan.legs.reduce((m, l) => m + l.meters, 0);
     expect(total).toBe(2 * (20 + 10) * 100);
+  });
+});
+
+/**
+ * Metro senaryosu: kuzeyde doğu–batı yolu (z = 20), doğuda kuzey–güney yolu (x = 32); ikisinin
+ * üstünde elektrik ve su. A hattı z = 21 tünelinde: A1 (8,21) → aktarma istasyonu T (29..31, 21..23).
+ * B hattı x = 31 tünelinde: T → B2 (31, 45..46). Her tünelin üstünde bir metro deposu.
+ */
+function metroTown(): { g: Game; a1: Building; t: Building; b2: Building; lineA: number; lineB: number } {
+  const g = flatGame({ size: 64, money: 200_000_000 });
+  utilities(g, 2, 2);
+  road(g, 5, 20, 60, 20);
+  road(g, 32, 21, 32, 55);
+  for (const kind of ["power", "water"] as const) {
+    line(g, kind, 2, 5, 5, 5);
+    line(g, kind, 5, 5, 5, 20);
+    line(g, kind, 5, 20, 60, 20);
+    line(g, kind, 32, 20, 32, 55);
+  }
+  const a1 = place(g, "metro_station", 8, 21, 2);
+  const t = place(g, "metro_transfer", 29, 21, 2);
+  const b2 = place(g, "metro_station", 31, 45, 1);
+  place(g, "metro_depot", 14, 21, 2);
+  place(g, "metro_depot", 30, 30, 1);
+  track(g, T.metro.id, 6, 21, 40, 21);
+  track(g, T.metro.id, 31, 22, 31, 50);
+  g.sim.refresh();
+  const ra = g.createLine({ mode: "metro", stops: [a1.id, t.id], loop: false, vehicles: 4, headway: 5 });
+  expect(ra.ok, ra.message).toBe(true);
+  const rb = g.createLine({ mode: "metro", stops: [t.id, b2.id], loop: false, vehicles: 4, headway: 5 });
+  expect(rb.ok, rb.message).toBe(true);
+  return { g, a1, t, b2, lineA: ra.line!.id, lineB: rb.line!.id };
+}
+
+describe("istasyonlar durak ağında", () => {
+  it("aktarma istasyonunda hat değiştirme süresi yolculuğa eklenir", () => {
+    const { g, a1, t, b2, lineA, lineB } = metroTown();
+    // Kuzey–güney tüneli istasyonun altında bitiyor: uçtaki kare de perona dahil (2 kare = 200 m).
+    const ns = stationPlatforms(g.world, t, stationOf(t)!).filter((p) => p.axis === 1);
+    expect(ns.map((p) => p.meters)).toEqual([200]);
+    const transit = g.sim.transit;
+    const pa = transit.planOf(lineA)!;
+    const pb = transit.planOf(lineB)!;
+    expect(pa.ok && pb.ok).toBe(true);
+    const dwell = RAIL_VEHICLES.metro.dwellMinutes;
+    const j = transit.journey(a1.id, b2.id)!;
+    expect(j).not.toBeNull();
+    const xfer = getBuildingDef("metro_transfer").station!.transferMinutes;
+    // Bekleme (aralığın yarısı) + sürüş (bacak + bekleme süresi) iki hatta + aktarma.
+    const ride = pa.headway / 2 + pa.legs[0].minutes + dwell + xfer + pb.headway / 2 + pb.legs[0].minutes + dwell;
+    expect(j.time).toBeCloseTo(ride, 4);
+    // İstasyonun kendisinden binen aktarma süresi ödemez.
+    const direct = transit.journey(t.id, b2.id)!;
+    expect(direct.time).toBeCloseTo(pb.headway / 2 + pb.legs[0].minutes + dwell, 4);
+  });
+
+  it("metro girişi en yakın istasyonun yürüme alanını genişletir", () => {
+    const { g, b2 } = metroTown();
+    const probe = place(g, "house", 33, 32);
+    g.sim.refresh();
+    const transit = g.sim.transit;
+    const stopOf = (id: number) => transit.stopsNear(id).map((s) => s.stop);
+    const b2Stop = () => stopOf(b2.id).find((s) => transit.stopsNear(b2.id).find((x) => x.stop === s)!.time === 0)!;
+    expect(stopOf(probe.id)).not.toContain(b2Stop());
+    const entrance = place(g, "metro_entrance", 33, 40, 3);
+    g.sim.refresh();
+    expect(g.sim.city.sims.get(entrance.id)?.active).toBe(true);
+    const near = transit.stopsNear(probe.id).find((s) => s.stop === b2Stop());
+    expect(near).toBeDefined();
+    // Girişten perona yürüme süresi eklenir.
+    expect(near!.time).toBeGreaterThanOrEqual(getBuildingDef("metro_entrance").entrance!.walkMinutes);
+    // Giriş yıkılınca alan eski hâline döner.
+    expect(g.demolishBuilding(entrance.id).ok).toBe(true);
+    g.sim.refresh();
+    expect(stopOf(probe.id)).not.toContain(b2Stop());
+  });
+
+  it("istasyonun saatlik kapasitesi aşılınca kalabalık sayılır ve binişte algılanan süre artar", () => {
+    const { g, a1, lineA } = metroTown();
+    const transit = g.sim.transit;
+    const plans = transit.loadedPlans();
+    const i = plans.findIndex((p) => p.line.id === lineA);
+    const loads = transit.newLoads();
+    const L = plans[i].order.seq.length;
+    const cap = getBuildingDef("metro_station").station!.capacityPerHour;
+    // A1'de (servis sırasında 0. durak) işe gidiş grubunda günde kapasitenin 20 katı biniş.
+    loads[i].board[0 * L + 0] = cap * 20;
+    transit.settleDay(plans, loads);
+    const day = transit.stationDay.get(a1.id)!;
+    expect(day.flow).toBeCloseTo(cap * 20, 3);
+    expect(day.ratio).toBeGreaterThan(1);
+    expect(transit.stationCrowding.get(a1.id)!).toBeGreaterThan(0);
+    // Kayıt → yükleme: istasyon kayıtları korunur.
+    const saved = transit.saveState();
+    transit.loadState(JSON.parse(JSON.stringify(saved)));
+    expect(transit.stationDay.get(a1.id)).toEqual(day);
   });
 });
 

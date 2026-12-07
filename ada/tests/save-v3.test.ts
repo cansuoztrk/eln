@@ -53,7 +53,9 @@ function roundTrip(): void {
   // alanları aynen yazılır ve okunur.
   expect(SAVE_VERSION).toBe(4);
   // Geçici veri kayda girmez: yalnızca hatlar, ücretler, kalabalık, son gün, çarpanlar, geçmiş.
-  expect(Object.keys(save.sim!.transit!).sort()).toEqual(["crowding", "fares", "lastDay", "lines", "nextLineId"]);
+  // Sürüm 4 istasyonların ölçülmüş son gününü de yazar (kalabalık ve saatlik akış; yeniden
+  // hesaplanamaz, ertesi günün binişini etkiler).
+  expect(Object.keys(save.sim!.transit!).sort()).toEqual(["crowding", "fares", "lastDay", "lines", "nextLineId", "stationCrowding", "stationDay"]);
   expect(Object.keys(save.sim!.traffic!).sort()).toEqual(["factors", "history"]);
   const fromDb = deserializeGame(structuredClone(save)).game;
   const fromFile = deserializeGame(importSave(exportSave(save))).game;

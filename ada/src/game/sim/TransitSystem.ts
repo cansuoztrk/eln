@@ -18,6 +18,7 @@ import {
   type TransitLine,
 } from "../transport/lines";
 import { SeaGrid } from "../transport/sea";
+import { entranceLinks, entranceOf, stationCapacityOf, transferMinutesAt } from "../transport/stations";
 import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
 import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSIT, TRANSPORT } from "./balance";
@@ -127,6 +128,17 @@ export interface Journey {
   to: number;
 }
 
+/** Bir istasyonun bir günü (gün sonunda hesaplanır, kayda yazılır). */
+export interface StationDay {
+  /** Günlük biniş + iniş (bütün hatlar). */
+  flow: number;
+  /** En yoğun saatteki biniş + iniş ve o saat. */
+  peak: number;
+  hour: number;
+  /** En yoğun saatin istasyon kapasitesine oranı (1'in üstü kalabalık). */
+  ratio: number;
+}
+
 export interface TransitSaveState {
   lines: TransitLine[];
   nextLineId: number;
@@ -135,6 +147,10 @@ export interface TransitSaveState {
   crowding: [number, number][];
   /** Hat kimliği → son günün değerleri. */
   lastDay: [number, LineDay][];
+  /** Aşama 4: istasyon kimliği → kalabalık cezası (dk; biniş). Eski kayıtlarda yok. */
+  stationCrowding?: [number, number][];
+  /** Aşama 4: istasyon kimliği → son günün değerleri. */
+  stationDay?: [number, StationDay][];
 }
 
 /**
@@ -156,6 +172,10 @@ export class TransitSystem implements TransitAccess {
   readonly crowding = new Map<number, number>();
   /** Hat kimliği → son tamamlanan günün değerleri. */
   readonly lastDay = new Map<number, LineDay>();
+  /** İstasyon kimliği → kalabalık cezası (dk), günlük yumuşatılmış; istasyonda binen herkese eklenir. */
+  readonly stationCrowding = new Map<number, number>();
+  /** İstasyon kimliği → son tamamlanan günün yükü. */
+  readonly stationDay = new Map<number, StationDay>();
   /** Hatlar ya da sonuçları her değiştiğinde artar (arayüz). */
   version = 0;
 
@@ -227,23 +247,19 @@ export class TransitSystem implements TransitAccess {
   private stopNet(): StopNet {
     if (this.stopCache) return this.stopCache;
     const world = this.city.world;
-    const net = this.net;
     const plans = [...this.plans().values()].filter((p) => p.ok);
     const stopSet = new Set<number>();
     for (const p of plans) for (const id of p.order.seq) stopSet.add(id);
     const stops = [...stopSet].sort((a, b) => a - b);
     const index = new Map(stops.map((id, i) => [id, i]));
     const S = stops.length;
-    // Yürüme alanları.
+    // Yürüme alanları (istasyonda bağlı metro girişleri dahil).
     const around: ReachEntry[][] = [];
     const near = new Map<number, { stop: number; time: number }[]>();
+    const links = entranceLinks(world, this.isActive);
     stops.forEach((id, i) => {
       const b = world.buildings.get(id)!;
-      const root = net.access(b);
-      const entries = root ? reachFrom(net, root, net.walk, this.walkLimitOf(b), () => true).entries : [];
-      // Durağın kendisi de alanındadır (0 dk).
-      if (!entries.some((e) => e.id === id)) entries.unshift({ id, time: 0, meters: 0 });
-      entries.sort((a, c) => a.id - c.id);
+      const entries = this.walkArea(b, links.get(id) ?? null);
       around.push(entries);
       for (const e of entries) {
         let list = near.get(e.id);
@@ -282,6 +298,9 @@ export class TransitSystem implements TransitAccess {
       const wait = p.headway / 2;
       return { wait, cost: wait + MODE_CHOICE.boardingPenalty + this.fares[p.line.mode] / MODE_CHOICE.valueOfTimePerMinute + (this.crowding.get(p.line.id) ?? 0) };
     });
+    // İstasyonda hat değiştirme süresi (peronlar arası) ve istasyon kalabalığı; otobüs durağında 0.
+    const xfer = stops.map((id) => transferMinutesAt(world.buildings.get(id)));
+    const crowdAt = stops.map((id) => this.stationCrowding.get(id) ?? 0);
     const rideTime = plans.map((p) => p.legs.map((l) => l.minutes + LINE_VEHICLES[p.line.mode].dwellMinutes));
 
     const cost = new Float32Array(S * S).fill(Infinity);
@@ -315,10 +334,12 @@ export class TransitSystem implements TransitAccess {
         if (done[u] || out.key > dist[u]) continue;
         done[u] = 1;
         if (u < S) {
-          const transfer = u === s0 ? 0 : MODE_CHOICE.transferPenalty;
+          const again = u !== s0;
+          const transfer = again ? MODE_CHOICE.transferPenalty + xfer[u] : 0;
+          const walkIn = again ? xfer[u] : 0;
           for (const v of boardAt[u]) {
             const bc = boardCost[platPlan[v - S]];
-            relax(u, v, bc.cost + transfer, bc.wait);
+            relax(u, v, bc.cost + transfer + crowdAt[u], bc.wait + walkIn);
           }
           // Yürüyerek aktarma yalnızca bir hattan indikten sonra (ilk durakta yürümek, kapıdan kapıya yürümektir).
           if (u !== s0) for (const w of walkTo[u]) relax(u, w.to, w.time + MODE_CHOICE.transferPenalty, w.time);
@@ -341,6 +362,35 @@ export class TransitSystem implements TransitAccess {
     }
     this.stopCache = { stops, index, near, around, plans, platBase, S, N, cost, time, pred, platPlan, platPos };
     return this.stopCache;
+  }
+
+  /**
+   * Durağın yürüme alanı (kimlik sırasıyla): kendi kapısından ve, istasyonsa, bağlı metro
+   * girişlerinden (girişten perona yürüme süresi eklenir). Durağın kendisi 0 dk'dadır.
+   */
+  private walkArea(b: Building, entrances: readonly Building[] | null): ReachEntry[] {
+    const net = this.net;
+    const root = net.access(b);
+    let entries = root ? reachFrom(net, root, net.walk, this.walkLimitOf(b), () => true).entries : [];
+    if (entrances?.length) {
+      const best = new Map<number, ReachEntry>();
+      for (const e of entries) best.set(e.id, e);
+      for (const en of entrances) {
+        const r = net.access(en);
+        if (!r) continue;
+        const extra = entranceOf(en)!.walkMinutes;
+        for (const e of reachFrom(net, r, net.walk, this.walkLimitOf(en), () => true).entries) {
+          const t = e.time + extra;
+          const prev = best.get(e.id);
+          if (!prev || t < prev.time) best.set(e.id, { id: e.id, time: t, meters: e.meters });
+        }
+      }
+      entries = [...best.values()];
+    }
+    // Durağın kendisi de alanındadır (0 dk).
+    if (!entries.some((e) => e.id === b.id)) entries.unshift({ id: b.id, time: 0, meters: 0 });
+    entries.sort((a, c) => a.id - c.id);
+    return entries;
   }
 
   /** Bir yapıya yürüme mesafesindeki duraklar (dizin, süre). */
@@ -532,8 +582,62 @@ export class TransitSystem implements TransitAccess {
       const next = prev + TRAFFIC.smoothing * (target - prev);
       if (next > 0.01) this.crowding.set(id, Math.round(next * 100) / 100);
     });
+    this.settleStations(plans, loads);
     this.invalidate();
     return out;
+  }
+
+  /**
+   * İstasyonların günü: bütün hatların o istasyondaki binişi ve inişi saatlere bölünür; en yoğun
+   * saat istasyonun saatlik kapasitesiyle karşılaştırılır. Kapasite aşılırsa istasyonda binenlerin
+   * algıladığı süre artar (hat kalabalığı gibi, günlük yumuşatılmış). Otobüs durağının sınırı yoktur.
+   */
+  private settleStations(plans: readonly LinePlan[], loads: readonly LineLoad[]): void {
+    const world = this.city.world;
+    const flows = new Map<number, Float64Array>();
+    plans.forEach((plan, i) => {
+      const load = loads[i];
+      if (!load) return;
+      const L = plan.order.seq.length;
+      for (let k = 0; k < L; k++) {
+        const id = plan.order.seq[k];
+        if (stationCapacityOf(world.buildings.get(id)) <= 0) continue;
+        let arr = flows.get(id);
+        if (!arr) flows.set(id, (arr = new Float64Array(24)));
+        for (let g = 0; g < GROUP_COUNT; g++) {
+          const v = load.board[g * L + k] + load.alight[g * L + k];
+          if (!v) continue;
+          const share = profileShares(GROUPS[g]);
+          for (let h = 0; h < 24; h++) arr[h] += v * share[h];
+        }
+      }
+    });
+    const before = new Map(this.stationCrowding);
+    this.stationCrowding.clear();
+    this.stationDay.clear();
+    const ids = [...new Set([...flows.keys(), ...before.keys()])].sort((a, b) => a - b);
+    for (const id of ids) {
+      const cap = stationCapacityOf(world.buildings.get(id));
+      if (cap <= 0) continue;
+      const arr = flows.get(id);
+      let peak = 0;
+      let hour = 0;
+      let flow = 0;
+      if (arr) {
+        for (let h = 0; h < 24; h++) {
+          flow += arr[h];
+          if (arr[h] > peak) {
+            peak = arr[h];
+            hour = h;
+          }
+        }
+        this.stationDay.set(id, { flow, peak, hour, ratio: peak / cap });
+      }
+      const target = MODE_CHOICE.crowdingMinutes * Math.max(0, peak / cap - 1);
+      const prev = before.get(id) ?? 0;
+      const next = prev + TRAFFIC.smoothing * (target - prev);
+      if (next > 0.01) this.stationCrowding.set(id, Math.round(next * 100) / 100);
+    }
   }
 
   /**
@@ -624,6 +728,8 @@ export class TransitSystem implements TransitAccess {
       fares: { ...this.fares },
       crowding: [...this.crowding.entries()].sort((a, b) => a[0] - b[0]),
       lastDay: [...this.lastDay.entries()].sort((a, b) => a[0] - b[0]).map(([id, d]) => [id, { ...d }]),
+      stationCrowding: [...this.stationCrowding.entries()].sort((a, b) => a[0] - b[0]),
+      stationDay: [...this.stationDay.entries()].sort((a, b) => a[0] - b[0]).map(([id, d]) => [id, { ...d }]),
     };
   }
 
@@ -632,6 +738,8 @@ export class TransitSystem implements TransitAccess {
     this.lines = [];
     this.crowding.clear();
     this.lastDay.clear();
+    this.stationCrowding.clear();
+    this.stationDay.clear();
     this.fares = { ...TRANSIT.defaultFare };
     this.nextLineId = 1;
     if (raw) {
@@ -659,6 +767,18 @@ export class TransitSystem implements TransitAccess {
         if (n(d.energy) > 0) day.energy = n(d.energy);
         this.lastDay.set(row[0], day);
       }
+      // İstasyon kayıtları (sürüm 4): yapı kimliği; geçersiz satırlar atlanır (yapı yüklemeden sonra
+      // `sanitize` ile denetlenir).
+      const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
+      for (const row of Array.isArray(raw.stationCrowding) ? raw.stationCrowding : []) {
+        if (Array.isArray(row) && Number.isInteger(row[0]) && num(row[1]) > 0) this.stationCrowding.set(row[0], num(row[1]));
+      }
+      for (const row of Array.isArray(raw.stationDay) ? raw.stationDay : []) {
+        if (!Array.isArray(row) || !Number.isInteger(row[0]) || typeof row[1] !== "object" || !row[1]) continue;
+        const d = row[1] as Partial<StationDay>;
+        const hour = Number.isInteger(d.hour) && (d.hour as number) >= 0 && (d.hour as number) < 24 ? (d.hour as number) : 0;
+        this.stationDay.set(row[0], { flow: num(d.flow), peak: num(d.peak), hour, ratio: num(d.ratio) });
+      }
     }
     this.invalidate(true);
   }
@@ -674,6 +794,10 @@ export class TransitSystem implements TransitAccess {
         const b = world.buildings.get(id);
         if (!b || !isStopFor(l.mode, b.defId)) removeStop(l, id);
       }
+    }
+    // İstasyon kayıtları yalnızca var olan istasyonlar için tutulur.
+    for (const map of [this.stationCrowding, this.stationDay]) {
+      for (const id of [...map.keys()]) if (stationCapacityOf(world.buildings.get(id)) <= 0) map.delete(id);
     }
     this.invalidate(true);
   }

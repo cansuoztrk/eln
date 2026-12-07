@@ -1,3 +1,4 @@
+import { TRACK_BY_KEY } from "../src/game/catalog/rail";
 import { Economy } from "../src/game/economy/economy";
 import { Game } from "../src/game/game";
 import type { Rotation } from "../src/game/core/math";
@@ -185,4 +186,39 @@ export function ferryStrait(opts: { island?: boolean } = {}): { g: Game; homes: 
   for (const h of homes) households(g, h, 10, { size: 2, workers: 2, kind: 1 });
   g.sim.employment.assign(sortedHouseholds(g));
   return { g, homes, offices, west, east, fire };
+}
+
+/**
+ * Raylı koridor (Aşama 4): `busCorridor` kasabası ve aynı yol (z = 10) boyunca, yolla paylaşılan
+ * çift hatlı tramvay rayı (x 5–58); batı (12,11) ve doğu (47,11) tramvay durakları, tramvay deposu
+ * (20..22, 11..12). Yolun altında z = 11 boyunca metro tüneli (x 5–58): batı (13..14, 11) ve doğu
+ * (44..45, 11) metro istasyonları, metro deposu (34..37, 11..12). Elektrik ve su yol boyunca.
+ */
+export function railCorridor(opts: { perHome?: number } = {}): ReturnType<typeof busCorridor> & {
+  tramWest: Building;
+  tramEast: Building;
+  metroWest: Building;
+  metroEast: Building;
+} {
+  const base = busCorridor({ perHome: opts.perHome });
+  const g = base.g;
+  for (const kind of ["power", "water"] as const) line(g, kind, 5, 10, 58, 10);
+  const tramWest = place(g, "tram_stop", 12, 11, 2);
+  const tramEast = place(g, "tram_stop", 47, 11, 2);
+  place(g, "tram_depot", 20, 11, 2);
+  const metroWest = place(g, "metro_station", 13, 11, 2);
+  const metroEast = place(g, "metro_station", 44, 11, 2);
+  place(g, "metro_depot", 34, 11, 2);
+  for (const [type, z] of [
+    [TRACK_BY_KEY.tram.id, 10],
+    [TRACK_BY_KEY.metro.id, 11],
+  ] as const) {
+    const r = g.buildTrack(5, z, 58, z, type);
+    if (!r.ok) throw new Error(`ray z=${z}: ${r.message}`);
+  }
+  g.sim.refresh();
+  for (const b of [tramWest, tramEast, metroWest, metroEast]) {
+    if (!g.sim.city.sims.get(b.id)?.active) throw new Error(`${b.defId} #${b.id} çalışmıyor`);
+  }
+  return { ...base, tramWest, tramEast, metroWest, metroEast };
 }

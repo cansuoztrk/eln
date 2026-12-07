@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { CategoryId, ServiceType } from "../game/catalog/buildings";
+import type { TrackTypeId } from "../game/catalog/rail";
 import { DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, type BridgeTypeId, type LineModeId, type RoadTypeId } from "../game/catalog/transport";
 import type { Rotation } from "../game/core/math";
 import type { Transaction } from "../game/economy/economy";
@@ -15,7 +16,7 @@ import { loadSettings, type Settings } from "../persistence/settings";
 import type { DraftStops } from "../game/transport/lineDraft";
 
 export type Screen = "menu" | "game";
-export type ToolId = "select" | "build" | "road" | "network" | "bulldoze" | "terrain" | "regions" | "line";
+export type ToolId = "select" | "build" | "road" | "network" | "bulldoze" | "terrain" | "regions" | "line" | "track";
 /** Yol aracının işi: yol yapmak (ya da türünü değiştirmek), köprü kurmak, kaldırmak. */
 export type RoadMode = "build" | "bridge" | "remove";
 export type DialogId = "newGame" | "saves" | "settings" | "help" | "gameMenu" | "exitConfirm" | "saveCopy" | "stats";
@@ -150,6 +151,9 @@ export interface UIState {
   roadMode: RoadMode;
   roadType: RoadTypeId;
   bridgeType: BridgeTypeId;
+  /** Ray aracının türü ve işi (döşe / kaldır). */
+  trackType: TrackTypeId;
+  trackRemove: boolean;
   lineDraft: LineDraftState | null;
   /** Ayrıntısı açık yol karesi. */
   selectedRoadTile: number | null;
@@ -221,6 +225,8 @@ export const useUI = create<UIState>(() => ({
   roadMode: "build",
   roadType: DEFAULT_ROAD_TYPE,
   bridgeType: DEFAULT_BRIDGE_TYPE,
+  trackType: 1,
+  trackRemove: false,
   lineDraft: null,
   selectedRoadTile: null,
   selectedLineId: null,

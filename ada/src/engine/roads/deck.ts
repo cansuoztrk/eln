@@ -16,7 +16,14 @@ export class DeckHeights {
   private readonly to: Float32Array;
   private readonly axis: Uint8Array;
 
-  constructor(world: World) {
+  /**
+   * `layer`: köprü dizisi (yol köprüleri `world.bridge`, ray köprüleri `world.trackBridge`).
+   * Aynı sınıf iki köprü türünün de tabliyesini tutar.
+   */
+  constructor(
+    world: World,
+    private readonly layer: (w: World) => Uint8Array = (w) => w.bridge,
+  ) {
     this.width = world.width;
     const n = world.width * world.height;
     this.from = new Float32Array(n).fill(NaN);
@@ -32,7 +39,7 @@ export class DeckHeights {
         this.to[t] = NaN;
       }
     }
-    this.spans = allBridgeSpans(world);
+    this.spans = allBridgeSpans(world, this.layer(world));
     for (const s of this.spans) {
       const L = s.tiles.length;
       s.tiles.forEach((t, k) => {

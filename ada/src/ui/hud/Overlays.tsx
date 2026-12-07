@@ -90,6 +90,7 @@ const TOOL_TIPS: Record<ToolId, string> = {
   bulldoze: "Yapıya tıkla: yık · Yolda sürükle: kaldır · Sağ tık: bitir",
   terrain: "Basılı tut: uygula · Sağ sürükle: kaydır · Sağ tık: bitir",
   regions: "Bir adaya tıkla: ayrıntılar ve keşif",
+  track: "Basılı tutup sürükle: ray döşe · Shift: kaldır · Sağ tık: bitir",
 };
 
 export function StatusLine() {
