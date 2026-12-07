@@ -8,6 +8,18 @@ export default defineConfig({
   build: {
     target: "es2022",
     chunkSizeWarningLimit: 1200,
+    rolldownOptions: {
+      output: {
+        // Kütüphaneler ayrı parçalar: oyun güncellenince tarayıcı önbelleğindeki three.js ve React
+        // yeniden indirilmez; büyük diyaloglar ve sonradan gelen çizimler zaten ayrı parçalardır.
+        codeSplitting: {
+          groups: [
+            { name: "three", test: /node_modules[\\/]three[\\/]/ },
+            { name: "react", test: /node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/ },
+          ],
+        },
+      },
+    },
   },
   server: { port: 5173, strictPort: false },
   preview: { port: 4173, strictPort: true },

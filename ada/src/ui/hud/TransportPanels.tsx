@@ -5,15 +5,15 @@ import { formatMoney, formatNumber } from "../../game/economy/economy";
 import { bridgeSpanAt } from "../../game/rules/bridges";
 import { TRANSIT } from "../../game/sim/balance";
 import { LEVEL_NAMES, MODE_KEYS, MODE_NAMES, type TrafficLevel } from "../../game/sim/TrafficSystem";
-import { SERVICE_MINUTES } from "../../game/sim/TransitSystem";
 import { TRAFFIC_COLORS } from "../../game/sim/transportLayers";
-import { isLoop, LINE_COLORS, type LinePlan } from "../../game/transport/lines";
+import { isLoop, LINE_COLORS, lineDailyCost, nightVehicles, runsPerDay, serviceHours, type LinePlan } from "../../game/transport/lines";
 import type { Game } from "../../game/game";
 import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { formatKm, formatMinutes } from "../format";
 import { Meter, pct, Row } from "./Panels";
+import { ScheduleFields, scheduleSummary } from "./ScheduleFields";
 import { useRevealMap } from "./sheet";
 
 /**
@@ -21,8 +21,6 @@ import { useRevealMap } from "./sheet";
  * simülasyonun o anki durumundan (yol grafiği, trafik ataması, hat çözümü) ya da son tamamlanan
  * günün kayıtlarından okunur; tahmin olanlar öyle yazılır.
  */
-
-const SERVICE_HOURS = `${String(TRANSIT.serviceStartHour).padStart(2, "0")}.00–${String(TRANSIT.serviceEndHour).padStart(2, "0")}.00`;
 
 function useHour(): number {
   const clock = useUI((s) => s.clock);
@@ -306,8 +304,10 @@ export function LineDetails({ id }: { id: number }) {
   const day = transit.lastDay.get(id) ?? null;
   const crowd = transit.crowding.get(id) ?? 0;
   const fare = transit.fares[mode];
-  const runs = SERVICE_MINUTES / line.headway;
+  const runs = runsPerDay(line);
   const hourly = (60 / line.headway) * v.capacity;
+  const night = serviceHours(line).night > 0;
+  const nightCount = nightVehicles(plan);
   const ferry = mode === "ferry";
   const loop = isLoop(line);
   const stopNo = new Map(line.stops.map((s, k) => [s, k + 1]));
@@ -331,7 +331,7 @@ export function LineDetails({ id }: { id: number }) {
       </header>
       {plan.ok ? (
         <p className="desc">
-          <span className="plus">Çalışıyor.</span> Seferler her gün {SERVICE_HOURS} arası.
+          <span className="plus">Çalışıyor.</span> Seferler: {scheduleSummary(line)}.
         </p>
       ) : (
         <ul className="problems" data-testid="line-problems">
@@ -346,9 +346,10 @@ export function LineDetails({ id }: { id: number }) {
         {ferry && <Fact label="Terminaller" value={line.stops.map((s) => stopName(game, s)).join(loop ? " → " : " ↔ ")} />}
         <Fact label="Hat uzunluğu (bir tur)" value={formatKm(plan.meters)} />
         <Fact label="Bir tur" value={formatMinutes(plan.cycle)} testId="line-cycle" />
-        <Fact label="Araç" value={`${plan.vehicles} ${v.name.toLocaleLowerCase("tr")}`} testId="line-vehicles" />
+        <Fact label="Araç" value={`${plan.vehicles} ${v.name.toLocaleLowerCase("tr")}${night ? ` · gece ${nightCount}` : ""}`} testId="line-vehicles" />
         <Fact label="Günlük sefer" value={formatNumber(runs, 1)} testId="line-runs" />
         <Fact label="Kapasite" value={`${v.capacity} yolcu/araç · saatte ${formatNumber(hourly)} yolcu`} />
+        {night && <Fact label="Gece kapasitesi" value={`saatte ${formatNumber((60 / line.nightHeadway) * v.capacity)} yolcu`} testId="line-night-capacity" />}
         <Fact label={ferry ? "Ortalama bekleme" : "Durakta ortalama bekleme"} value={formatMinutes(line.headway / 2)} />
         {crowd > 0 && <Fact label="Kalabalık" value={`+${formatNumber(crowd, 1)} dk algılanan süre (araçlar dolu)`} tone="warn" />}
         <Fact label="Bilet" value={formatMoney(fare)} />
@@ -361,10 +362,14 @@ export function LineDetails({ id }: { id: number }) {
           </button>
         ))}
       </div>
+      <ScheduleFields value={line} onChange={(patch) => session.setLineSchedule(id, patch)} testPrefix="line" />
       {plan.ok && forward.length > 0 && (
-        <>
-          <h4>{ferry ? "Yolculuk süreleri" : "Duraklar arası"}</h4>
-          <ul className="facts legs" data-testid="line-legs">
+        <details className="fold">
+          <summary>
+            <span className="muted small">{ferry ? "Yolculuk süreleri" : "Duraklar arası"}</span>
+            <strong>{forward.length} bacak</strong>
+          </summary>
+          <ul className="facts legs fold-body" data-testid="line-legs">
             {forward.map((leg, k) => (
               <Fact
                 key={k}
@@ -373,7 +378,7 @@ export function LineDetails({ id }: { id: number }) {
               />
             ))}
           </ul>
-        </>
+        </details>
       )}
       <h4>Dün</h4>
       {day ? (
@@ -391,7 +396,7 @@ export function LineDetails({ id }: { id: number }) {
         </>
       ) : (
         <p className="muted small" data-testid="line-day-empty">
-          Yolcu, gelir ve gider ilk gün sonunda hesaplanır. Bugünkü araç sayısıyla işletme gideri günde {formatMoney(plan.ok ? plan.vehicles * v.dailyCost : 0)}.
+          Yolcu, gelir ve gider ilk gün sonunda hesaplanır. Bugünkü araç sayısı ve sefer saatleriyle işletme gideri günde {formatMoney(plan.ok ? Math.round(lineDailyCost(plan)) : 0)}.
         </p>
       )}
       <div className="panel-actions">
@@ -508,9 +513,16 @@ export function TransportPanel() {
             <Row label="Kişi yolculuğu (gidiş + dönüş)" value={formatNumber(Math.round(o.trips))} testId="transport-trips" />
             <Row label="Ortalama süre (kapıdan kapıya)" value={formatMinutes(o.avgMinutes)} />
             <Row label="Toplu taşıma payı" value={pct(o.transitShare, 1)} />
-            {MODE_KEYS.map((m) => (
-              <Row key={m} label={`· ${MODE_NAMES[m]}`} value={formatNumber(Math.round(o.byMode[m]))} tone="muted" />
-            ))}
+            <details className="fold">
+              <summary>
+                <span className="muted small">Ulaşım biçimine göre</span>
+              </summary>
+              <div className="fold-body">
+                {MODE_KEYS.map((m) => (
+                  <Row key={m} label={MODE_NAMES[m]} value={formatNumber(Math.round(o.byMode[m]))} tone="muted" />
+                ))}
+              </div>
+            </details>
             <Row label="Yol araç seferi" value={formatNumber(Math.round(o.vehicleTrips))} testId="transport-vehicle-trips" />
             {o.unreachable > 0 && <Row label="Yapılamayan yolculuk (yol ya da hat yok)" value={formatNumber(Math.round(o.unreachable))} tone="warn" />}
           </>

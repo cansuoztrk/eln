@@ -4,6 +4,7 @@ import { MinHeap } from "../core/heap";
 import type { Building, World } from "../world/world";
 import { chooseAccess, type AccessPoint } from "./access";
 import { RoadGraph } from "./RoadGraph";
+import type { Timings } from "../core/timings";
 import { buildTree, carCost, findRoute, vehicleCost, walkCost, type CostModel, type RouteResult, type Tree } from "./routing";
 
 /** Ağaç önbelleğinin bellek sınırı (bayt): düğüm başına 12 bayt (süre, sonraki kesim, sıra). */
@@ -24,6 +25,8 @@ export class TransportNetwork {
   version = 0;
   private readonly accessCache = new Map<number, AccessPoint | null>();
   private indexCache: { atNode: number[][]; atSection: number[][] } | null = null;
+  /** İsteğe bağlı süre ölçümü (yalnızca ölçüm koşuları). */
+  timings: Timings | null = null;
   private readonly carTrees = new Map<number, Tree>();
   private readonly walkTrees = new Map<number, Tree>();
   private routing: Float32Array | null = null;
@@ -204,14 +207,20 @@ export class TransportNetwork {
   carTree(root: AccessPoint): Tree {
     const hit = this.carTrees.get(root.tile);
     if (hit) return hit;
-    return this.remember(this.carTrees, root.tile, buildTree(this.graph, root, this.car, Infinity, this.heap));
+    this.timings?.start("rota ağaçları");
+    const tree = buildTree(this.graph, root, this.car, Infinity, this.heap);
+    this.timings?.stop();
+    return this.remember(this.carTrees, root.tile, tree);
   }
 
   /** Bir giriş noktasına yürüme ağacı (en uzun yürüme süresiyle sınırlı). */
   walkTree(root: AccessPoint): Tree {
     const hit = this.walkTrees.get(root.tile);
     if (hit) return hit;
-    return this.remember(this.walkTrees, root.tile, buildTree(this.graph, root, this.walk, MODE_CHOICE.maxWalkMinutes, this.heap));
+    this.timings?.start("rota ağaçları");
+    const tree = buildTree(this.graph, root, this.walk, MODE_CHOICE.maxWalkMinutes, this.heap);
+    this.timings?.stop();
+    return this.remember(this.walkTrees, root.tile, tree);
   }
 
   // ───────────── Sorgular ─────────────

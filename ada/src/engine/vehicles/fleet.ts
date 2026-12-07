@@ -1,8 +1,7 @@
 import { LINE_VEHICLES, roadTypeDef, TILE_METERS } from "../../game/catalog/transport";
 import type { Game } from "../../game/game";
 import { categoryShares, type Assignment, type HourState } from "../../game/sim/TrafficSystem";
-import { inService } from "../../game/sim/TransitSystem";
-import type { LinePlan } from "../../game/transport/lines";
+import { vehiclesAt, type LinePlan } from "../../game/transport/lines";
 import { SEA_LEVEL } from "../../game/world/world";
 import { pointAt, roadLanePath, seaPath, segmentAt, type LanePath } from "./paths";
 
@@ -102,6 +101,8 @@ interface LineRunner {
   id: number;
   mode: "bus" | "ferry";
   color: number;
+  /** Hattın çözümü: saatin araç sayısı sefer düzeninden (gündüz / gece) gelir. */
+  plan: LinePlan;
   n: number;
   legs: LineLeg[];
   start: number[];
@@ -510,7 +511,7 @@ export class Fleet {
         T += l.drive + l.dwell;
       }
       const prev = this.runners.find((r) => r.id === plan.line.id);
-      out.push({ id: plan.line.id, mode, color: plan.line.color, n: plan.vehicles, legs, start, T, fill: legs.map(() => NaN), fade: prev?.fade ?? 0 });
+      out.push({ id: plan.line.id, mode, color: plan.line.color, plan, n: plan.vehicles, legs, start, T, fill: legs.map(() => NaN), fade: prev?.fade ?? 0 });
     }
     this.runners = out;
     this.fillKey = "";
@@ -543,9 +544,12 @@ export class Fleet {
     this.updateFill(g, hour);
     this.linePool.push(...this.lines);
     this.lines.length = 0;
-    const on = inService(hour);
     const o = this.tmp;
     for (const r of this.runners) {
+      // Saatin araç sayısı hattın sefer düzeninden: gündüz, gece seferi ya da hiç (söner).
+      const count = vehiclesAt(r.plan, hour);
+      const on = count > 0;
+      if (on) r.n = count;
       r.fade = Math.max(0, Math.min(1, r.fade + (on ? 1 : -1) * Math.max(ctx.dt, 0) * 2));
       if (r.fade <= 0) continue;
       for (let i = 0; i < r.n; i++) {

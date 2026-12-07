@@ -146,12 +146,28 @@ export class HappinessSystem {
     let pop = 0;
     let hSum = 0;
     let tSum = 0;
-    const homeSums = new Map<number, { v: number; n: number }>();
+    // Konut başına toplama yuvası: hane başına tek arama, nesne üretmeden. Toplamlar hane kimliği
+    // sırasıyla birikir (öncekiyle aynı sıra, dolayısıyla bit düzeyinde aynı sonuç).
+    const homes = state.index().homes;
+    const slotOf = new Map<number, number>();
+    for (let i = 0; i < homes.length; i++) slotOf.set(homes[i].id, i);
+    const homeV = new Float64Array(homes.length);
+    const homeN = new Float64Array(homes.length);
+    const homeSim: (BuildingSim | undefined)[] = new Array(homes.length);
     const list = state.householdsById();
     for (const h of list) {
-      const home = state.world.buildings.get(h.home);
-      if (!home) continue;
-      writeFactors(h, home, state.sim(home.id), this.ctx, v);
+      const slot = slotOf.get(h.home);
+      let home: Building | undefined;
+      let sim: BuildingSim;
+      if (slot !== undefined) {
+        home = homes[slot];
+        sim = homeSim[slot] ?? (homeSim[slot] = state.sim(home.id));
+      } else {
+        home = state.world.buildings.get(h.home);
+        if (!home) continue;
+        sim = state.sim(home.id);
+      }
+      writeFactors(h, home, sim, this.ctx, v);
       const target = scoreOfValues(v);
       if (hours > 0) {
         h.happiness += (target - h.happiness) * k;
@@ -172,14 +188,13 @@ export class HappinessSystem {
         sumV[i] += x * h.size;
         sumN[i] += h.size;
       }
-      let hs = homeSums.get(home.id);
-      if (!hs) homeSums.set(home.id, (hs = { v: 0, n: 0 }));
-      hs.v += h.happiness * h.size;
-      hs.n += h.size;
+      if (slot !== undefined) {
+        homeV[slot] += h.happiness * h.size;
+        homeN[slot] += h.size;
+      }
     }
-    for (const b of state.index().homes) {
-      const s = homeSums.get(b.id);
-      state.sim(b.id).happiness = s && s.n > 0 ? s.v / s.n : null;
+    for (let i = 0; i < homes.length; i++) {
+      state.sim(homes[i].id).happiness = homeN[i] > 0 ? homeV[i] / homeN[i] : null;
     }
     this.city = pop > 0 ? hSum / pop : null;
     this.target = pop > 0 ? tSum / pop : null;

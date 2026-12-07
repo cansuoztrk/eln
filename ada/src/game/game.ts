@@ -9,7 +9,7 @@ import { applyRoad, applyRoadRemoval, planRoad, planRoadRemoval, roadPath, type 
 import { applyBridge, planBridge, type BridgePlan } from "./rules/bridges";
 import { BRIDGE_TYPES, DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, LINE_VEHICLES, MODES, roadTypeDef, type BridgeTypeId, type LineModeId, type RoadTypeId } from "./catalog/transport";
 import { removalCuts } from "./transport/connectivity";
-import { isStopFor, LINE_COLORS, normalizeHeadway, type LinePlan, type TransitLine } from "./transport/lines";
+import { DEFAULT_SCHEDULE, isStopFor, LINE_COLORS, normalizeHeadway, normalizeNightHeadway, normalizeServiceHours, type LinePlan, type TransitLine } from "./transport/lines";
 import { TRANSIT } from "./sim/balance";
 import { fitWaypoints } from "./sim/TransitSystem";
 import { runBrush, type BrushInput, type BrushResult } from "./rules/terrainTools";
@@ -68,6 +68,11 @@ export interface LineDraft {
   loop: boolean;
   headway?: number;
   waypoints?: number[][];
+  /** Sefer saatleri (verilmezse var olan ya da varsayılan 06.00–23.00). */
+  firstHour?: number;
+  lastHour?: number;
+  /** Gece seferi aralığı (dk); 0: gece seferi yok. */
+  nightHeadway?: number;
 }
 
 export interface ActionResult {
@@ -390,6 +395,7 @@ export class Game {
   // ───────────── Toplu taşıma hatları ─────────────
 
   private draftLine(d: LineDraft, base?: TransitLine): TransitLine {
+    const hours = normalizeServiceHours(d.firstHour ?? base?.firstHour ?? DEFAULT_SCHEDULE.firstHour, d.lastHour ?? base?.lastHour ?? DEFAULT_SCHEDULE.lastHour);
     const line: TransitLine = {
       id: base?.id ?? 0,
       mode: d.mode,
@@ -399,6 +405,9 @@ export class Game {
       headway: normalizeHeadway(d.headway ?? base?.headway ?? TRANSIT.defaultHeadway[d.mode], d.mode),
       waypoints: (d.waypoints ?? base?.waypoints ?? []).map((w) => [...w]),
       color: base?.color ?? (this.sim.transit.nextLineId - 1) % LINE_COLORS.length,
+      firstHour: hours.firstHour,
+      lastHour: hours.lastHour,
+      nightHeadway: normalizeNightHeadway(d.nightHeadway ?? base?.nightHeadway ?? 0),
     };
     fitWaypoints(line);
     return line;
@@ -435,7 +444,8 @@ export class Game {
     const plan = this.previewLine(d);
     if (!plan.ok) return { ok: false, message: plan.problems[0] ?? "Hat kurulamaz." };
     const draft = this.draftLine(d);
-    const line = transit.addLine({ mode: draft.mode, name: draft.name, stops: draft.stops, loop: draft.loop, headway: draft.headway, waypoints: draft.waypoints, color: draft.color });
+    const { id: _id, ...fields } = draft;
+    const line = transit.addLine(fields);
     this.sim.onLinesChanged();
     this.events.emit("lines", transit.version);
     this.touch();
@@ -454,6 +464,9 @@ export class Game {
       loop: d.loop ?? cur.loop,
       headway: d.headway ?? cur.headway,
       waypoints: d.waypoints ?? cur.waypoints,
+      firstHour: d.firstHour ?? cur.firstHour,
+      lastHour: d.lastHour ?? cur.lastHour,
+      nightHeadway: d.nightHeadway ?? cur.nightHeadway,
     };
     if (d.stops || d.loop !== undefined || d.waypoints) {
       for (const sid of merged.stops) {
@@ -464,7 +477,16 @@ export class Game {
       if (!plan.ok) return { ok: false, message: plan.problems[0] ?? "Hat bu duraklarla çalışamaz." };
     }
     const draft = this.draftLine(merged, cur);
-    transit.updateLine(id, { name: draft.name, stops: draft.stops, loop: draft.loop, headway: draft.headway, waypoints: draft.waypoints });
+    transit.updateLine(id, {
+      name: draft.name,
+      stops: draft.stops,
+      loop: draft.loop,
+      headway: draft.headway,
+      waypoints: draft.waypoints,
+      firstHour: draft.firstHour,
+      lastHour: draft.lastHour,
+      nightHeadway: draft.nightHeadway,
+    });
     this.sim.onLinesChanged();
     this.events.emit("lines", transit.version);
     this.touch();

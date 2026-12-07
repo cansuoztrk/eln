@@ -345,9 +345,15 @@ export const TRANSIT = {
   /** Seçilebilen sefer aralıkları (dk). */
   headways: [5, 10, 15, 20, 30, 45, 60] as readonly number[],
   defaultHeadway: { bus: 10, ferry: 20 } as Record<"bus" | "ferry", number>,
-  /** Seferlerin başladığı ve bittiği saat (bu aralık dışında hat çalışmaz). */
+  /** Varsayılan sefer saatleri: ilk sefer ve gündüz seferlerinin bittiği saat (hat başına değişir). */
   serviceStartHour: 6,
   serviceEndHour: 23,
+  /** Araç başına günlük gider bu kadar saatlik bir sefer günü içindir (06.00–23.00). */
+  referenceServiceHours: 17,
+  /** Seçilebilen gece seferi aralıkları (dk). */
+  nightHeadways: [15, 20, 30, 45, 60] as readonly number[],
+  /** Gece seferi açılınca önerilen aralık (dk). */
+  defaultNightHeadway: 30,
   /** Bilet ücreti (₺): varsayılan, en fazla ve adım. */
   defaultFare: { bus: 1, ferry: 2 } as Record<"bus" | "ferry", number>,
   maxFare: { bus: 5, ferry: 8 } as Record<"bus" | "ferry", number>,

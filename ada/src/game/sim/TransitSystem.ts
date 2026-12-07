@@ -1,7 +1,7 @@
 import { LINE_MODES, LINE_VEHICLES, type LineModeId } from "../catalog/transport";
 import { MinHeap } from "../core/heap";
 import { reachFrom, stopWalkMinutes, type ReachEntry } from "../transport/accessibility";
-import { forwardLegCount, isStopFor, normalizeHeadway, planLine, type LinePlan, type TransitLine } from "../transport/lines";
+import { DEFAULT_SCHEDULE, forwardLegCount, headwayAt, isStopFor, lineDailyCost, normalizeHeadway, normalizeNightHeadway, normalizeServiceHours, planLine, type LinePlan, type TransitLine } from "../transport/lines";
 import { SeaGrid } from "../transport/sea";
 import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
@@ -32,13 +32,10 @@ export function profileShares(name: keyof typeof PROFILES): Float64Array {
   return hit;
 }
 
-/** Hat çalışıyor mu (sefer saatleri içinde mi). */
+/** Varsayılan sefer saatleri içinde mi (hat başına saatler: `headwayAt`). */
 export function inService(hour: number): boolean {
   return hour >= TRANSIT.serviceStartHour && hour < TRANSIT.serviceEndHour;
 }
-
-/** Günlük sefer süresi (dk). */
-export const SERVICE_MINUTES = (TRANSIT.serviceEndHour - TRANSIT.serviceStartHour) * 60;
 
 /** Bir hattın günlük yolcu yükü: grup × bacak (`g * L + k`). */
 export interface LineLoad {
@@ -436,9 +433,13 @@ export class TransitSystem implements TransitAccess {
 
   // ───────────── Yük, kapasite, gelir ─────────────
 
-  /** Hattın saatlik kapasitesi (yolcu/sa): sefer saati içinde (60 / sefer aralığı) × araç kapasitesi. */
+  /**
+   * Hattın saatlik kapasitesi (yolcu/sa): (60 / o saatin sefer aralığı) × araç kapasitesi;
+   * sefer olmayan saatte 0 (gündüz saatleri ve gece seferi hat başınadır).
+   */
   hourlyCapacity(line: TransitLine, hour: number): number {
-    return inService(hour) ? (60 / line.headway) * LINE_VEHICLES[line.mode].capacity : 0;
+    const hw = headwayAt(line, hour);
+    return hw > 0 ? (60 / hw) * LINE_VEHICLES[line.mode].capacity : 0;
   }
 
   /** Bir saatlik yük: binen, taşınan, binemeyen ve bacak yükleri. */
@@ -476,7 +477,7 @@ export class TransitSystem implements TransitAccess {
       if (r.capacity > 0) for (let k = 0; k < r.legLoad.length; k++) peak = Math.max(peak, r.legLoad[k] / r.capacity);
     }
     const revenue = carried * this.fares[plan.line.mode];
-    const cost = plan.vehicles * LINE_VEHICLES[plan.line.mode].dailyCost;
+    const cost = lineDailyCost(plan);
     return { riders, carried, unserved, revenue, cost, peak };
   }
 
@@ -521,7 +522,7 @@ export class TransitSystem implements TransitAccess {
       if (mode === "bus") out.busFares += day?.revenue ?? 0;
       else out.ferryFares += day?.revenue ?? 0;
       if (!plan.ok) continue;
-      const cost = plan.vehicles * LINE_VEHICLES[mode].dailyCost;
+      const cost = lineDailyCost(plan);
       if (mode === "bus") out.busOperating += cost;
       else out.ferryOperating += cost;
     }
@@ -546,6 +547,12 @@ export class TransitSystem implements TransitAccess {
     if (patch.headway !== undefined) l.headway = normalizeHeadway(patch.headway, l.mode);
     if (patch.waypoints !== undefined) l.waypoints = patch.waypoints.map((w) => [...w]);
     if (patch.color !== undefined) l.color = patch.color;
+    if (patch.firstHour !== undefined || patch.lastHour !== undefined) {
+      const h = normalizeServiceHours(patch.firstHour ?? l.firstHour, patch.lastHour ?? l.lastHour);
+      l.firstHour = h.firstHour;
+      l.lastHour = h.lastHour;
+    }
+    if (patch.nightHeadway !== undefined) l.nightHeadway = normalizeNightHeadway(patch.nightHeadway);
     fitWaypoints(l);
     this.invalidate();
     return l;
@@ -680,6 +687,9 @@ function readLine(v: unknown): TransitLine | null {
     headway: normalizeHeadway(typeof o.headway === "number" ? o.headway : NaN, o.mode),
     waypoints: Array.isArray(o.waypoints) ? o.waypoints.map(ints) : [],
     color: Number.isInteger(o.color) ? Math.abs(o.color as number) % 64 : 0,
+    // Sürüm 3 ve öncesi kayıtlarda sefer saatleri yok: Aşama 3 düzeni (06.00–23.00, gece yok).
+    ...(o.firstHour === undefined && o.lastHour === undefined ? { firstHour: DEFAULT_SCHEDULE.firstHour, lastHour: DEFAULT_SCHEDULE.lastHour } : normalizeServiceHours(o.firstHour, o.lastHour)),
+    nightHeadway: normalizeNightHeadway(o.nightHeadway),
   };
   fitWaypoints(line);
   return line;

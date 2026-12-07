@@ -1,4 +1,5 @@
 import { BRIDGE_TYPES, bridgeTypeOf, roadTypeDef } from "../catalog/transport";
+import type { Timings } from "../core/timings";
 import type { Economy } from "../economy/economy";
 import { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building, World } from "../world/world";
@@ -57,6 +58,7 @@ export class Simulation {
   version = 0;
   /** Çalışan üreticiler ve su depoları. */
   readonly working = new Set<number>();
+  private timingsRef: Timings | null = null;
 
   private powerTotals: NetworkTotals = emptyNetworkTotals();
   private waterTotals: WaterTotals = { ...emptyNetworkTotals(), stored: 0, storageCapacity: 0 };
@@ -84,6 +86,17 @@ export class Simulation {
     this.finance.transitDaily = () => this.transit.daily();
     this.totals = this.computeTotals();
     economy.clock = () => this.time.minutes;
+  }
+
+  /** İsteğe bağlı süre ölçümü (yalnızca ölçüm koşuları; sonucu etkilemez). */
+  get timings(): Timings | null {
+    return this.timingsRef;
+  }
+
+  set timings(t: Timings | null) {
+    this.timingsRef = t;
+    this.traffic.timings = t;
+    this.transport.timings = t;
   }
 
   // ───────────── Zaman ─────────────
@@ -134,27 +147,36 @@ export class Simulation {
   }
 
   private hourTick(minutes: number): void {
+    const T = this.timings;
     if (this.dirty) this.refresh();
     const city = this.city;
     // Biten saat hangi aya aitse birikim o aya yazılır.
     const last = dateParts(minutes - TIME.stepMinutes);
 
     // 1. Su deposu akışı (geçen saatin dağıtımına göre), sonra yeni dağıtım.
+    T?.start("saat: su ve elektrik");
     const net = (b: Building) => this.water.netOf(this.world, b);
     this.water.flowHour(city, this.storageList(), net, this.working);
     this.solveUtilities();
+    T?.stop();
 
     // 2. Hizmet kapsamı ve istihdam (eşleştirme yalnızca bir şey değiştiyse yapılır).
+    T?.start("saat: hizmet kapsamı");
     this.services.update();
+    T?.stop();
+    T?.start("saat: iş eşleştirmesi");
     const jobs = this.employment.update(() => this.sortedHouseholds());
+    T?.stop();
     if (jobs.released > 0) this.emit("accessLost", { workers: jobs.released });
     if (jobs.released > 0 || jobs.hired > 0) this.traffic.markDirty();
     let emp = this.employment.totals();
 
     // 3. Mutluluk ve memnuniyetsiz hanelerin ayrılması.
+    T?.start("saat: mutluluk");
     this.happiness.setContext(cityContext(city, emp, this.economy.money, this.economy.unlimited));
     const before = this.happiness.city;
     const { leaving } = this.happiness.update(1);
+    T?.stop();
     if (leaving.length) {
       const gone = this.population.depart(leaving);
       this.employment.markChanged();
@@ -165,6 +187,7 @@ export class Simulation {
     }
 
     // 4. Göç.
+    T?.start("saat: göç");
     const housing = this.population.totals();
     this.attraction = attractionOf(city, this.happiness.city, emp, housing.vacantReady);
     const arrived = this.population.arrivals(
@@ -183,13 +206,20 @@ export class Simulation {
       this.emit("citizenArrived", arrived);
     }
 
+    T?.stop();
     // 5. Gelir ve gider birikimi.
+    T?.start("saat: gelir-gider birikimi");
     this.finance.accrue(1, last.year, last.month);
+    T?.stop();
 
     // 6. Trafik (gösterilen atama gerekiyorsa yenilenir) ve özet.
-    this.traffic.hourly(Math.floor(minutes / 60) % 24);
+    T?.start("saat: trafik");
+    this.traffic.hourly(Math.floor(minutes / 60) % 24, minutes);
+    T?.stop();
+    T?.start("saat: özet");
     if (leaving.length || arrived.households) this.happiness.update(0);
     this.publish();
+    T?.stop();
     this.emit("hour", minutes);
     const now = this.happiness.city;
     if (roundOrNull(now) !== roundOrNull(before)) this.emit("happinessChanged", { value: now, previous: before });
@@ -203,15 +233,19 @@ export class Simulation {
   private dayTick(before: number, after: number): void {
     const city = this.city;
     // Biten günün yolculukları: hat gelir/gideri biten günün ayına yazılır, tıkanıklık çarpanları güncellenir.
+    const T = this.timings;
     const dayStart = after - 24 * 60;
     const end = this.traffic.endOfDay(dayStart);
+    T?.start("gün sonu: hat ve sefer hesabı");
     this.finance.accrueDaily(this.transit.settleDay(end.assignment.plans, end.assignment.loads));
+    T?.stop();
     this.employment.markChanged();
     if (end.routingChanged) {
       this.transit.invalidate();
       this.traffic.markDirty();
     }
     this.emit("trafficDay", end.day);
+    T?.start("gün sonu: ay sonu ekonomi");
     if (monthIndex(after) !== monthIndex(before)) {
       const ended = dateParts(before);
       const t = this.totals;
@@ -229,12 +263,15 @@ export class Simulation {
       const started = dateParts(after);
       this.emit("monthStarted", { year: started.year, month: started.month });
     }
+    T?.stop();
+    T?.start("gün sonu: istatistik geçmişi ve özet");
     this.pushSample(after);
     city.arrivalsByDay.push(0);
     city.departuresByDay.push(0);
     if (city.arrivalsByDay.length > 30) city.arrivalsByDay.shift();
     if (city.departuresByDay.length > 30) city.departuresByDay.shift();
     this.publish();
+    T?.stop();
     this.emit("dayChanged", { minutes: after, date: dateParts(after) });
   }
 

@@ -1,8 +1,8 @@
 import { Engine } from "../engine/Engine";
 import { CATEGORIES, getBuildingDef, type ServiceType } from "../game/catalog/buildings";
 import type { BridgeTypeId, LineModeId, RoadTypeId } from "../game/catalog/transport";
-import { TRANSIT } from "../game/sim/balance";
 import { LINE_COLORS, type LinePlan } from "../game/transport/lines";
+import { addDraftStop, addDraftWaypoint, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
 import type { OverlayTile } from "../engine/overlays/TileOverlay";
 import { DIFFICULTIES, type DifficultyId } from "../game/economy/balance";
 import { Economy, formatMoney } from "../game/economy/economy";
@@ -830,8 +830,12 @@ export class GameSession {
         waypoints: line.waypoints.map((w) => [...w]),
         loop: line.loop,
         headway: line.headway,
+        firstHour: line.firstHour,
+        lastHour: line.lastHour,
+        nightHeadway: line.nightHeadway,
         name: line.name,
         editing: id,
+        insert: null,
       },
       panel: null,
     });
@@ -839,28 +843,31 @@ export class GameSession {
   }
 
   updateLineDraft(patch: Partial<LineDraftState>): void {
-    useUI.setState((s) => {
-      if (!s.lineDraft) return s;
-      const next = { ...s.lineDraft, ...patch };
-      if (next.stops.length < 3) next.loop = false;
-      return { lineDraft: next };
-    });
+    useUI.setState((s) => (s.lineDraft ? { lineDraft: settleDraft({ ...s.lineDraft, ...patch }) } : s));
   }
 
-  /** Taslağa durak ekler (araç ya da test kancası). */
+  /** `k`. duraktan (0'dan) sonra araya durak eklemeye başlar; haritada seçilen duraklar oraya girer. */
+  beginLineInsert(k: number): void {
+    const d = useUI.getState().lineDraft;
+    const patch = d && beginDraftInsert(d, k);
+    if (patch) this.updateLineDraft(patch);
+  }
+
+  /** Araya eklemeyi bitirir: sonraki duraklar yine sona eklenir. */
+  endLineInsert(): void {
+    this.updateLineDraft({ insert: null });
+  }
+
+  /** Taslağa durak ekler (araç ya da test kancası): araya ekleme açıksa oraya, değilse sona. */
   addLineStop(id: number): ActionResult {
     const d = useUI.getState().lineDraft;
     if (!d || !this.game) return { ok: false, message: "Önce hat aracını aç." };
     const problem = this.game.stopProblem(d.mode, id);
     if (problem) return { ok: false, message: problem };
-    if (d.stops[d.stops.length - 1] === id) return { ok: false, message: "Bu durak zaten son durak." };
-    if (d.stops.length >= 3 && d.stops[0] === id && !d.loop) {
-      this.updateLineDraft({ loop: true });
-      return { ok: true, message: "Hat halka oldu: son duraktan ilk durağa döner." };
-    }
-    if (d.stops.length >= TRANSIT.maxStops) return { ok: false, message: `Bir hatta en fazla ${TRANSIT.maxStops} durak olabilir.` };
-    this.updateLineDraft({ stops: [...d.stops, id] });
-    return { ok: true, message: "" };
+    const step = addDraftStop(d, id);
+    if (!step.ok) return step;
+    this.updateLineDraft(step.patch);
+    return { ok: true, message: step.message };
   }
 
   /** Feribot taslağında son duraktan sonraki bacağa ara deniz noktası ekler. */
@@ -868,44 +875,29 @@ export class GameSession {
     const d = useUI.getState().lineDraft;
     const game = this.game;
     if (!d || !game || d.mode !== "ferry") return { ok: false, message: "Ara nokta yalnızca feribot hattında eklenir." };
-    if (!d.stops.length) return { ok: false, message: "Önce ilk feribot terminalini seç." };
-    if (!game.seaNavigable(x, z)) return { ok: false, message: "Feribot buradan geçemez: kara, sığ su ya da alçak bir köprü." };
-    const leg = d.stops.length - 1;
-    const waypoints = Array.from({ length: Math.max(d.waypoints.length, leg + 1) }, (_, i) => [...(d.waypoints[i] ?? [])]);
-    waypoints[leg].push(game.world.idx(x, z));
-    this.updateLineDraft({ waypoints });
+    if (d.stops.length && !d.insert && !game.seaNavigable(x, z)) return { ok: false, message: "Feribot buradan geçemez: kara, sığ su ya da alçak bir köprü." };
+    const step = addDraftWaypoint(d, game.world.idx(x, z));
+    if (!step.ok) return step;
+    this.updateLineDraft(step.patch);
     return { ok: true, message: "" };
   }
 
   /** Taslaktan bir durağı çıkarır; iki yanındaki bacakların ara noktaları birleşir. */
   removeLineStop(k: number): void {
     const d = useUI.getState().lineDraft;
-    if (!d || k < 0 || k >= d.stops.length) return;
-    const n = d.stops.length;
-    const w = Array.from({ length: n }, (_, i) => [...(d.waypoints[i] ?? [])]);
-    if (k === 0) {
-      const head = w.shift()!;
-      if (d.loop && w.length) w[w.length - 1] = [...w[w.length - 1], ...head];
-    } else {
-      w.splice(k - 1, 2, [...w[k - 1], ...w[k]]);
-    }
-    this.updateLineDraft({ stops: d.stops.filter((_, i) => i !== k), waypoints: w });
+    const patch = d && removeDraftStop(d, k);
+    if (patch) this.updateLineDraft(patch);
   }
 
-  /** Son adımı geri alır (önce son ara nokta, sonra son durak). Geri alınacak bir şey yoksa false. */
+  /**
+   * Son adımı geri alır: araya eklerken önce araya eklenen son durak, sonra eklemenin kendisi;
+   * değilse önce son ara nokta, sonra son durak. Geri alınacak bir şey yoksa false.
+   */
   undoLineStep(): boolean {
     const d = useUI.getState().lineDraft;
-    if (!d) return false;
-    const n = d.stops.length;
-    const pending = d.waypoints[n - 1];
-    if (n && pending?.length) {
-      const waypoints = d.waypoints.map((w) => [...w]);
-      waypoints[n - 1].pop();
-      this.updateLineDraft({ waypoints });
-      return true;
-    }
-    if (!n) return false;
-    this.updateLineDraft({ stops: d.stops.slice(0, -1), waypoints: d.waypoints.slice(0, n - 1).map((w) => [...w]) });
+    const patch = d && undoDraftStep(d);
+    if (!patch) return false;
+    this.updateLineDraft(patch);
     return true;
   }
 
@@ -919,7 +911,7 @@ export class GameSession {
     const key = `${game.revision}:${game.sim.transit.version}`;
     const c = this.linePreviewCache;
     if (c && c.draft === d && c.key === key) return c.plan;
-    const plan = game.previewLine({ mode: d.mode, name: d.name, stops: d.stops, loop: d.loop, headway: d.headway, waypoints: d.waypoints }, d.editing ?? undefined);
+    const plan = game.previewLine(linePayload(d), d.editing ?? undefined);
     this.linePreviewCache = { draft: d, key, plan };
     return plan;
   }
@@ -929,7 +921,7 @@ export class GameSession {
     const d = useUI.getState().lineDraft;
     const game = this.game;
     if (!d || !game) return false;
-    const payload = { mode: d.mode, name: d.name, stops: d.stops, loop: d.loop, headway: d.headway, waypoints: d.waypoints };
+    const payload = linePayload(d);
     if (d.editing !== null) {
       const res = game.updateLine(d.editing, payload);
       this.report(res, null);
@@ -961,6 +953,13 @@ export class GameSession {
   setLineHeadway(id: number, headway: number): void {
     if (!this.game) return;
     const res = this.game.updateLine(id, { headway });
+    if (!res.ok) this.report(res, null);
+  }
+
+  /** Hattın sefer saatleri ve gece seferi. */
+  setLineSchedule(id: number, patch: { firstHour?: number; lastHour?: number; nightHeadway?: number }): void {
+    if (!this.game) return;
+    const res = this.game.updateLine(id, patch);
     if (!res.ok) this.report(res, null);
   }
 
@@ -1401,3 +1400,18 @@ export class GameSession {
 }
 
 export const session = new GameSession();
+
+/** Hat taslağından oyuna giden hat tanımı. */
+function linePayload(d: LineDraftState) {
+  return {
+    mode: d.mode,
+    name: d.name,
+    stops: d.stops,
+    loop: d.loop,
+    headway: d.headway,
+    waypoints: d.waypoints,
+    firstHour: d.firstHour,
+    lastHour: d.lastHour,
+    nightHeadway: d.nightHeadway,
+  };
+}

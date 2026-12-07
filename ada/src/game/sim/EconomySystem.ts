@@ -69,11 +69,17 @@ export class EconomySystem {
   constructor(private readonly city: CityState) {}
 
   /** Bir hanenin aylık brüt geliri (ücretler + emekli aylığı). */
-  householdIncome(h: Household): number {
+  householdIncome(h: Household, jobTypes?: Map<number, string | null>): number {
     let income = 0;
     for (const j of h.jobs) {
-      const b = this.city.world.buildings.get(j);
-      income += wageOf(h.education, b ? this.city.profileOf(b).jobType : null);
+      // İş yerinin iş türü: aynı hesap boyunca bir kez aranır (`jobTypes` önbelleği).
+      let type = jobTypes?.get(j);
+      if (type === undefined) {
+        const b = this.city.world.buildings.get(j);
+        type = b ? this.city.profileOf(b).jobType : null;
+        jobTypes?.set(j, type);
+      }
+      income += wageOf(h.education, type);
     }
     income += seniorsOf(h) * ECONOMY.pension;
     return income;
@@ -122,7 +128,8 @@ export class EconomySystem {
   rates(days = 30): MonthAccount {
     const city = this.city;
     const a = emptyAccount();
-    for (const h of city.households.values()) a.residentialTax += this.householdIncome(h) * city.taxes.residential;
+    const jobTypes = new Map<number, string | null>();
+    for (const h of city.households.values()) a.residentialTax += this.householdIncome(h, jobTypes) * city.taxes.residential;
     const demand = this.commerceDemand();
     for (const b of city.index().all) {
       const m = this.buildingMoney(b, demand);

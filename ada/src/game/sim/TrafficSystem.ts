@@ -1,7 +1,8 @@
 import { getBuildingDef } from "../catalog/buildings";
+import type { Timings } from "../core/timings";
 import { LINE_VEHICLES, TILE_METERS } from "../catalog/transport";
 import type { AccessPoint } from "../transport/access";
-import type { LinePlan } from "../transport/lines";
+import { isDefaultSchedule, runsPerDay, type LinePlan } from "../transport/lines";
 import type { RoadGraph } from "../transport/RoadGraph";
 import { describeRoute, legsToRoot, reachToRoot, startTime, type CostModel, type Tree } from "../transport/routing";
 import type { TransportNetwork } from "../transport/TransportNetwork";
@@ -10,7 +11,7 @@ import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSPORT, TRIPS } from "./balance";
 import type { CityState } from "./CityState";
 import { tripRoles } from "./profile";
 import type { ServiceCoverageSystem } from "./ServiceCoverageSystem";
-import { emptyLoad, GROUP_COUNT, inService, profileShares, SERVICE_MINUTES, type LineLoad, type TransitSystem } from "./TransitSystem";
+import { emptyLoad, GROUP_COUNT, inService, profileShares, type LineLoad, type TransitSystem } from "./TransitSystem";
 
 // ───────────── Sınıflar ─────────────
 
@@ -76,6 +77,19 @@ export function quantizeFactor(f: number): number {
 
 // ───────────── Sonuç yapıları ─────────────
 
+/** Aynı sefer saatlerinde çalışan otobüs hatlarının yoldaki saatlik akımı. */
+export interface BusGroup {
+  firstHour: number;
+  lastHour: number;
+  nightHeadway: number;
+  /** Gündüz saatlerinde (her hat kendi aralığıyla) otomobil eşdeğeri ve araç-metre. */
+  day: Float32Array;
+  dayMeters: Float32Array;
+  /** Gece saatlerinde (gece aralığıyla). */
+  night: Float32Array;
+  nightMeters: Float32Array;
+}
+
 export interface AssignmentSummary {
   /** Günlük tek yön kişi yolculuğu, ulaşım biçimine göre. */
   byMode: Record<ModeKey, number>;
@@ -135,10 +149,15 @@ export interface Assignment {
   vol: Float32Array[];
   /** Kategori başına günlük araç-metre (kök yönünde; kesimde gerçekten gidilen uzunluk). */
   meters: Float32Array[];
-  /** Otobüslerin saatlik otomobil eşdeğeri (sefer saatlerinde). */
+  /** Otobüslerin saatlik otomobil eşdeğeri (gündüz seferlerinde; bütün hatlar). */
   bus: Float32Array;
-  /** Otobüslerin saatlik araç-metresi (sefer saatlerinde). */
+  /** Otobüslerin saatlik araç-metresi (gündüz seferlerinde; bütün hatlar). */
   busMeters: Float32Array;
+  /**
+   * Sefer düzeni varsayılandan (06.00–23.00, gece yok) farklı bir hat varsa düzen başına akımlar;
+   * yoksa null ve saatlik akım `bus`/`busMeters`'tan gelir.
+   */
+  busGroups: BusGroup[] | null;
   /** Geçerli hatların günlük yolcu yükleri ve hatlar (aynı sırayla). */
   loads: LineLoad[];
   plans: readonly LinePlan[];
@@ -288,6 +307,8 @@ interface VisitKind {
  * çıkar. Kaydet → yükle → devam bu yüzden kesintisiz oyunla aynıdır.
  */
 export class TrafficSystem {
+  /** İsteğe bağlı süre ölçümü (yalnızca ölçüm koşuları; sonucu etkilemez). */
+  timings: Timings | null = null;
   /** Dial ağırlıkları önbelleği (ağaç → ağırlıklar) ve geçerli olduğu ağaç dönemi. */
   private readonly dialCache = new Map<Tree, DialWeights>();
   private dialBytes = 0;
@@ -301,6 +322,12 @@ export class TrafficSystem {
   private dirty = true;
   private urgent = true;
   private sinceRefresh = 0;
+  /**
+   * Gösterilen atamanın saat adımında hesaplandığı an (oyun dakikası; bilinmiyorsa −1). Gün
+   * sonu aynı adımda, araya hiçbir değişiklik girmeden hesaplanmış atamayı yeniden hesaplamaz:
+   * atama durumun saf işlevidir, sonuç birebir aynıdır (tests/determinism.test.ts).
+   */
+  private displayAt = -1;
   /** Atama sayısı (ölçüm ve testler için). */
   runs = 0;
   /** Her yeni atamada artar (arayüz ve çizim). */
@@ -325,8 +352,9 @@ export class TrafficSystem {
     return this.display!;
   }
 
-  private refresh(): void {
+  private refresh(now = -1): void {
     this.display = this.compute();
+    this.displayAt = now;
     this.dirty = false;
     this.urgent = false;
     this.sinceRefresh = 0;
@@ -334,11 +362,14 @@ export class TrafficSystem {
     this.version++;
   }
 
-  /** Saat başı: gösterilen atama gerekiyorsa yenilenir, saatin yol durumu hesaplanır. */
-  hourly(hour: number): HourState {
+  /**
+   * Saat başı: gösterilen atama gerekiyorsa yenilenir, saatin yol durumu hesaplanır.
+   * `now`: adımın oyun dakikası (gün sonunun aynı adımdaki atamayı tanıması için).
+   */
+  hourly(hour: number, now = -1): HourState {
     this.sinceRefresh++;
     const stale = !this.display || this.display.graphVersion !== this.net.version;
-    if (stale || (this.dirty && (this.urgent || this.sinceRefresh >= TRAFFIC.refreshHours))) this.refresh();
+    if (stale || (this.dirty && (this.urgent || this.sinceRefresh >= TRAFFIC.refreshHours))) this.refresh(now);
     this.hourCache = this.hourState(this.assignment(), hour);
     return this.hourCache;
   }
@@ -380,15 +411,31 @@ export class TrafficSystem {
       outS.push(profileShares(OUT_PROFILE[c])[hour]);
       backS.push(profileShares(BACK_PROFILE[c])[hour]);
     }
-    const busOn = inService(hour);
+    // Bu saatin otobüs akımı: bütün hatlar varsayılan düzendeyse tek dizi, değilse düzen başına.
+    let busFlow: Float32Array | null = inService(hour) ? a.bus : null;
+    let busMeters: Float32Array | null = inService(hour) ? a.busMeters : null;
+    if (a.busGroups) {
+      busFlow = new Float32Array(n);
+      busMeters = new Float32Array(n);
+      for (const gr of a.busGroups) {
+        const day = hour >= gr.firstHour && hour < gr.lastHour;
+        if (!day && gr.nightHeadway <= 0) continue;
+        const f = day ? gr.day : gr.night;
+        const fm = day ? gr.dayMeters : gr.nightMeters;
+        for (let i = 0; i < n; i++) {
+          busFlow[i] += f[i];
+          busMeters[i] += fm[i];
+        }
+      }
+    }
     let vehicleKm = 0;
     let vehicleHours = 0;
     let congestedKm = 0;
     for (let i = 0; i < n; i++) {
       const opp = i ^ 1;
       const s = i >> 1;
-      let v = busOn ? a.bus[i] : 0;
-      let m = busOn ? a.busMeters[i] : 0;
+      let v = busFlow ? busFlow[i] : 0;
+      let m = busMeters ? busMeters[i] : 0;
       for (let c = 0; c < CATS; c++) {
         v += a.vol[c][i] * outS[c] + a.vol[c][opp] * backS[c];
         m += a.meters[c][i] * outS[c] + a.meters[c][opp] * backS[c];
@@ -540,6 +587,8 @@ export class TrafficSystem {
   /** Bütün günün yolculuklarını üretir ve ağlara yükler (durumun saf işlevi). */
   compute(): Assignment {
     this.runs++;
+    const T = this.timings;
+    T?.start("yolcu talebi");
     const city = this.city;
     const net = this.net;
     const g = net.graph;
@@ -817,6 +866,8 @@ export class TrafficSystem {
     }
 
     // ── Yükleme.
+    T?.stop();
+    T?.start("biçim seçimi ve yol ataması");
     const S = g.sectionCount;
     const vol = Array.from({ length: CATS }, () => new Float32Array(S * 2));
     const meters = Array.from({ length: CATS }, () => new Float32Array(S * 2));
@@ -920,6 +971,8 @@ export class TrafficSystem {
       }
       if (dial) (dial as DialLoader).load();
     }
+    T?.stop();
+    T?.start("hat yükleri");
     // Dönüş yolculukları: toplu taşımada gerçek dönüş yolu (halka hatta aynı yön sürer).
     for (const key of [...transitPairs.keys()].sort((a, b) => a - b)) {
       const row = transitPairs.get(key)!;
@@ -932,20 +985,43 @@ export class TrafficSystem {
         if (this.transit.journeyExists(to, from)) this.transit.loadJourney(loads, to, from, p, gi + 1);
       }
     }
-    // Otobüslerin yoldaki payı.
+    // Otobüslerin yoldaki payı (gündüz; varsayılan dışı düzenler ayrıca gruplanır).
     const bus = new Float32Array(S * 2);
     const busMeters = new Float32Array(S * 2);
+    const groups = new Map<string, BusGroup>();
+    const custom = plans.some((p) => p.line.mode === "bus" && !isDefaultSchedule(p.line));
     for (const plan of plans) {
       if (plan.line.mode !== "bus") continue;
-      const perHour = 60 / plan.line.headway;
+      const l = plan.line;
+      const perHour = 60 / l.headway;
+      let gr: BusGroup | undefined;
+      if (custom) {
+        const key = `${l.firstHour}:${l.lastHour}:${l.nightHeadway}`;
+        gr = groups.get(key);
+        if (!gr) {
+          const z = () => new Float32Array(S * 2);
+          gr = { firstHour: l.firstHour, lastHour: l.lastHour, nightHeadway: l.nightHeadway, day: z(), dayMeters: z(), night: z(), nightMeters: z() };
+          groups.set(key, gr);
+        }
+      }
+      const nightPerHour = l.nightHeadway > 0 ? 60 / l.nightHeadway : 0;
       for (const leg of plan.legs) {
         for (const rl of leg.roadLegs) {
           const i = 2 * rl.section + rl.dir;
+          const meters = Math.abs(rl.to - rl.from) * TILE_METERS;
           bus[i] += perHour * LINE_VEHICLES.bus.pcu;
-          busMeters[i] += perHour * Math.abs(rl.to - rl.from) * TILE_METERS;
+          busMeters[i] += perHour * meters;
+          if (!gr) continue;
+          gr.day[i] += perHour * LINE_VEHICLES.bus.pcu;
+          gr.dayMeters[i] += perHour * meters;
+          if (nightPerHour > 0) {
+            gr.night[i] += nightPerHour * LINE_VEHICLES.bus.pcu;
+            gr.nightMeters[i] += nightPerHour * meters;
+          }
         }
       }
     }
+    T?.stop();
     return {
       graphVersion: net.version,
       sections: S,
@@ -953,6 +1029,7 @@ export class TrafficSystem {
       meters,
       bus,
       busMeters,
+      busGroups: custom ? [...groups.values()] : null,
       loads: loads.length === plans.length ? loads : plans.map((p) => emptyLoad(p.order.seq.length)),
       plans,
       summary,
@@ -971,8 +1048,17 @@ export class TrafficSystem {
    * çarpanları ve geçmiş güncellenir. Dönüş: atama ve rotalama çarpanları değişti mi.
    */
   endOfDay(dayStart: number): { assignment: Assignment; routingChanged: boolean; day: TrafficDay } {
-    const a = this.compute();
+    const T = this.timings;
+    T?.start("gün sonu trafik hesabı");
+    // Aynı adımın saat başında, sonrasında hiçbir şey değişmeden hesaplandıysa o atama kullanılır.
+    const now = dayStart + 24 * 60;
+    const d = this.display;
+    const fresh = d !== null && this.displayAt === now && !this.dirty && d.graphVersion === this.net.version && d.sections === this.net.graph.sectionCount;
+    const a = fresh ? d : this.compute();
+    T?.stop();
+    T?.start("tıkanıklık çarpanları ve geçmiş");
     this.display = a;
+    this.displayAt = now;
     this.dirty = false;
     this.urgent = false;
     this.sinceRefresh = 0;
@@ -1024,7 +1110,7 @@ export class TrafficSystem {
       const day = this.transit.dayOf(plan, a.loads[i]);
       if (plan.line.mode === "bus") {
         busRiders += day.carried;
-        busRuns += SERVICE_MINUTES / plan.line.headway;
+        busRuns += runsPerDay(plan.line);
       } else ferryRiders += day.carried;
       unserved += day.unserved;
     });
@@ -1047,6 +1133,7 @@ export class TrafficSystem {
     };
     this.history.push(day);
     if (this.history.length > TRAFFIC.historyDays) this.history.splice(0, this.history.length - TRAFFIC.historyDays);
+    T?.stop();
     return { assignment: a, routingChanged, day };
   }
 
@@ -1066,6 +1153,7 @@ export class TrafficSystem {
     if (this.history.length > TRAFFIC.historyDays) this.history.splice(0, this.history.length - TRAFFIC.historyDays);
     this.applyRouting();
     this.display = null;
+    this.displayAt = -1;
     this.hourCache = null;
     this.dirty = true;
     this.urgent = true;

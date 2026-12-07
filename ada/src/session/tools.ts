@@ -651,6 +651,17 @@ export class LineTool extends BaseTool {
       }
       this.setHover(b.id);
       const n = d.stops.length;
+      if (d.insert) {
+        const at = d.insert.at;
+        const neighbour = d.stops[at - 1] === b.id || d.stops[at % n] === b.id;
+        hint(p, {
+          title: def.name,
+          lines: [neighbour ? "Komşu durak: aynı durak art arda gelemez." : `Tıkla: ${at}. ve ${at + 1}. durağın arasına ekle.`],
+          cost: null,
+          tone: neighbour ? "warn" : "ok",
+        });
+        return;
+      }
       const last = d.stops[n - 1] === b.id;
       const closes = n >= 3 && d.stops[0] === b.id && !d.loop;
       hint(p, {
@@ -674,7 +685,13 @@ export class LineTool extends BaseTool {
     }
     hint(p, {
       title: d.mode === "bus" ? "Otobüs hattı" : "Feribot hattı",
-      lines: [d.stops.length ? `Sıradaki ${kind}na tıkla · Esc son adımı geri alır.` : `İlk ${kind}na tıkla.`],
+      lines: [
+        d.insert
+          ? `Araya eklenecek ${kind}na tıkla · Esc eklemeyi geri alır.`
+          : d.stops.length
+            ? `Sıradaki ${kind}na tıkla · Esc son adımı geri alır.`
+            : `İlk ${kind}na tıkla.`,
+      ],
       cost: null,
       tone: "info",
     });

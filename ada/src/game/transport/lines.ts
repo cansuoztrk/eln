@@ -29,6 +29,97 @@ export interface TransitLine {
   waypoints: number[][];
   /** Haritadaki renk sırası. */
   color: number;
+  /** İlk seferin saati (0–23). */
+  firstHour: number;
+  /** Gündüz seferlerinin bittiği saat (`firstHour`'dan büyük, en çok 24). */
+  lastHour: number;
+  /**
+   * Gece seferi aralığı (dk); 0: gece seferi yok. Gece, `lastHour`'dan ertesi günün `firstHour`'una
+   * kadardır.
+   */
+  nightHeadway: number;
+}
+
+/** Hattın sefer düzeni (gündüz saatleri, aralıklar). */
+export type LineSchedule = Pick<TransitLine, "headway" | "firstHour" | "lastHour" | "nightHeadway">;
+
+/** Sefer düzeni hesapları için hat çözümünün gereken kısmı. */
+export interface ScheduledPlan {
+  cycle: number;
+  vehicles: number;
+  line: LineSchedule & { mode: LineModeId };
+}
+
+/** Varsayılan sefer düzeni: 06.00–23.00, gece seferi yok (Aşama 3 kurallarıyla aynı). */
+export const DEFAULT_SCHEDULE: Omit<LineSchedule, "headway"> = {
+  firstHour: TRANSIT.serviceStartHour,
+  lastHour: TRANSIT.serviceEndHour,
+  nightHeadway: 0,
+};
+
+/** Sefer düzeni varsayılan mı (06.00–23.00, gece seferi yok). */
+export function isDefaultSchedule(l: Omit<LineSchedule, "headway">): boolean {
+  return l.firstHour === DEFAULT_SCHEDULE.firstHour && l.lastHour === DEFAULT_SCHEDULE.lastHour && l.nightHeadway <= 0;
+}
+
+/** Saatin sefer aralığı (dk); 0: o saatte sefer yok. */
+export function headwayAt(line: LineSchedule, hour: number): number {
+  if (hour >= line.firstHour && hour < line.lastHour) return line.headway;
+  return line.nightHeadway;
+}
+
+/** Gündüz ve gece seferlerinin süresi (saat). Gece seferi yoksa gece 0'dır. */
+export function serviceHours(line: LineSchedule): { day: number; night: number } {
+  const day = line.lastHour - line.firstHour;
+  return { day, night: line.nightHeadway > 0 ? 24 - day : 0 };
+}
+
+/** Bir günde her yönde kalkan sefer sayısı. */
+export function runsPerDay(line: LineSchedule): number {
+  const h = serviceHours(line);
+  const day = (h.day * 60) / line.headway;
+  return h.night > 0 ? day + (h.night * 60) / line.nightHeadway : day;
+}
+
+/** Gece aralığını tutturmak için gereken araç (gece seferi yoksa 0). */
+export function nightVehicles(plan: Pick<ScheduledPlan, "cycle" | "line">): number {
+  const hw = plan.line.nightHeadway;
+  if (hw <= 0) return 0;
+  return Math.max(1, Math.ceil(plan.cycle / hw - 1e-9));
+}
+
+/** Saatte çalışan araç sayısı (sefer yoksa 0). */
+export function vehiclesAt(plan: ScheduledPlan, hour: number): number {
+  const l = plan.line;
+  if (hour >= l.firstHour && hour < l.lastHour) return plan.vehicles;
+  return nightVehicles(plan);
+}
+
+/**
+ * Hattın günlük işletme gideri (₺): araç başına günlük gider, `TRANSIT.referenceServiceHours`
+ * saatlik bir sefer günü içindir; gündüz ve gece araçları çalıştıkları saat kadar öder.
+ */
+export function lineDailyCost(plan: ScheduledPlan): number {
+  const daily = LINE_VEHICLES[plan.line.mode].dailyCost;
+  const h = serviceHours(plan.line);
+  const day = plan.vehicles * daily * (h.day / TRANSIT.referenceServiceHours);
+  if (h.night <= 0) return day;
+  return day + nightVehicles(plan) * daily * (h.night / TRANSIT.referenceServiceHours);
+}
+
+/** Sefer saatlerini geçerli aralığa getirir (tam saat; ilk < son). */
+export function normalizeServiceHours(first: unknown, last: unknown): { firstHour: number; lastHour: number } {
+  const f = typeof first === "number" && Number.isFinite(first) ? Math.max(0, Math.min(23, Math.round(first))) : DEFAULT_SCHEDULE.firstHour;
+  const l = typeof last === "number" && Number.isFinite(last) ? Math.max(f + 1, Math.min(24, Math.round(last))) : Math.max(f + 1, DEFAULT_SCHEDULE.lastHour);
+  return { firstHour: f, lastHour: l };
+}
+
+/** Gece aralığını seçilebilen değerlerden birine getirir; 0 ya da geçersiz: gece seferi yok. */
+export function normalizeNightHeadway(v: unknown): number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return 0;
+  let best = TRANSIT.nightHeadways[0];
+  for (const h of TRANSIT.nightHeadways) if (Math.abs(h - v) < Math.abs(best - v)) best = h;
+  return best;
 }
 
 /** Hat renkleri (harita ve paneller). */

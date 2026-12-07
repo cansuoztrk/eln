@@ -12,6 +12,7 @@ import type { Speed } from "../game/sim/TimeSystem";
 import { Terrain, type TerrainId, type TreeKindId } from "../game/world/terrain";
 import type { SaveSummary } from "../persistence/db";
 import { loadSettings, type Settings } from "../persistence/settings";
+import type { DraftStops } from "../game/transport/lineDraft";
 
 export type Screen = "menu" | "game";
 export type ToolId = "select" | "build" | "road" | "network" | "bulldoze" | "terrain" | "regions" | "line";
@@ -23,20 +24,32 @@ export type PanelId = "economy" | "city" | "infra" | "transport";
 export type StatsTab = "general" | "economy" | "energy" | "water" | "services" | "population" | "transport";
 
 /** Hat aracında kurulan ya da düzenlenen hat (oyuncunun sırayla seçtiği duraklar). */
-export interface LineDraftState {
+export interface LineDraftState extends DraftStops {
   mode: LineModeId;
-  stops: number[];
-  /** Feribot: ileri bacak başına ara deniz noktaları (kare numaraları). */
-  waypoints: number[][];
-  loop: boolean;
   headway: number;
+  /** Sefer saatleri ve gece seferi aralığı (0: yok). */
+  firstHour: number;
+  lastHour: number;
+  nightHeadway: number;
   name: string;
   /** Düzenlenen hattın kimliği (yeni hatta null). */
   editing: number | null;
 }
 
 export function emptyLineDraft(mode: LineModeId): LineDraftState {
-  return { mode, stops: [], waypoints: [], loop: false, headway: TRANSIT.defaultHeadway[mode], name: "", editing: null };
+  return {
+    mode,
+    stops: [],
+    waypoints: [],
+    loop: false,
+    headway: TRANSIT.defaultHeadway[mode],
+    firstHour: TRANSIT.serviceStartHour,
+    lastHour: TRANSIT.serviceEndHour,
+    nightHeadway: 0,
+    name: "",
+    editing: null,
+    insert: null,
+  };
 }
 
 /** Şehir simülasyonunun arayüze yansıyan özeti (her oyun saatinde ve şebeke değişince). */

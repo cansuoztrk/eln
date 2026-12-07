@@ -1,7 +1,8 @@
+import { Fragment } from "react";
 import { getBuildingDef } from "../../game/catalog/buildings";
 import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, LINE_MODES, LINE_VEHICLES, MODES, ROAD_TYPE_ORDER, ROAD_TYPES, roadCapacity } from "../../game/catalog/transport";
 import { TRANSIT } from "../../game/sim/balance";
-import { LINE_COLORS } from "../../game/transport/lines";
+import { LINE_COLORS, lineDailyCost } from "../../game/transport/lines";
 import { formatKm, formatMinutes } from "../format";
 import { formatMoney, formatNumber } from "../../game/economy/economy";
 import { networkTileCost } from "../../game/rules/networks";
@@ -12,6 +13,7 @@ import { session } from "../../session/GameSession";
 import { TERRAIN_OP_LABEL } from "../../session/tools";
 import { useUI, type RoadMode, type ToolId } from "../../store/ui";
 import { Icon } from "../common/icons";
+import { ScheduleFields } from "./ScheduleFields";
 
 const DIR_NAMES = ["güneye", "doğuya", "kuzeye", "batıya"];
 
@@ -154,19 +156,48 @@ function LineOptions() {
         <ol className="stop-list" aria-label="Duraklar">
           {d.stops.map((id, k) => {
             const via = d.mode === "ferry" ? (d.waypoints[k]?.length ?? 0) : 0;
+            // Araya ekleme: iki durağın arasına (halkada son ile ilk durağın arasına da).
+            const between = k < d.stops.length - 1 || (d.loop && d.stops.length >= 3);
+            const here = d.insert?.at === k + 1;
             return (
-              <li key={`${id}-${k}`}>
-                <span className="stop-num" style={{ background: color }}>
-                  {k + 1}
-                </span>
-                <span className="grow">
-                  {nameOf(id)}
-                  {via > 0 && <small className="muted"> · sonra {via} ara nokta</small>}
-                </span>
-                <button type="button" className="icon-btn small" aria-label={`${k + 1}. durağı çıkar`} title="Durağı çıkar" onClick={() => session.removeLineStop(k)}>
-                  <Icon name="close" size={14} />
-                </button>
-              </li>
+              <Fragment key={`${id}-${k}`}>
+                <li>
+                  <span className="stop-num" style={{ background: color }}>
+                    {k + 1}
+                  </span>
+                  <span className="grow">
+                    {nameOf(id)}
+                    {via > 0 && <small className="muted"> · sonra {via} ara nokta</small>}
+                  </span>
+                  {between && (
+                    <button
+                      type="button"
+                      className={`icon-btn small${here ? " on" : ""}`}
+                      aria-label={`${k + 1}. duraktan sonra araya durak ekle`}
+                      aria-pressed={here}
+                      title="Bu duraktan sonra araya durak ekle"
+                      onClick={() => (here ? session.endLineInsert() : session.beginLineInsert(k))}
+                      data-testid={`line-insert-${k}`}
+                    >
+                      <Icon name="plus" size={14} />
+                    </button>
+                  )}
+                  <button type="button" className="icon-btn small" aria-label={`${k + 1}. durağı çıkar`} title="Durağı çıkar" onClick={() => session.removeLineStop(k)}>
+                    <Icon name="close" size={14} />
+                  </button>
+                </li>
+                {here && (
+                  <li className="stop-insert" data-testid="line-insert-slot">
+                    <span className="stop-num" aria-hidden="true">
+                      +
+                    </span>
+                    <span className="grow">Araya eklenecek {kind}nı haritada seç.</span>
+                    <button type="button" className="btn btn-ghost small" onClick={() => session.endLineInsert()}>
+                      Bitti
+                    </button>
+                  </li>
+                )}
+              </Fragment>
             );
           })}
         </ol>
@@ -191,6 +222,7 @@ function LineOptions() {
           ))}
         </div>
       </div>
+      <ScheduleFields value={d} onChange={(patch) => session.updateLineDraft(patch)} testPrefix="draft" />
       {plan?.ok ? (
         <ul className="stat-lines" data-testid="line-preview">
           <li>
@@ -211,7 +243,7 @@ function LineOptions() {
           </li>
           <li>
             <span>İşletme gideri</span>
-            <strong>{formatMoney(plan.vehicles * v.dailyCost)}/gün</strong>
+            <strong>{formatMoney(Math.round(lineDailyCost(plan)))}/gün</strong>
           </li>
         </ul>
       ) : (
@@ -239,7 +271,7 @@ function LineOptions() {
           Vazgeç
         </button>
       </div>
-      <p className="muted small">Seferler {TRANSIT.serviceStartHour}.00–{TRANSIT.serviceEndHour}.00 arasında. Bilet ücreti ve hat listesi Ulaşım panelinde.</p>
+      <p className="muted small">Bilet ücreti ve hat listesi Ulaşım panelinde.</p>
     </div>
   );
 }

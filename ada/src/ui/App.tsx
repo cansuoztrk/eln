@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ComponentType } from "react";
 import { session } from "../session/GameSession";
 import { useUI, type DialogId } from "../store/ui";
 import { BuildMenu } from "./hud/BuildMenu";
@@ -7,15 +7,17 @@ import { ExitConfirmDialog, GameMenuDialog, SaveCopyDialog } from "./hud/GameDia
 import { Legend, LayerMenu } from "./hud/LayerControls";
 import { CameraDock } from "./hud/Minimap";
 import { Busy, CursorHint, Fatal, Floaters, StatusLine, Toasts, TouchPlaceBar } from "./hud/Overlays";
-import { StatsDialog } from "./hud/StatsDialog";
 import { Toolbar } from "./hud/Toolbar";
 import { ToolOptions } from "./hud/ToolOptions";
 import { TopBar } from "./hud/TopBar";
-import { HelpDialog } from "./menu/HelpDialog";
 import { MainMenu } from "./menu/MainMenu";
-import { NewGameDialog } from "./menu/NewGameDialog";
-import { SavesDialog } from "./menu/SavesDialog";
-import { SettingsDialog } from "./menu/SettingsDialog";
+
+// Büyük ve seyrek açılan pencereler ayrı parçalardır: ilk yüklemede indirilmez, ilk açılışta gelir.
+const StatsDialog = lazy(() => import("./hud/StatsDialog").then((m) => ({ default: m.StatsDialog })));
+const HelpDialog = lazy(() => import("./menu/HelpDialog").then((m) => ({ default: m.HelpDialog })));
+const NewGameDialog = lazy(() => import("./menu/NewGameDialog").then((m) => ({ default: m.NewGameDialog })));
+const SavesDialog = lazy(() => import("./menu/SavesDialog").then((m) => ({ default: m.SavesDialog })));
+const SettingsDialog = lazy(() => import("./menu/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
 
 function Hud() {
   return (
@@ -44,7 +46,7 @@ function Hud() {
   );
 }
 
-const DIALOGS: Record<DialogId, () => React.JSX.Element> = {
+const DIALOGS: Record<DialogId, ComponentType> = {
   newGame: NewGameDialog,
   saves: SavesDialog,
   settings: SettingsDialog,
@@ -60,7 +62,11 @@ function Dialogs() {
   const top = useUI((s) => (s.dialogs.length ? s.dialogs[s.dialogs.length - 1] : null));
   if (!top) return null;
   const C = DIALOGS[top];
-  return <C key={top} />;
+  return (
+    <Suspense fallback={null}>
+      <C key={top} />
+    </Suspense>
+  );
 }
 
 export function App() {

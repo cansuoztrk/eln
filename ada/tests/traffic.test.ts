@@ -156,6 +156,29 @@ describe("trafik ataması", () => {
     expect(x.summary).toEqual(y.summary);
   });
 
+  it("gün sonu, aynı adımda hesaplanmış atamayı yeniden hesaplamaz; araya değişiklik girerse hesaplar", () => {
+    const { g } = rectangle(3);
+    const t = g.sim.traffic;
+    const fresh = rectangle(3).g.sim.traffic;
+    // Saat başı (gece yarısı adımı) atama yenilenir; gün sonu aynı atamayı kullanır.
+    t.markDirty(true);
+    t.hourly(0, 24 * 60);
+    const runs = t.runs;
+    const end = t.endOfDay(0);
+    expect(t.runs).toBe(runs);
+    // Sonuç, sıfırdan hesaplanan gün sonuyla birebir aynı.
+    const ref = fresh.endOfDay(0);
+    for (let c = 0; c < ROAD_CATEGORIES.length; c++) expect(Array.from(end.assignment.vol[c])).toEqual(Array.from(ref.assignment.vol[c]));
+    expect(end.day).toEqual(ref.day);
+    // Araya bir değişiklik girdiyse ya da atama başka bir adımdan kaldıysa yeniden hesaplanır.
+    t.hourly(0, 48 * 60);
+    t.markDirty();
+    t.endOfDay(24 * 60);
+    expect(t.runs).toBe(runs + 1);
+    t.endOfDay(48 * 60);
+    expect(t.runs).toBe(runs + 2);
+  });
+
   it("yol ayrıntısı ve en yoğun yollar gerçek hacimden; görsel araç yolu yalnızca yol karelerinden geçer", () => {
     const { g, home, office } = rectangle();
     const top = sectionAt(g, 12, 6);
