@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { buildingsInCategory, CATEGORIES, getBuildingDef, maxLevel, type BuildingDef, type PlacementKind } from "../../game/catalog/buildings";
+import { availableBuildingsInCategory, categoryKey, VISIBLE_CATEGORIES } from "../../game/catalog/availability";
+import { CATEGORIES, getBuildingDef, maxLevel, type BuildingDef, type PlacementKind } from "../../game/catalog/buildings";
 import { formatMoney } from "../../game/economy/economy";
 import { buildingProfile } from "../../game/sim/profile";
 import { SERVICE_NAMES } from "../../game/sim/ServiceCoverageSystem";
@@ -104,13 +105,13 @@ export function BuildMenu() {
   const [focus, setFocus] = useState<string | null>(null);
   if (!category) return null;
   const cat = CATEGORIES.find((c) => c.id === category);
-  const defs = buildingsInCategory(category);
+  const defs = availableBuildingsInCategory(category);
   const shown = focus ?? buildDefId;
   const shownDef = shown ? getBuildingDef(shown) : null;
   return (
     <section className="panel build-menu" aria-label="İnşa menüsü">
       <div className="cat-tabs" role="tablist">
-        {CATEGORIES.map((c, i) => (
+        {VISIBLE_CATEGORIES.map((c, i) => (
           <button
             key={c.id}
             type="button"
@@ -119,7 +120,7 @@ export function BuildMenu() {
             className={c.id === category ? "on" : ""}
             style={{ ["--cat" as string]: c.color }}
             onClick={() => useUI.setState({ category: c.id })}
-            title={`${c.name} (${i + 1})`}
+            title={`${c.name} (${categoryKey(i)})`}
           >
             <span className="cat-dot" />
             {c.name}

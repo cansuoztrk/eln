@@ -15,10 +15,19 @@ export interface NetworkTiles {
   roadUpkeep: number;
   /** Köprü türlerine göre kare başına bakımın toplamı (₺/ay). */
   bridgeUpkeep: number;
+  /** Ray türlerine göre kare başına bakımın toplamı (₺/ay; ray köprüsü ve geçit dahil). */
+  trackUpkeep: number;
 }
 
 /** Hatların günlük gelir ve gideri (ay tahmini için; gerçekleşen tutar gün sonunda işlenir). */
 export type TransitDaily = Pick<MonthAccount, (typeof DAILY_KEYS)[number]>;
+
+/** Sıfır günlük tutarlar. */
+export function emptyDaily(): TransitDaily {
+  const out = {} as TransitDaily;
+  for (const k of DAILY_KEYS) out[k] = 0;
+  return out;
+}
 
 const KIND_OF: Record<keyof MonthAccount, TransactionKind> = {
   residentialTax: "tax",
@@ -36,6 +45,16 @@ const KIND_OF: Record<keyof MonthAccount, TransactionKind> = {
   ferryOperating: "transit",
   stationUpkeep: "upkeep",
   transportInfra: "upkeep",
+  tramFares: "transit",
+  metroFares: "transit",
+  railFares: "transit",
+  hsrFares: "transit",
+  tramOperating: "transit",
+  metroOperating: "transit",
+  railOperating: "transit",
+  hsrOperating: "transit",
+  tractionEnergy: "transit",
+  trackUpkeep: "upkeep",
 };
 
 const DAILY: ReadonlySet<string> = new Set(DAILY_KEYS);
@@ -62,9 +81,9 @@ export interface BuildingMoney {
  * hesaplardan gelir: nüfus yoksa konut vergisi, müşteri yoksa ticari gelir yoktur.
  */
 export class EconomySystem {
-  tiles: NetworkTiles = { road: 0, power: 0, pipes: 0, roadUpkeep: 0, bridgeUpkeep: 0 };
+  tiles: NetworkTiles = { road: 0, power: 0, pipes: 0, roadUpkeep: 0, bridgeUpkeep: 0, trackUpkeep: 0 };
   /** Hatların günlük gelir/gider tahmini (toplu taşıma sistemi bağlar). */
-  transitDaily: () => TransitDaily = () => ({ busFares: 0, ferryFares: 0, busOperating: 0, ferryOperating: 0 });
+  transitDaily: () => TransitDaily = () => emptyDaily();
 
   constructor(private readonly city: CityState) {}
 
@@ -139,6 +158,7 @@ export class EconomySystem {
     }
     a.roadUpkeep += this.tiles.roadUpkeep;
     a.bridgeUpkeep += this.tiles.bridgeUpkeep;
+    a.trackUpkeep += this.tiles.trackUpkeep;
     a.electricity += this.tiles.power * ECONOMY.powerLineUpkeepPerTile;
     a.water += this.tiles.pipes * ECONOMY.pipeUpkeepPerTile;
     const t = this.transitDaily();

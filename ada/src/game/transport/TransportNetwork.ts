@@ -3,6 +3,7 @@ import { MODE_CHOICE } from "../sim/balance";
 import { MinHeap } from "../core/heap";
 import type { Building, World } from "../world/world";
 import { chooseAccess, type AccessPoint } from "./access";
+import { RailNetwork } from "./RailNetwork";
 import { RoadGraph } from "./RoadGraph";
 import type { Timings } from "../core/timings";
 import { buildTree, carCost, findRoute, vehicleCost, walkCost, type CostModel, type RouteResult, type Tree } from "./routing";
@@ -43,7 +44,12 @@ export class TransportNetwork {
    */
   treeEpoch = 0;
 
-  constructor(private readonly world: World) {}
+  /** Raylı ağ (Aşama 4): ray katmanları üzerinde yönlü rota, peron ve depo. */
+  readonly rail: RailNetwork;
+
+  constructor(private readonly world: World) {
+    this.rail = new RailNetwork(world);
+  }
 
   get graph(): RoadGraph {
     if (!this.graphCache) this.rebuild();

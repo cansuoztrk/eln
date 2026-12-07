@@ -9,7 +9,10 @@
  * su deposu m³, bakım ₺/ay, hizmet alanı kare yarıçapı, hizmet kapasitesi kişi.
  */
 
-export type CategoryId = "residential" | "commercial" | "public" | "transport" | "social" | "energy";
+import type { RailModeId, TrackFamily } from "./rail";
+import type { ModeId } from "./transport";
+
+export type CategoryId = "residential" | "commercial" | "public" | "transport" | "social" | "energy" | "tram" | "metro" | "rail" | "air";
 
 export interface Category {
   id: CategoryId;
@@ -25,7 +28,14 @@ export const CATEGORIES: readonly Category[] = [
   { id: "transport", name: "Ulaşım", eyebrow: "Transit", color: "#c9c3b8" },
   { id: "social", name: "Sosyal", eyebrow: "Leisure", color: "#f29bb8" },
   { id: "energy", name: "Enerji ve altyapı", eyebrow: "Utilities", color: "#a9dc6b" },
+  { id: "tram", name: "Tramvay", eyebrow: "Tram", color: "#d46a9b" },
+  { id: "metro", name: "Metro", eyebrow: "Metro", color: "#c25bd6" },
+  { id: "rail", name: "Demiryolu", eyebrow: "Railway", color: "#8d7ae0" },
+  { id: "air", name: "Havalimanı", eyebrow: "Airport", color: "#9ab8f0" },
 ];
+
+/** Toplu taşıma yapılarının kategorileri (gider türü ve iş türü için hepsi "ulaşım" sayılır). */
+export const TRANSIT_CATEGORIES: ReadonlySet<CategoryId> = new Set(["transport", "tram", "metro", "rail", "air"]);
 
 export type PlacementKind = "land" | "coast" | "beach" | "nearWater" | "roadside";
 
@@ -55,6 +65,39 @@ export type JobType = "commerce" | "office" | "public" | "industry" | "transport
  * üniversite öğrencileri ayrı yük oluşturur.
  */
 export type ServiceType = "health" | "primary" | "secondary" | "university" | "police" | "fire" | "social" | "waste";
+
+/** Peronun ya da depo bağlantısının yeri: ön cephe, arka cephe ya da yapının altı (metro tüneli). */
+export type PlatformSide = "front" | "back" | "under";
+
+/** Raylı istasyon (Aşama 4). */
+export interface StationDef {
+  /** Bu istasyonda duran ray araçları. */
+  modes: readonly RailModeId[];
+  /** Peron: ön/arka cephenin dışındaki ray sırası ya da yapının altındaki tünel. */
+  platform: PlatformSide;
+  /** Aynı istasyonda iki hat arasında aktarma süresi (dk): peronlar arası yürüme, merdiven. */
+  transferMinutes: number;
+  /** İstasyonun saatte rahatça geçirebildiği yolcu (biniş + iniş); aşılınca istasyon kalabalık sayılır. */
+  capacityPerHour: number;
+}
+
+/** Ray deposu: araçların gece park ettiği ve bakım gördüğü yer. */
+export interface DepotDef {
+  family: TrackFamily;
+  /** Depo yeri (araç; hızlı tren iki yer kaplar). */
+  capacity: number;
+  /** Ray bağlantısı: ön/arka cephenin dışındaki raylar ya da yapının altındaki tünel. */
+  connect: PlatformSide;
+}
+
+/** İstasyon girişi (metro girişi): yakındaki bir istasyonun yürüme alanını genişletir. */
+export interface EntranceDef {
+  modes: readonly RailModeId[];
+  /** En çok bu kadar kare uzaktaki istasyona bağlanır (yapıların en yakın kareleri arası). */
+  range: number;
+  /** Girişten perona yürüme (dk; yer altı geçidi). */
+  walkMinutes: number;
+}
 
 export interface UpgradeDef {
   name: string;
@@ -92,6 +135,13 @@ export interface BuildingDef {
   productionCost?: number;
   /** Çevreye kirlilik/gürültü: yarıçap (kare) ve merkezdeki etki (0–1). */
   pollution?: { radius: number; amount: number };
+
+  // ── Aşama 4: raylı sistemler ve havacılık ──
+  station?: StationDef;
+  depot?: DepotDef;
+  entrance?: EntranceDef;
+  /** Bu ulaşım biçimi açılmadan yapı kurulamaz (inşa menüsünde görünmez). */
+  requiresMode?: ModeId;
 }
 
 const def = (d: Omit<BuildingDef, "maxFlatten" | "upgrades" | "placement"> & Partial<BuildingDef>): BuildingDef => ({
@@ -431,28 +481,30 @@ export const BUILDINGS: readonly BuildingDef[] = [
   def({
     id: "train_station",
     name: "Tren istasyonu",
-    category: "transport",
-    description: "Kemerli çatılı istasyon binası ve sundurmalı peronlar.",
+    category: "rail",
+    description: "Kemerli çatılı istasyon binası ve sundurmalı peron. Banliyö trenleri arka cephedeki raya yanaşır.",
     size: [4, 2],
     cost: 180_000,
     upkeep: 2_800,
-    stats: { jobs: 30, visitors: 3_000, power: -150, water: -6 },
+    stats: { jobs: 30, visitors: 3_000, serviceRadius: 10, power: -150, water: -6 },
     maxFlatten: 1.2,
+    station: { modes: ["rail"], platform: "back", transferMinutes: 2.5, capacityPerHour: 14_000 },
   }),
   def({
     id: "metro_station",
     name: "Metro istasyonu",
-    category: "transport",
-    description: "Cam saçaklı metro girişi ve havalandırma kulesi.",
+    category: "metro",
+    description: "Cam saçaklı giriş ve havalandırma kulesi. Peronu altındaki metro tünelindedir.",
     size: [2, 1],
     cost: 140_000,
     upkeep: 2_200,
-    stats: { jobs: 18, visitors: 4_000, power: -120, water: -2 },
+    stats: { jobs: 18, visitors: 4_000, serviceRadius: 9, power: -120, water: -2 },
+    station: { modes: ["metro"], platform: "under", transferMinutes: 2, capacityPerHour: 20_000 },
   }),
   def({
     id: "airport",
     name: "Havalimanı",
-    category: "transport",
+    category: "air",
     description: "Pist, kavisli terminal, kontrol kulesi ve apron. Geniş düz alan ister.",
     size: [8, 5],
     cost: 900_000,
@@ -460,6 +512,126 @@ export const BUILDINGS: readonly BuildingDef[] = [
     stats: { jobs: 380, visitors: 6_000, power: -900, water: -50 },
     pollution: { radius: 14, amount: 0.4 },
     maxFlatten: 1.6,
+  }),
+
+  // ───────────── TRAMVAY ─────────────
+  def({
+    id: "tram_stop",
+    name: "Tramvay durağı",
+    category: "tram",
+    description: "Sundurmalı alçak peron. Ön cephesindeki karede (yolda ya da kendi yolunda) tramvay rayı olmalı.",
+    size: [1, 1],
+    cost: 4_500,
+    upkeep: 90,
+    stats: { visitors: 150, serviceRadius: 7, power: -3 },
+    maxFlatten: 0.8,
+    station: { modes: ["tram"], platform: "front", transferMinutes: 1, capacityPerHour: 1_500 },
+    requiresMode: "tram",
+  }),
+  def({
+    id: "tram_station",
+    name: "Tramvay istasyonu",
+    category: "tram",
+    description: "Uzun, camlı peron ve bilet makineleri. Ön cephesi boyunca tramvay rayı geçmeli.",
+    size: [2, 1],
+    cost: 22_000,
+    upkeep: 320,
+    stats: { jobs: 4, visitors: 600, serviceRadius: 8, power: -20, water: -1 },
+    station: { modes: ["tram"], platform: "front", transferMinutes: 1.5, capacityPerHour: 4_000 },
+    requiresMode: "tram",
+  }),
+  def({
+    id: "tram_depot",
+    name: "Tramvay deposu",
+    category: "tram",
+    description: "Tramvayların gece park ettiği ve bakım gördüğü hangar. Ön cephesindeki tramvay rayına bağlanır.",
+    size: [3, 2],
+    cost: 95_000,
+    upkeep: 1_500,
+    stats: { jobs: 30, power: -180, water: -4 },
+    depot: { family: "tram", capacity: 10, connect: "front" },
+    requiresMode: "tram",
+  }),
+
+  // ───────────── METRO ─────────────
+  def({
+    id: "metro_transfer",
+    name: "Aktarma istasyonu",
+    category: "metro",
+    description: "Büyük metro istasyonu: altında iki yönde peron olabilir, hatlar arasında aktarma kısa sürer.",
+    size: [3, 3],
+    cost: 280_000,
+    upkeep: 4_200,
+    stats: { jobs: 36, visitors: 9_000, serviceRadius: 10, power: -260, water: -4 },
+    maxFlatten: 1.2,
+    station: { modes: ["metro"], platform: "under", transferMinutes: 2.5, capacityPerHour: 36_000 },
+    requiresMode: "metro",
+  }),
+  def({
+    id: "metro_entrance",
+    name: "Metro girişi",
+    category: "metro",
+    description: "Merdivenli küçük giriş. En çok 4 kare uzaktaki metro istasyonuna yer altı geçidiyle bağlanır, yürüme alanını genişletir.",
+    size: [1, 1],
+    cost: 18_000,
+    upkeep: 220,
+    stats: { serviceRadius: 8, power: -10 },
+    entrance: { modes: ["metro"], range: 4, walkMinutes: 1.5 },
+    requiresMode: "metro",
+  }),
+  def({
+    id: "metro_depot",
+    name: "Metro deposu",
+    category: "metro",
+    description: "Trenlerin bakım hangarı ve rampası. Metro tüneli yapının altından geçmeli.",
+    size: [4, 2],
+    cost: 220_000,
+    upkeep: 3_200,
+    stats: { jobs: 60, power: -420, water: -6 },
+    maxFlatten: 1.2,
+    depot: { family: "metro", capacity: 14, connect: "under" },
+    requiresMode: "metro",
+  }),
+
+  // ───────────── DEMİRYOLU ─────────────
+  def({
+    id: "rail_depot",
+    name: "Tren deposu",
+    category: "rail",
+    description: "Tren bakım atölyesi ve park hatları. Arka cephesindeki demiryoluna bağlanır.",
+    size: [5, 2],
+    cost: 260_000,
+    upkeep: 3_600,
+    stats: { jobs: 70, power: -380, water: -8 },
+    maxFlatten: 1.3,
+    depot: { family: "rail", capacity: 12, connect: "back" },
+    requiresMode: "rail",
+  }),
+  def({
+    id: "intercity_station",
+    name: "Şehirlerarası istasyon",
+    category: "rail",
+    description: "Uzun peronlu büyük gar: banliyö ve hızlı trenler arka cephedeki raylara yanaşır.",
+    size: [5, 2],
+    cost: 320_000,
+    upkeep: 4_400,
+    stats: { jobs: 48, visitors: 5_000, serviceRadius: 11, power: -240, water: -10 },
+    maxFlatten: 1.3,
+    station: { modes: ["rail", "highSpeedRail"], platform: "back", transferMinutes: 3, capacityPerHour: 16_000 },
+    requiresMode: "rail",
+  }),
+  def({
+    id: "hsr_station",
+    name: "Hızlı tren garı",
+    category: "rail",
+    description: "Hızlı trenler için uzun peronlu, çelik çatılı gar. Peronlar arka cephededir.",
+    size: [6, 2],
+    cost: 420_000,
+    upkeep: 5_200,
+    stats: { jobs: 56, visitors: 4_000, serviceRadius: 12, power: -300, water: -10 },
+    maxFlatten: 1.4,
+    station: { modes: ["highSpeedRail"], platform: "back", transferMinutes: 3, capacityPerHour: 12_000 },
+    requiresMode: "highSpeedRail",
   }),
 
   // ───────────── SOSYAL ─────────────

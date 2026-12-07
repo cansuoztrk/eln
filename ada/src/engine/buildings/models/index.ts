@@ -6,6 +6,7 @@ import { ModelBuilder, type ModelFn } from "../kit";
 import * as commercial from "./commercial";
 import * as energy from "./energy";
 import * as publicModels from "./public";
+import * as rail from "./rail";
 import * as residential from "./residential";
 import * as social from "./social";
 import * as transport from "./transport";
@@ -40,9 +41,19 @@ export const MODELS: Readonly<Record<string, ModelFn>> = {
   ferry_terminal: transport.ferry_terminal,
   port: transport.port,
   bus_stop: transport.bus_stop,
-  train_station: transport.train_station,
   metro_station: transport.metro_station,
   airport: transport.airport,
+
+  tram_stop: rail.tram_stop,
+  tram_station: rail.tram_station,
+  tram_depot: rail.tram_depot,
+  metro_entrance: rail.metro_entrance,
+  metro_transfer: rail.metro_transfer,
+  metro_depot: rail.metro_depot,
+  train_station: rail.train_station,
+  intercity_station: rail.intercity_station,
+  hsr_station: rail.hsr_station,
+  rail_depot: rail.rail_depot,
 
   park: social.park,
   beach: social.beach,

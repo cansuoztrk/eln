@@ -1,3 +1,4 @@
+import { DIR8_DX, DIR8_DZ, oppositeDir, tracksConnect, type TrackLevel } from "../catalog/rail";
 import type { Rotation } from "../core/math";
 import { Terrain, type BiomeId } from "./terrain";
 
@@ -70,6 +71,16 @@ export class World {
   power: Uint8Array;
   /** Su borusu (1: bu karenin altında boru var). */
   pipes: Uint8Array;
+  /** Yüzey rayı türü (0: yok; `catalog/rail.ts` → `TRACK_TYPES`): tramvay, demiryolu, taksi yolu, pist. */
+  track: Uint8Array;
+  /** Yüzey rayının bağlantı maskesi (8 yön; bit d → `DIR8_DX/DZ[d]` yönündeki komşu). */
+  trackLink: Uint8Array;
+  /** Ray köprüsü (0: yok; aksi hâlde yol köprüsüyle aynı kodlama, bkz. `bridgeCode`). */
+  trackBridge: Uint8Array;
+  /** Yer altı rayı (metro tüneli) türü; 0: yok. Yüzeydeki hiçbir şeyle çakışmaz. */
+  tunnel: Uint8Array;
+  /** Tünelin bağlantı maskesi (8 yön). */
+  tunnelLink: Uint8Array;
   region: Uint8Array;
   occupant: Uint32Array;
   /** Köşe kilidi: bir yapının ya da yolun köşesi olan noktalar arazi araçlarıyla değiştirilemez. */
@@ -94,6 +105,11 @@ export class World {
     this.bridge = new Uint8Array(width * height);
     this.power = new Uint8Array(width * height);
     this.pipes = new Uint8Array(width * height);
+    this.track = new Uint8Array(width * height);
+    this.trackLink = new Uint8Array(width * height);
+    this.trackBridge = new Uint8Array(width * height);
+    this.tunnel = new Uint8Array(width * height);
+    this.tunnelLink = new Uint8Array(width * height);
     this.region = new Uint8Array(width * height);
     this.occupant = new Uint32Array(width * height);
     this.vertexLock = new Uint16Array(this.vw * this.vh);
@@ -242,6 +258,36 @@ export class World {
     return m;
   }
 
+  /** Ray katmanının dizileri: 0 yüzey, 1 yer altı. */
+  trackLayer(level: TrackLevel): { type: Uint8Array; link: Uint8Array } {
+    return level === 0 ? { type: this.track, link: this.trackLink } : { type: this.tunnel, link: this.tunnelLink };
+  }
+
+  /**
+   * İki komşu ray karesi `d` yönünde bağlı mı: iki karede de ray var, ikisi aynı aileden, ikisinin
+   * de maskesinde karşılıklı bağlantı biti var. Tek bağlantı kuralı budur (çizim ve rota aynı kuralı
+   * kullanır); bağlantılar açıkça tutulduğundan yan yana iki paralel hat birleşmez.
+   */
+  trackLinked(level: TrackLevel, i: number, d: number): boolean {
+    const type = level === 0 ? this.track : this.tunnel;
+    const link = level === 0 ? this.trackLink : this.tunnelLink;
+    if (!type[i] || !(link[i] & (1 << d))) return false;
+    const x = i % this.width;
+    const z = (i - x) / this.width;
+    const nx = x + DIR8_DX[d];
+    const nz = z + DIR8_DZ[d];
+    if (nx < 0 || nz < 0 || nx >= this.width || nz >= this.height) return false;
+    const j = nz * this.width + nx;
+    return !!type[j] && !!(link[j] & (1 << oppositeDir(d))) && tracksConnect(type[i], type[j]);
+  }
+
+  /** Karenin gerçekten bağlı olduğu yönlerin maskesi. */
+  trackMask(level: TrackLevel, i: number): number {
+    let m = 0;
+    for (let d = 0; d < 8; d++) if (this.trackLinked(level, i, d)) m |= 1 << d;
+    return m;
+  }
+
   /** Bir karenin dört köşesinin kilit sayacını artırır/azaltır. */
   lockTileVertices(x: number, z: number, delta: 1 | -1): void {
     const vw = this.vw;
@@ -252,7 +298,7 @@ export class World {
     }
   }
 
-  /** Kilit sayaçlarını yapılar ve yollardan yeniden kurar (yüklemeden sonra). */
+  /** Kilit sayaçlarını yapılar, yollar ve yüzey raylarından yeniden kurar (yüklemeden sonra). */
   rebuildDerived(): void {
     this.occupant.fill(0);
     this.vertexLock.fill(0);
@@ -266,7 +312,9 @@ export class World {
     }
     for (let z = 0; z < this.height; z++) {
       for (let x = 0; x < this.width; x++) {
-        if (this.road[this.idx(x, z)]) this.lockTileVertices(x, z, 1);
+        const i = this.idx(x, z);
+        if (this.road[i]) this.lockTileVertices(x, z, 1);
+        if (this.track[i]) this.lockTileVertices(x, z, 1);
       }
     }
   }

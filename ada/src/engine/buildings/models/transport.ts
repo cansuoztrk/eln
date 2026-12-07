@@ -132,45 +132,6 @@ export const bus_stop: ModelFn = (b, ctx) => {
   b.cylinder(-0.3, G, -0.08, 0.03, 0.08, 8, P.steelDark);
 };
 
-/** Ray hattı (x boyunca): balast + traversler + iki ray. */
-function track(b: ModelBuilder, z: number, x0: number, x1: number): void {
-  const y = G + 0.008;
-  b.quad([x0, y, z + 0.13], [x1, y, z + 0.13], [x1, y, z - 0.13], [x0, y, z - 0.13], lin("#7b6a58"), S.Planks, [
-    [0.26, x0],
-    [0.26, x1],
-    [0, x1],
-    [0, x0],
-  ]);
-  for (const dz of [-0.055, 0.055]) b.box((x0 + x1) / 2, y, z + dz, x1 - x0, 0.016, 0.014, { color: P.steel, top: lin("#d4d8dc"), ao: false });
-}
-
-export const train_station: ModelFn = (b, ctx) => {
-  const r = ctx.rng;
-  lot(b, ctx, P.paving, S.Paving);
-  const stone = pickColor(r, ["#e4d3b4", "#ddd0bd", "#ead9bd"]);
-  // Raylar ve peron (arka tarafta)
-  track(b, -0.78, -1.98, 1.98);
-  track(b, -0.18, -1.98, 1.98);
-  b.box(0, G, -0.48, 3.6, 0.07, 0.24, { color: P.concrete, top: lin("#d7d2c8"), ao: false });
-  b.box(0, G + 0.07, -0.48 + 0.11, 3.6, 0.002, 0.02, { color: P.yellow, ao: false });
-  for (let x = -1.6; x <= 1.61; x += 0.4) b.box(x, G + 0.07, -0.48, 0.025, 0.26, 0.025, { color: P.steelDark, ao: false });
-  b.box(0, G + 0.33, -0.48, 3.4, 0.025, 0.42, { color: lin("#5f6a74"), top: lin("#7d8a95"), ao: false });
-  // İstasyon binası: taş gövde, cam tonoz
-  const hz = 0.48;
-  b.box(0, G, hz, 2.0, 0.55, 0.62, { color: stone, style: S.Classical, top: P.concrete, vBase: G });
-  vault(b, 0, G + 0.55, hz, 1.6, 0.62, 0.3, lin("#a9c3d3"), 10, S.Skylight);
-  for (const x of [-1.0, 1.0]) b.box(x, G, hz, 0.24, 0.8, 0.66, { color: shade(stone, 0.95), style: S.Classical, top: lin("#5d524b"), vBase: G });
-  b.box(0, G + 0.36, hz + 0.315, 0.2, 0.2, 0.01, { color: lin("#f7f3e8"), style: S.Glow, ao: false });
-  // Yaya köprüsü (binadan perona)
-  b.box(-1.0, G + 0.45, -0.02, 0.18, 0.12, 0.6, { color: lin("#9fb8c9"), style: S.Office, top: P.concrete, vBase: G });
-  // Taksi durağı ve meydan
-  for (const x of [-1.6, -1.35, 1.35, 1.6]) if (r.chance(0.8)) car(b, x, 0.82, lin(r.pick(["#f0c34c", "#e8e4da", "#2f3238"])), "z");
-  lamp(b, -0.6, 0.9, 0.3);
-  lamp(b, 0.6, 0.9, 0.3);
-  tree(b, 1.75, 0.3, TreeKind.Broadleaf, 0.6);
-  tree(b, -1.75, 0.3, TreeKind.Broadleaf, 0.6);
-};
-
 export const metro_station: ModelFn = (b, ctx) => {
   const r = ctx.rng;
   lot(b, ctx, P.paving, S.Paving);

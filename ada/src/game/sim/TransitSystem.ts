@@ -1,13 +1,29 @@
-import { LINE_MODES, LINE_VEHICLES, type LineModeId } from "../catalog/transport";
+import { ALL_LINE_MODES, isRailMode, LINE_VEHICLES, type LineModeId } from "../catalog/transport";
 import { MinHeap } from "../core/heap";
 import { reachFrom, stopWalkMinutes, type ReachEntry } from "../transport/accessibility";
-import { DEFAULT_SCHEDULE, forwardLegCount, headwayAt, isStopFor, lineDailyCost, normalizeHeadway, normalizeNightHeadway, normalizeServiceHours, planLine, type LinePlan, type TransitLine } from "../transport/lines";
+import {
+  DEFAULT_SCHEDULE,
+  forwardLegCount,
+  isStopFor,
+  lineDailyCost,
+  lineEnergyCost,
+  normalizeHeadway,
+  normalizeNightHeadway,
+  normalizeServiceHours,
+  normalizeVehicles,
+  planHeadwayAt,
+  planLine,
+  type LinePlan,
+  type ScheduledPlan,
+  type TransitLine,
+} from "../transport/lines";
 import { SeaGrid } from "../transport/sea";
 import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
 import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSIT, TRANSPORT } from "./balance";
 import type { CityState } from "./CityState";
-import type { TransitDaily } from "./EconomySystem";
+import { emptyDaily, type TransitDaily } from "./EconomySystem";
+import { FARE_KEY, OPERATING_KEY } from "./state";
 import type { TransitAccess } from "./EmploymentSystem";
 
 /**
@@ -60,9 +76,12 @@ export interface LineDay {
   /** Kapasite ya da sefer saati dışı yüzünden binemeyen. */
   unserved: number;
   revenue: number;
+  /** İşletme gideri (raylı hatta çekiş elektriği dahil). */
   cost: number;
   /** En yoğun saatte en yoğun bacakta yük / kapasite. */
   peak: number;
+  /** Raylı hat: giderin çekiş elektriği payı (₺; diğer hatlarda yok). */
+  energy?: number;
 }
 
 /** Bir saatlik hat yükü değerlendirmesi. */
@@ -169,19 +188,25 @@ export class TransitSystem implements TransitAccess {
 
   private isActive = (id: number): boolean => !!this.city.sims.get(id)?.active;
 
-  /** Hatların o anki çözümleri (kimlik sırasıyla). */
+  /** Hatların o anki çözümleri (kimlik sırasıyla; raylı hatlar depo yerini bu sırayla paylaşır). */
   plans(): Map<number, LinePlan> {
     if (this.planCache) return this.planCache;
     const out = new Map<number, LinePlan>();
-    const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive };
+    const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive, depotUse: new Map<string, number>() };
     for (const line of [...this.lines].sort((a, b) => a.id - b.id)) out.set(line.id, planLine(line, ctx));
     this.planCache = out;
     return out;
   }
 
-  /** Kaydedilmemiş bir hat taslağının çözümü (önizleme). */
+  /**
+   * Kaydedilmemiş bir hat taslağının çözümü (önizleme). Depo yerinden önce mevcut hatların
+   * (düzenlenen hat hariç) kullandığı düşülür.
+   */
   planDraft(line: TransitLine): LinePlan {
-    return planLine(line, { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive });
+    const depotUse = new Map<string, number>();
+    const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive, depotUse };
+    for (const l of [...this.lines].sort((a, b) => a.id - b.id)) if (l.id !== line.id) planLine(l, ctx);
+    return planLine(line, ctx);
   }
 
   planOf(id: number): LinePlan | null {
@@ -254,7 +279,7 @@ export class TransitSystem implements TransitAccess {
       }
     });
     const boardCost = plans.map((p) => {
-      const wait = p.line.headway / 2;
+      const wait = p.headway / 2;
       return { wait, cost: wait + MODE_CHOICE.boardingPenalty + this.fares[p.line.mode] / MODE_CHOICE.valueOfTimePerMinute + (this.crowding.get(p.line.id) ?? 0) };
     });
     const rideTime = plans.map((p) => p.legs.map((l) => l.minutes + LINE_VEHICLES[p.line.mode].dwellMinutes));
@@ -434,12 +459,13 @@ export class TransitSystem implements TransitAccess {
   // ───────────── Yük, kapasite, gelir ─────────────
 
   /**
-   * Hattın saatlik kapasitesi (yolcu/sa): (60 / o saatin sefer aralığı) × araç kapasitesi;
-   * sefer olmayan saatte 0 (gündüz saatleri ve gece seferi hat başınadır).
+   * Hattın saatlik kapasitesi (yolcu/sa): (60 / o saatin etkin sefer aralığı) × araç kapasitesi;
+   * sefer olmayan saatte 0 (gündüz saatleri ve gece seferi hat başınadır; raylı hatta araç sayısı
+   * aralığı uzatabilir).
    */
-  hourlyCapacity(line: TransitLine, hour: number): number {
-    const hw = headwayAt(line, hour);
-    return hw > 0 ? (60 / hw) * LINE_VEHICLES[line.mode].capacity : 0;
+  hourlyCapacity(plan: ScheduledPlan, hour: number): number {
+    const hw = planHeadwayAt(plan, hour);
+    return hw > 0 ? (60 / hw) * LINE_VEHICLES[plan.line.mode].capacity : 0;
   }
 
   /** Bir saatlik yük: binen, taşınan, binemeyen ve bacak yükleri. */
@@ -455,7 +481,7 @@ export class TransitSystem implements TransitAccess {
         boardings += load.board[g * L + k] * share;
       }
     }
-    const capacity = this.hourlyCapacity(plan.line, hour);
+    const capacity = this.hourlyCapacity(plan, hour);
     if (capacity <= 0) return { boardings, carried: 0, unserved: boardings, capacity, legLoad };
     let over = 0;
     for (let k = 0; k < L; k++) over = Math.max(over, legLoad[k] - capacity);
@@ -478,7 +504,8 @@ export class TransitSystem implements TransitAccess {
     }
     const revenue = carried * this.fares[plan.line.mode];
     const cost = lineDailyCost(plan);
-    return { riders, carried, unserved, revenue, cost, peak };
+    const energy = lineEnergyCost(plan);
+    return energy > 0 ? { riders, carried, unserved, revenue, cost, peak, energy } : { riders, carried, unserved, revenue, cost, peak };
   }
 
   /**
@@ -486,7 +513,7 @@ export class TransitSystem implements TransitAccess {
    * cezası güncellenir. Dönüş: kasaya işlenecek günlük tutarlar.
    */
   settleDay(plans: readonly LinePlan[], loads: readonly LineLoad[]): TransitDaily {
-    const out: TransitDaily = { busFares: 0, ferryFares: 0, busOperating: 0, ferryOperating: 0 };
+    const out = emptyDaily();
     this.lastDay.clear();
     const crowdingBefore = new Map(this.crowding);
     this.crowding.clear();
@@ -494,13 +521,12 @@ export class TransitSystem implements TransitAccess {
       const day = this.dayOf(plan, loads[i] ?? emptyLoad(plan.order.seq.length));
       const id = plan.line.id;
       this.lastDay.set(id, day);
-      if (plan.line.mode === "bus") {
-        out.busFares += day.revenue;
-        out.busOperating += day.cost;
-      } else {
-        out.ferryFares += day.revenue;
-        out.ferryOperating += day.cost;
-      }
+      const mode = plan.line.mode;
+      out[FARE_KEY[mode]] += day.revenue;
+      if (day.energy) {
+        out[OPERATING_KEY[mode]] += day.cost - day.energy;
+        out.tractionEnergy += day.energy;
+      } else out[OPERATING_KEY[mode]] += day.cost;
       const target = MODE_CHOICE.crowdingMinutes * Math.max(0, day.peak - 1);
       const prev = crowdingBefore.get(id) ?? 0;
       const next = prev + TRAFFIC.smoothing * (target - prev);
@@ -515,16 +541,18 @@ export class TransitSystem implements TransitAccess {
    * Yalnızca kaydedilmiş ve kayıttan türetilen değerler kullanılır (belirlenimci).
    */
   daily(): TransitDaily {
-    const out: TransitDaily = { busFares: 0, ferryFares: 0, busOperating: 0, ferryOperating: 0 };
+    const out = emptyDaily();
     for (const plan of this.plans().values()) {
       const mode = plan.line.mode;
       const day = this.lastDay.get(plan.line.id);
-      if (mode === "bus") out.busFares += day?.revenue ?? 0;
-      else out.ferryFares += day?.revenue ?? 0;
+      out[FARE_KEY[mode]] += day?.revenue ?? 0;
       if (!plan.ok) continue;
       const cost = lineDailyCost(plan);
-      if (mode === "bus") out.busOperating += cost;
-      else out.ferryOperating += cost;
+      const energy = lineEnergyCost(plan);
+      if (energy > 0) {
+        out[OPERATING_KEY[mode]] += cost - energy;
+        out.tractionEnergy += energy;
+      } else out[OPERATING_KEY[mode]] += cost;
     }
     return out;
   }
@@ -532,7 +560,7 @@ export class TransitSystem implements TransitAccess {
   // ───────────── Hat yönetimi (doğrulama Game'de) ─────────────
 
   addLine(line: Omit<TransitLine, "id">): TransitLine {
-    const l: TransitLine = { ...line, id: this.nextLineId++, stops: [...line.stops], waypoints: line.waypoints.map((w) => [...w]) };
+    const l: TransitLine = { ...line, id: this.nextLineId++, stops: [...line.stops], waypoints: line.waypoints.map((w) => [...w]), vehicles: normalizeVehicles(line.vehicles, line.mode) };
     this.lines.push(l);
     this.invalidate();
     return l;
@@ -553,6 +581,7 @@ export class TransitSystem implements TransitAccess {
       l.lastHour = h.lastHour;
     }
     if (patch.nightHeadway !== undefined) l.nightHeadway = normalizeNightHeadway(patch.nightHeadway);
+    if (patch.vehicles !== undefined) l.vehicles = normalizeVehicles(patch.vehicles, l.mode);
     fitWaypoints(l);
     this.invalidate();
     return l;
@@ -574,26 +603,7 @@ export class TransitSystem implements TransitAccess {
    */
   onBuildingRemoved(id: number): number[] {
     const changed: number[] = [];
-    for (const l of this.lines) {
-      if (!l.stops.includes(id)) continue;
-      const fwd = forwardLegCount(l);
-      const stops: number[] = [];
-      const waypoints: number[][] = [];
-      for (let k = 0; k < l.stops.length; k++) {
-        if (l.stops[k] === id) {
-          // Bu durağa gelen bacakla çıkan bacak birleşir.
-          if (waypoints.length) waypoints[waypoints.length - 1].push(...(k < fwd ? (l.waypoints[k] ?? []) : []));
-          continue;
-        }
-        if (stops.length && stops[stops.length - 1] === l.stops[k]) continue;
-        stops.push(l.stops[k]);
-        waypoints.push(k < fwd ? [...(l.waypoints[k] ?? [])] : []);
-      }
-      l.stops = stops;
-      l.waypoints = waypoints;
-      fitWaypoints(l);
-      changed.push(l.id);
-    }
+    for (const l of this.lines) if (removeStop(l, id)) changed.push(l.id);
     if (changed.length) this.invalidate();
     return changed;
   }
@@ -617,7 +627,8 @@ export class TransitSystem implements TransitAccess {
     };
   }
 
-  loadState(raw: Partial<TransitSaveState> | undefined): void {
+  /** `version`: kaydın sürümü; raylı hat türleri sürüm 4'ten önce yoktur (eski kayıtta bozuk veri sayılır). */
+  loadState(raw: Partial<TransitSaveState> | undefined, version = Infinity): void {
     this.lines = [];
     this.crowding.clear();
     this.lastDay.clear();
@@ -626,14 +637,14 @@ export class TransitSystem implements TransitAccess {
     if (raw) {
       const ids = new Set<number>();
       for (const l of Array.isArray(raw.lines) ? raw.lines : []) {
-        const line = readLine(l);
+        const line = readLine(l, version);
         if (!line || ids.has(line.id) || this.lines.length >= TRANSIT.maxLines) continue;
         ids.add(line.id);
         this.lines.push(line);
       }
       const maxId = this.lines.reduce((m, l) => Math.max(m, l.id), 0);
       this.nextLineId = Math.max(maxId + 1, Number.isInteger(raw.nextLineId) ? raw.nextLineId! : 1);
-      for (const mode of LINE_MODES) {
+      for (const mode of ALL_LINE_MODES) {
         const f = raw.fares?.[mode];
         if (typeof f === "number" && Number.isFinite(f)) this.fares[mode] = Math.max(0, Math.min(TRANSIT.maxFare[mode], f));
       }
@@ -644,23 +655,50 @@ export class TransitSystem implements TransitAccess {
         if (!Array.isArray(row) || !ids.has(row[0]) || typeof row[1] !== "object" || !row[1]) continue;
         const d = row[1] as Partial<LineDay>;
         const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
-        this.lastDay.set(row[0], { riders: n(d.riders), carried: n(d.carried), unserved: n(d.unserved), revenue: n(d.revenue), cost: n(d.cost), peak: n(d.peak) });
+        const day: LineDay = { riders: n(d.riders), carried: n(d.carried), unserved: n(d.unserved), revenue: n(d.revenue), cost: n(d.cost), peak: n(d.peak) };
+        if (n(d.energy) > 0) day.energy = n(d.energy);
+        this.lastDay.set(row[0], day);
       }
     }
     this.invalidate(true);
   }
 
-  /** Kayıttan sonra: artık durak olamayan yapılar (yıkılmış) hatlardan çıkarılır. */
+  /**
+   * Kayıttan sonra: artık durak olamayan yapılar (yıkılmış ya da bu hat türüne uymayan) yalnızca o
+   * hattan çıkarılır (aynı yapı başka türde bir hatta geçerli bir durak olabilir).
+   */
   sanitize(): void {
     const world = this.city.world;
     for (const l of this.lines) {
       for (const id of [...new Set(l.stops)]) {
         const b = world.buildings.get(id);
-        if (!b || !isStopFor(l.mode, b.defId)) this.onBuildingRemoved(id);
+        if (!b || !isStopFor(l.mode, b.defId)) removeStop(l, id);
       }
     }
     this.invalidate(true);
   }
+}
+
+/** Bir durağı hattan çıkarır (gelen ve çıkan bacak birleşir; art arda aynı duraklar teklenir). */
+function removeStop(l: TransitLine, id: number): boolean {
+  if (!l.stops.includes(id)) return false;
+  const fwd = forwardLegCount(l);
+  const stops: number[] = [];
+  const waypoints: number[][] = [];
+  for (let k = 0; k < l.stops.length; k++) {
+    if (l.stops[k] === id) {
+      // Bu durağa gelen bacakla çıkan bacak birleşir.
+      if (waypoints.length) waypoints[waypoints.length - 1].push(...(k < fwd ? (l.waypoints[k] ?? []) : []));
+      continue;
+    }
+    if (stops.length && stops[stops.length - 1] === l.stops[k]) continue;
+    stops.push(l.stops[k]);
+    waypoints.push(k < fwd ? [...(l.waypoints[k] ?? [])] : []);
+  }
+  l.stops = stops;
+  l.waypoints = waypoints;
+  fitWaypoints(l);
+  return true;
 }
 
 /** Ara nokta dizisini ileri bacak sayısına uydurur. */
@@ -671,11 +709,13 @@ export function fitWaypoints(l: TransitLine): void {
   l.waypoints = l.mode === "ferry" ? w : w.map(() => []);
 }
 
-function readLine(v: unknown): TransitLine | null {
+function readLine(v: unknown, version: number): TransitLine | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Partial<TransitLine>;
   if (!Number.isInteger(o.id) || (o.id as number) <= 0) return null;
-  if (o.mode !== "bus" && o.mode !== "ferry") return null;
+  if (typeof o.mode !== "string" || !(ALL_LINE_MODES as readonly string[]).includes(o.mode)) return null;
+  // Sürüm 4 öncesinde yalnızca otobüs ve feribot hattı vardı.
+  if (version < 4 && isRailMode(o.mode)) return null;
   const ints = (a: unknown) => (Array.isArray(a) ? a.filter((x) => Number.isInteger(x) && x >= 0) : []);
   const stops = ints(o.stops).slice(0, TRANSIT.maxStops);
   const line: TransitLine = {
@@ -690,6 +730,8 @@ function readLine(v: unknown): TransitLine | null {
     // Sürüm 3 ve öncesi kayıtlarda sefer saatleri yok: Aşama 3 düzeni (06.00–23.00, gece yok).
     ...(o.firstHour === undefined && o.lastHour === undefined ? { firstHour: DEFAULT_SCHEDULE.firstHour, lastHour: DEFAULT_SCHEDULE.lastHour } : normalizeServiceHours(o.firstHour, o.lastHour)),
     nightHeadway: normalizeNightHeadway(o.nightHeadway),
+    // Sürüm 4 öncesinde araç alanı yok (otobüs ve feribot araç satın almaz).
+    vehicles: normalizeVehicles(o.vehicles, o.mode),
   };
   fitWaypoints(line);
   return line;

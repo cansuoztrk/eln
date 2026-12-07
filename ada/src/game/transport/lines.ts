@@ -1,7 +1,10 @@
 import { getBuildingDef } from "../catalog/buildings";
-import { LINE_VEHICLES, MODES, type LineModeId } from "../catalog/transport";
+import { RAIL_VEHICLES } from "../catalog/rail";
+import { isRailMode, LINE_VEHICLES, MODES, type LineModeId } from "../catalog/transport";
 import { TRANSIT } from "../sim/balance";
 import type { World } from "../world/world";
+import type { SpeedProfile } from "./RailNetwork";
+import { planRailLine, type RailPlanInfo } from "./railLines";
 import { ROUTE_FAILURE_TEXT, type RouteLeg } from "./routing";
 import { berthOf, pathMeters, type SeaGrid } from "./sea";
 import type { TransportNetwork } from "./TransportNetwork";
@@ -38,6 +41,11 @@ export interface TransitLine {
    * kadardır.
    */
   nightHeadway: number;
+  /**
+   * Raylı hat: satın alınmış araç sayısı (depoda yer bulduğu kadarı çalışır). Otobüs ve feribotta 0:
+   * araç sayısı sefer aralığından hesaplanır.
+   */
+  vehicles: number;
 }
 
 /** Hattın sefer düzeni (gündüz saatleri, aralıklar). */
@@ -46,7 +54,14 @@ export type LineSchedule = Pick<TransitLine, "headway" | "firstHour" | "lastHour
 /** Sefer düzeni hesapları için hat çözümünün gereken kısmı. */
 export interface ScheduledPlan {
   cycle: number;
+  /** Gündüz çalışan araç. */
   vehicles: number;
+  /** Etkin gündüz sefer aralığı (dk); yoksa hattın aralığı. */
+  headway?: number;
+  /** Raylı hat: kullanılabilen (satın alınmış ve depoda yeri olan) araç; gece de aşılamaz. */
+  fleet?: number;
+  /** Bir turun uzunluğu (m; elektrik gideri için). */
+  meters?: number;
   line: LineSchedule & { mode: LineModeId };
 }
 
@@ -81,11 +96,42 @@ export function runsPerDay(line: LineSchedule): number {
   return h.night > 0 ? day + (h.night * 60) / line.nightHeadway : day;
 }
 
-/** Gece aralığını tutturmak için gereken araç (gece seferi yoksa 0). */
-export function nightVehicles(plan: Pick<ScheduledPlan, "cycle" | "line">): number {
+/** Gece aralığını tutturmak için gereken araç (gece seferi yoksa 0); raylı hatta eldeki araçla sınırlı. */
+export function nightVehicles(plan: Pick<ScheduledPlan, "cycle" | "line" | "fleet">): number {
   const hw = plan.line.nightHeadway;
   if (hw <= 0) return 0;
-  return Math.max(1, Math.ceil(plan.cycle / hw - 1e-9));
+  const n = Math.max(1, Math.ceil(plan.cycle / hw - 1e-9));
+  return plan.fleet === undefined ? n : Math.min(n, plan.fleet);
+}
+
+/**
+ * Hattın o saatteki etkin sefer aralığı (dk); 0: sefer yok. Otobüs ve feribotta hattın
+ * aralıklarıdır (`headwayAt`); raylı hatta araç sayısı ve tek hat sınırı aralığı uzatabilir.
+ */
+export function planHeadwayAt(plan: ScheduledPlan, hour: number): number {
+  const l = plan.line;
+  if (hour >= l.firstHour && hour < l.lastHour) return plan.headway ?? l.headway;
+  if (l.nightHeadway <= 0) return 0;
+  if (plan.fleet === undefined) return l.nightHeadway;
+  const n = nightVehicles(plan);
+  return n > 0 ? Math.max(l.nightHeadway, plan.cycle / n) : 0;
+}
+
+/** Bir günde her yönde kalkan sefer (etkin aralıklarla). */
+export function planRunsPerDay(plan: ScheduledPlan): number {
+  if (plan.headway === undefined && plan.fleet === undefined) return runsPerDay(plan.line);
+  let runs = 0;
+  for (let h = 0; h < 24; h++) {
+    const hw = planHeadwayAt(plan, h);
+    if (hw > 0) runs += 60 / hw;
+  }
+  return runs;
+}
+
+/** Raylı hattın günlük elektrik gideri (₺): araç-km × aracın km başına elektrik gideri. */
+export function lineEnergyCost(plan: ScheduledPlan): number {
+  if (!isRailMode(plan.line.mode) || !plan.meters) return 0;
+  return planRunsPerDay(plan) * (plan.meters / 1000) * RAIL_VEHICLES[plan.line.mode].energyPerKm;
 }
 
 /** Saatte çalışan araç sayısı (sefer yoksa 0). */
@@ -103,8 +149,10 @@ export function lineDailyCost(plan: ScheduledPlan): number {
   const daily = LINE_VEHICLES[plan.line.mode].dailyCost;
   const h = serviceHours(plan.line);
   const day = plan.vehicles * daily * (h.day / TRANSIT.referenceServiceHours);
-  if (h.night <= 0) return day;
-  return day + nightVehicles(plan) * daily * (h.night / TRANSIT.referenceServiceHours);
+  const energy = lineEnergyCost(plan);
+  if (h.night <= 0) return energy ? day + energy : day;
+  const total = day + nightVehicles(plan) * daily * (h.night / TRANSIT.referenceServiceHours);
+  return energy ? total + energy : total;
 }
 
 /** Sefer saatlerini geçerli aralığa getirir (tam saat; ilk < son). */
@@ -176,6 +224,8 @@ export interface LineLeg {
   meters: number;
   /** Sürüş süresi (dk), duraktaki bekleme hariç. */
   minutes: number;
+  /** Raylı hat: yönlü durumlar (kare × 8 + yön) ve gerçek hız profili. */
+  rail?: { states: number[]; profile: SpeedProfile };
 }
 
 /** Hattın o anki dünyadaki karşılığı: geçerli mi, güzergâh, tur süresi, araç sayısı. */
@@ -188,10 +238,22 @@ export interface LinePlan {
   legs: LineLeg[];
   /** Bir turun süresi (dk): sürüş + duraklarda bekleme. */
   cycle: number;
-  /** Sefer aralığını tutturmak için gereken araç. */
+  /** Gündüz çalışan araç (otobüs/feribotta sefer aralığını tutturmak için gereken araç). */
   vehicles: number;
   /** Hattın toplam uzunluğu (bir tur, m). */
   meters: number;
+  /** Etkin gündüz sefer aralığı (dk): otobüs ve feribotta hattın aralığı. */
+  headway: number;
+  /** Hedef aralık için gereken araç. */
+  needed: number;
+  /** Raylı hat: kullanılabilen araç (satın alınan ve depoda yeri olan); diğerlerinde yok. */
+  fleet?: number;
+  /** Tek hatlı kesimler yüzünden en kısa sefer aralığı (dk); yoksa 0. */
+  minHeadway: number;
+  /** Hattı durdurmayan uyarılar (araç eksik, depo dolu …). */
+  warnings: string[];
+  /** Raylı hat bilgileri (diğerlerinde null). */
+  rail: RailPlanInfo | null;
 }
 
 /** Durağın adı (iletiler için): hattaki sırası ve yapı adı. */
@@ -225,6 +287,11 @@ export interface PlanContext {
   sea: () => SeaGrid;
   /** Yapı çalışıyor mu (elektrik/su). */
   isActive: (id: number) => boolean;
+  /**
+   * Raylı hatlar: ray bileşeni başına önceki hatların kullandığı depo yeri. Hatlar kimlik sırasıyla
+   * çözülür; verilmezse boş havuzla başlanır.
+   */
+  depotUse?: Map<string, number>;
 }
 
 /**
@@ -238,7 +305,12 @@ export function planLine(line: TransitLine, ctx: PlanContext): LinePlan {
   const vehicle = LINE_VEHICLES[line.mode];
   const order = serviceOrder(line);
   const problems = stopListProblems(line);
-  const plan: LinePlan = { line, ok: false, problems, order, legs: [], cycle: 0, vehicles: 0, meters: 0 };
+  const plan: LinePlan = { line, ok: false, problems, order, legs: [], cycle: 0, vehicles: 0, meters: 0, headway: line.headway, needed: 0, minHeadway: 0, warnings: [], rail: null };
+  if (isRailMode(line.mode)) {
+    if (!problems.length) planRailLine(line, ctx, plan, ctx.depotUse ?? new Map());
+    if (!plan.ok) plan.legs = [];
+    return plan;
+  }
   const berths: (number | null)[] = [];
   line.stops.forEach((id, k) => {
     const b = world.buildings.get(id);
@@ -317,13 +389,29 @@ export function planLine(line: TransitLine, ctx: PlanContext): LinePlan {
   plan.meters = plan.legs.reduce((m, l) => m + l.meters, 0);
   plan.cycle = plan.legs.reduce((m, l) => m + l.minutes + vehicle.dwellMinutes, 0);
   plan.vehicles = Math.max(1, Math.ceil(plan.cycle / Math.max(1, line.headway) - 1e-9));
+  plan.needed = plan.vehicles;
   return plan;
+}
+
+/** Bu hat biçiminde seçilebilen sefer aralıkları (dk): hızlı trende seyrek seferler de var. */
+export function headwayChoices(mode: LineModeId): readonly number[] {
+  return mode === "highSpeedRail" ? [...TRANSIT.headways, ...TRANSIT.longHeadways] : TRANSIT.headways;
 }
 
 /** Sefer aralığı seçeneklerinden en yakını (bozuk kayda karşı). */
 export function normalizeHeadway(v: number, mode: LineModeId): number {
   if (!Number.isFinite(v)) return TRANSIT.defaultHeadway[mode];
-  let best = TRANSIT.headways[0];
-  for (const h of TRANSIT.headways) if (Math.abs(h - v) < Math.abs(best - v)) best = h;
+  const choices = headwayChoices(mode);
+  let best = choices[0];
+  for (const h of choices) if (Math.abs(h - v) < Math.abs(best - v)) best = h;
   return best;
+}
+
+/** Raylı hat için satın alınabilecek en fazla araç. */
+export const MAX_LINE_VEHICLES = 40;
+
+/** Araç sayısını geçerli aralığa getirir (otobüs/feribotta her zaman 0). */
+export function normalizeVehicles(v: unknown, mode: LineModeId): number {
+  if (!isRailMode(mode)) return 0;
+  return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(MAX_LINE_VEHICLES, Math.round(v))) : 0;
 }

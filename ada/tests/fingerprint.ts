@@ -1,6 +1,9 @@
+import { ALL_LINE_MODES, isRailMode } from "../src/game/catalog/transport";
 import type { Game } from "../src/game/game";
-import { exportSave, serializeGame } from "../src/game/save/serialize";
+import { exportSave, serializeGame, type SaveGame } from "../src/game/save/serialize";
+import { TRANSIT } from "../src/game/sim/balance";
 import { packHousehold } from "../src/game/sim/serialize";
+import { PHASE4_ACCOUNT_KEYS, type MonthAccount } from "../src/game/sim/state";
 import type { TransitSaveState } from "../src/game/sim/TransitSystem";
 import { isDefaultSchedule, type TransitLine } from "../src/game/transport/lines";
 
@@ -52,14 +55,43 @@ const hashText = (s: string): string => new Fnv().text(s).hex();
  * korunduğunu denetler. Varsayılandan farklı bir değer parmak izini değiştirir.
  */
 function phase3View(transit: TransitSaveState): TransitSaveState {
+  const fares: Record<string, number> = { ...transit.fares };
+  for (const m of ALL_LINE_MODES) if (isRailMode(m) && fares[m] === TRANSIT.defaultFare[m]) delete fares[m];
   return {
     ...transit,
-    lines: transit.lines.map((l) => {
-      if (!isDefaultSchedule(l)) return l;
-      const { firstHour: _f, lastHour: _l, nightHeadway: _n, ...rest } = l;
-      return rest as TransitLine;
+    fares: fares as TransitSaveState["fares"],
+    lines: transit.lines.map((line) => {
+      let l: Record<string, unknown> = { ...line };
+      if (isDefaultSchedule(line)) {
+        const { firstHour: _f, lastHour: _l, nightHeadway: _n, ...rest } = l;
+        l = rest;
+      }
+      if (line.vehicles === 0) delete l.vehicles;
+      return l as unknown as TransitLine;
     }),
   };
+}
+
+/** Aşama 4'ün ay hesabı kalemleri sıfırken görünmez (Aşama 3 hesabıyla aynı biçim). */
+function phase3Account(a: MonthAccount): MonthAccount {
+  const out: Record<string, number> = { ...a };
+  for (const k of PHASE4_ACCOUNT_KEYS) if (out[k] === 0) delete out[k];
+  return out as unknown as MonthAccount;
+}
+
+/** Kayıt: Aşama 4 alanları varsayılandayken (ray yok, kalemler sıfır) Aşama 3 kaydıyla aynı. */
+function phase3Save(save: SaveGame): void {
+  const w = save.world as unknown as Record<string, unknown>;
+  const keys = ["track", "trackLink", "trackBridge", "tunnel", "tunnelLink"] as const;
+  if (keys.every((k) => !(w[k] as Uint8Array | undefined)?.some((v) => v !== 0))) {
+    for (const k of keys) delete w[k];
+    save.version = 3;
+  }
+  if (save.sim) {
+    save.sim.account = phase3Account(save.sim.account);
+    save.sim.reports = save.sim.reports.map((r) => ({ ...r, account: phase3Account(r.account) }));
+    if (save.sim.transit) save.sim.transit = phase3View(save.sim.transit);
+  }
 }
 
 export function fingerprint(g: Game): Fingerprint {
@@ -80,11 +112,11 @@ export function fingerprint(g: Game): Fingerprint {
   const save = serializeGame(g, null);
   save.savedAt = 0;
   save.economy = ledger;
-  if (save.sim?.transit) save.sim.transit = phase3View(save.sim.transit);
+  phase3Save(save);
   return {
     minutes: sim.time.minutes,
     totals: JSON.stringify(sim.totals),
-    money: hashText(JSON.stringify({ money: g.economy.money, account: city.account, ledger })),
+    money: hashText(JSON.stringify({ money: g.economy.money, account: phase3Account(city.account), ledger })),
     households: hashText(JSON.stringify(households.map(packHousehold))),
     employment: JSON.stringify(sim.employment.totals()),
     traffic: traffic.hex(),

@@ -197,6 +197,9 @@ export function checkPlacement(
         } else if (world.road[i]) {
           ok = false;
           fail("Yolun üzerine yapı kurulamaz.");
+        } else if (world.track[i]) {
+          ok = false;
+          fail("Rayın üzerine yapı kurulamaz.");
         } else if (coast) {
           const avg = world.tileAvg(tx, tz);
           if (isBackRow(tx, tz, x, z, w, d, rot)) {

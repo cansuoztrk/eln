@@ -340,11 +340,16 @@ export const PROFILES: Record<"commuteOut" | "commuteBack" | "schoolOut" | "scho
   service: [0.3, 0.2, 0.2, 0.2, 0.3, 0.6, 1, 1.5, 1.8, 1.8, 1.8, 1.6, 1.5, 1.5, 1.5, 1.5, 1.5, 1.4, 1.2, 1, 0.8, 0.6, 0.5, 0.4],
 };
 
-/** Toplu taşıma hatları (otobüs, feribot). */
+/** Hat biçimleri (`catalog/transport.ts` → `LineModeId` ile aynı; denge dosyası kataloğu içe aktarmaz). */
+type LineModeKey = "bus" | "ferry" | "tram" | "metro" | "rail" | "highSpeedRail";
+
+/** Toplu taşıma hatları (otobüs, feribot, raylı sistemler). */
 export const TRANSIT = {
   /** Seçilebilen sefer aralıkları (dk). */
   headways: [5, 10, 15, 20, 30, 45, 60] as readonly number[],
-  defaultHeadway: { bus: 10, ferry: 20 } as Record<"bus" | "ferry", number>,
+  /** Seyrek seferli hatlar (hızlı tren) için ek aralıklar (dk). */
+  longHeadways: [90, 120] as readonly number[],
+  defaultHeadway: { bus: 10, ferry: 20, tram: 10, metro: 5, rail: 15, highSpeedRail: 60 } as Record<LineModeKey, number>,
   /** Varsayılan sefer saatleri: ilk sefer ve gündüz seferlerinin bittiği saat (hat başına değişir). */
   serviceStartHour: 6,
   serviceEndHour: 23,
@@ -355,8 +360,8 @@ export const TRANSIT = {
   /** Gece seferi açılınca önerilen aralık (dk). */
   defaultNightHeadway: 30,
   /** Bilet ücreti (₺): varsayılan, en fazla ve adım. */
-  defaultFare: { bus: 1, ferry: 2 } as Record<"bus" | "ferry", number>,
-  maxFare: { bus: 5, ferry: 8 } as Record<"bus" | "ferry", number>,
+  defaultFare: { bus: 1, ferry: 2, tram: 1, metro: 1.5, rail: 2, highSpeedRail: 6 } as Record<LineModeKey, number>,
+  maxFare: { bus: 5, ferry: 8, tram: 5, metro: 6, rail: 10, highSpeedRail: 30 } as Record<LineModeKey, number>,
   fareStep: 0.25,
   /** Bir hattaki en fazla durak ve en fazla hat sayısı. */
   maxStops: 24,

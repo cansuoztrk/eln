@@ -131,7 +131,8 @@ function readNumbers(v: unknown, limit: number): number[] {
  * döner; geçersiz haneler atlanır. Sürüm 1 kayıtlarında bu bölüm hiç yoktur: oyun
  * 01.01.2026'da, boş nüfusla ve varsayılan vergilerle başlar.
  */
-export function simFromState(sim: Simulation, raw: unknown): void {
+/** `version`: kaydın sürümü (raylı hat türleri sürüm 4'ten önce yoktur). */
+export function simFromState(sim: Simulation, raw: unknown, version = Infinity): void {
   const c = sim.city;
   if (!isObj(raw)) {
     sim.afterLoad();
@@ -217,7 +218,7 @@ export function simFromState(sim: Simulation, raw: unknown): void {
       ? { home: p.home, kind: p.kind as HouseholdKind, size: Math.floor(p.size) }
       : null;
   // Sürüm 3 (yoksa hatsız, tıkanıklıksız başlar).
-  sim.transit.loadState(isObj(raw.transit) ? (raw.transit as Partial<TransitSaveState>) : undefined);
+  sim.transit.loadState(isObj(raw.transit) ? (raw.transit as Partial<TransitSaveState>) : undefined, version);
   sim.traffic.loadState(isObj(raw.traffic) ? (raw.traffic as Partial<TrafficSaveState>) : undefined);
   sim.afterLoad();
 }

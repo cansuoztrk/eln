@@ -73,7 +73,7 @@ export function deckHeight(p: Pick<BridgeSpan, "hA" | "hB" | "top">, length: num
  * kenardaki tabliye yüksekliğinin altında kalmalı (köprü başındaki kenar arazideki yola
  * eşittir; aradaki kenarlarda boşluk aranır). Kıyıya doğru alçalan şev böylece engel olmaz.
  */
-function deckClearsTile(world: World, x: number, z: number, axis: 0 | 1, s0: number, length: number, prof: { hA: number; hB: number; top: number }): boolean {
+export function deckClearsTile(world: World, x: number, z: number, axis: 0 | 1, s0: number, length: number, prof: { hA: number; hB: number; top: number }): boolean {
   for (const edge of [0, 1]) {
     const s = s0 + edge;
     // Köprü başlarındaki kenar, uçtaki yol karesiyle ortaktır: tabliye orada araziye oturur.
@@ -99,22 +99,25 @@ function edgeHeight(world: World, x: number, z: number, axis: 0 | 1, end: "A" | 
   return (world.vh_(x, ez) + world.vh_(x + 1, ez)) / 2;
 }
 
-function spanProfile(world: World, x0: number, z0: number, axis: 0 | 1, length: number, type: BridgeTypeId) {
+export function spanProfile(world: World, x0: number, z0: number, axis: 0 | 1, length: number, type: BridgeTypeId) {
   const hA = Math.max(SEA_LEVEL + 0.06, edgeHeight(world, x0, z0, axis, "A", length));
   const hB = Math.max(SEA_LEVEL + 0.06, edgeHeight(world, x0, z0, axis, "B", length));
   const top = Math.max(hA, hB, SEA_LEVEL + BRIDGE_TYPES[type].clearance);
   return { hA, hB, top };
 }
 
-/** Kareyi içeren köprü açıklığı (köprü karesi değilse null). */
-export function bridgeSpanAt(world: World, x: number, z: number): BridgeSpan | null {
+/**
+ * Kareyi içeren köprü açıklığı (köprü karesi değilse null). `layer`: yol köprüleri (`world.bridge`)
+ * ya da ray köprüleri (`world.trackBridge`); ikisi aynı kodlamayı ve aynı tabliye kuralını kullanır.
+ */
+export function bridgeSpanAt(world: World, x: number, z: number, layer: Uint8Array = world.bridge): BridgeSpan | null {
   if (!world.inBounds(x, z)) return null;
-  const code = world.bridge[world.idx(x, z)];
+  const code = layer[world.idx(x, z)];
   if (!code) return null;
   const axis = bridgeAxisOf(code);
   const dx = axis === 0 ? 1 : 0;
   const dz = axis === 0 ? 0 : 1;
-  const same = (tx: number, tz: number) => world.inBounds(tx, tz) && world.bridge[world.idx(tx, tz)] !== 0 && bridgeAxisOf(world.bridge[world.idx(tx, tz)]) === axis;
+  const same = (tx: number, tz: number) => world.inBounds(tx, tz) && layer[world.idx(tx, tz)] !== 0 && bridgeAxisOf(layer[world.idx(tx, tz)]) === axis;
   let sx = x;
   let sz = z;
   while (same(sx - dx, sz - dz)) {
@@ -136,13 +139,13 @@ export function bridgeSpanAt(world: World, x: number, z: number): BridgeSpan | n
   return { tiles, axis, type, abutA, abutB, ...prof };
 }
 
-/** Haritadaki bütün köprü açıklıkları (çizim ve araç yükseklikleri için). */
-export function allBridgeSpans(world: World): BridgeSpan[] {
+/** Haritadaki bütün köprü açıklıkları (çizim ve araç yükseklikleri için; `layer` bkz. `bridgeSpanAt`). */
+export function allBridgeSpans(world: World, layer: Uint8Array = world.bridge): BridgeSpan[] {
   const out: BridgeSpan[] = [];
   const seen = new Uint8Array(world.width * world.height);
-  for (let i = 0; i < world.bridge.length; i++) {
-    if (!world.bridge[i] || seen[i]) continue;
-    const span = bridgeSpanAt(world, i % world.width, Math.floor(i / world.width));
+  for (let i = 0; i < layer.length; i++) {
+    if (!layer[i] || seen[i]) continue;
+    const span = bridgeSpanAt(world, i % world.width, Math.floor(i / world.width), layer);
     if (!span) continue;
     for (const t of span.tiles) seen[t] = 1;
     out.push(span);
@@ -244,6 +247,9 @@ export function planBridge(
       } else if (world.road[i]) {
         ok = false;
         fail("Köprü mevcut bir yolu ya da köprüyü kesemez.");
+      } else if (world.track[i]) {
+        ok = false;
+        fail("Köprü bir rayı kesemez.");
       } else {
         if (world.isWater(x, z)) water++;
         else if (prof && !deckClearsTile(world, x, z, axis, k - 1, L, prof)) {

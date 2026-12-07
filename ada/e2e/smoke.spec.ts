@@ -36,9 +36,11 @@ test("yeni oyun, yapı yerleştirme, kayıt ve devam", async ({ page }) => {
 
   await expect(page.getByTestId("money")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("game-name")).toHaveText("Duman Testi");
-  // İlk oyunda kontroller penceresi açılır
+  // İlk oyunda kontroller penceresi açılır (ayrı parça olarak geç yüklenir: açılmasını bekle)
   const help = page.getByRole("dialog");
-  if (await help.isVisible()) await page.keyboard.press("Escape");
+  await expect(help).toBeVisible({ timeout: 30_000 });
+  await expect(help.getByRole("heading", { level: 2 })).toHaveText("Kontroller ve sürüm durumu");
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
   const before = parseMoney(await page.getByTestId("money").textContent());

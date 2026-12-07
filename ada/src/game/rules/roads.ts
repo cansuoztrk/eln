@@ -1,3 +1,4 @@
+import { oppositeDir, trackTypeDef, VIADUCT_COST_PER_TILE } from "../catalog/rail";
 import { DEFAULT_ROAD_TYPE, roadTypeDef, type RoadTypeId } from "../catalog/transport";
 import { rectUnion, type Rect } from "../core/math";
 import { BALANCE } from "../economy/balance";
@@ -62,9 +63,32 @@ export function roadTileProblem(world: World, x: number, z: number): string | nu
   const i = world.idx(x, z);
   if (!world.regions[world.region[i]]?.unlocked) return "Bu ada henüz keşfedilmedi.";
   if (world.occupant[i]) return "Yol bir yapının içinden geçemez.";
+  const rail = trackRoadProblem(world, i);
+  if (rail) return rail;
   if (world.tileMin(x, z) < 0.03) return "Yol suya kurulamaz. Suyu geçmek için köprü kur.";
   if (world.tileSlope(x, z) > ROAD_MAX_SLOPE) return "Arazi yol için fazla dik.";
   return null;
+}
+
+/**
+ * Karedeki yüzey rayı bir yolla birlikte durabilir mi: tramvay yolla aynı karede gider;
+ * demiryolu yalnızca düz bir kesimde yolun üstünden geçitle geçer; taksi yolu ve pist yol almaz.
+ */
+export function trackRoadProblem(world: World, i: number): string | null {
+  const def = trackTypeDef(world.track[i]);
+  if (!def) return null;
+  if (def.road === "shared") return null;
+  if (def.road === "none") return `Yol ${def.name.toLocaleLowerCase("tr")} karesine kurulamaz.`;
+  const m = world.trackLink[i];
+  let straight = false;
+  for (let d = 0; d < 4; d++) if (m === ((1 << d) | (1 << oppositeDir(d)))) straight = true;
+  if (world.trackBridge[i] || !straight) return "Yol, demiryolunun yalnızca düz bir kesiminin altından geçebilir.";
+  return null;
+}
+
+/** Yolun altından geçeceği demiryolu geçidinin bedeli (karede demiryolu yoksa 0). */
+export function roadUnderTrackCost(world: World, i: number): number {
+  return trackTypeDef(world.track[i])?.road === "viaduct" ? VIADUCT_COST_PER_TILE : 0;
 }
 
 /** Bir karedeki yolu başka türe çevirmenin bedeli: yalnızca yükseltme ücretlidir. */
@@ -122,6 +146,7 @@ export function planRoad(
     else {
       newTiles++;
       trees += world.treeCount[i];
+      upgrade += roadUnderTrackCost(world, i);
     }
     tiles.push({ x: p.x, z: p.z, ok: !problem, existing: false, change: false });
   }

@@ -1,5 +1,6 @@
 import { BUILDINGS_BY_ID } from "../catalog/buildings";
 import { bridgeTypeOf, DEFAULT_ROAD_TYPE, isBridgeTypeId, isRoadTypeId } from "../catalog/transport";
+import { DIR8_DX, DIR8_DZ, oppositeDir, trackTypeDef, tracksConnect } from "../catalog/rail";
 import { DIFFICULTIES } from "../economy/balance";
 import { Economy, type EconomyState } from "../economy/economy";
 import { Game, type CameraState, type GameMeta } from "../game";
@@ -14,9 +15,12 @@ export const SAVE_FORMAT = "ada-save";
  * 2: Aşama 2 — elektrik hattı ve su borusu katmanları, şehir simülasyonu (`sim`).
  * 3: Aşama 3 — yol türleri (`road` artık 1–5), köprüler (`world.bridge`), hatlar, bilet
  *    ücretleri, tıkanıklık çarpanları ve trafik geçmişi (`sim.transit`, `sim.traffic`).
+ * 4: Aşama 4 — raylar ve metro tünelleri (`world.track`, `trackLink`, `trackBridge`, `tunnel`,
+ *    `tunnelLink`), raylı hatlar ve satın alınmış araçları (`lines[].vehicles`), sefer saatleri,
+ *    yeni ay hesabı kalemleri.
  * Eski sürümler güvenli varsayılanlarla açılır; hiçbir kayıt sessizce silinmez.
  */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 export interface SaveWorld {
   width: number;
@@ -32,6 +36,13 @@ export interface SaveWorld {
   pipes?: Uint8Array;
   /** Sürüm 3: köprüler (`World.bridge`). */
   bridge?: Uint8Array;
+  /** Sürüm 4: yüzey rayları (tür, 8 yönlü bağlantı maskesi, ray köprüsü kodu). */
+  track?: Uint8Array;
+  trackLink?: Uint8Array;
+  trackBridge?: Uint8Array;
+  /** Sürüm 4: metro tünelleri (tür, bağlantı maskesi). */
+  tunnel?: Uint8Array;
+  tunnelLink?: Uint8Array;
   region: Uint8Array;
   regions: Region[];
   buildings: Building[];
@@ -73,6 +84,11 @@ export function serializeGame(game: Game, camera: CameraState | null): SaveGame 
       power: w.power.slice(),
       pipes: w.pipes.slice(),
       bridge: w.bridge.slice(),
+      track: w.track.slice(),
+      trackLink: w.trackLink.slice(),
+      trackBridge: w.trackBridge.slice(),
+      tunnel: w.tunnel.slice(),
+      tunnelLink: w.tunnelLink.slice(),
       region: w.region.slice(),
       regions: w.regions.map((r) => ({ ...r })),
       buildings: [...w.buildings.values()].map((b) => ({ ...b })),
@@ -132,6 +148,12 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   if (sw.pipes !== undefined) world.pipes.set(expectArray(sw.pipes, Uint8Array, tiles, "su borusu"));
   // Sürüm 3 öncesinde köprü yoktur.
   if (sw.bridge !== undefined) world.bridge.set(expectArray(sw.bridge, Uint8Array, tiles, "köprü"));
+  // Sürüm 4 öncesinde ray ve tünel yoktur.
+  if (sw.track !== undefined) world.track.set(expectArray(sw.track, Uint8Array, tiles, "ray"));
+  if (sw.trackLink !== undefined) world.trackLink.set(expectArray(sw.trackLink, Uint8Array, tiles, "ray bağlantısı"));
+  if (sw.trackBridge !== undefined) world.trackBridge.set(expectArray(sw.trackBridge, Uint8Array, tiles, "ray köprüsü"));
+  if (sw.tunnel !== undefined) world.tunnel.set(expectArray(sw.tunnel, Uint8Array, tiles, "metro tüneli"));
+  if (sw.tunnelLink !== undefined) world.tunnelLink.set(expectArray(sw.tunnelLink, Uint8Array, tiles, "tünel bağlantısı"));
   world.region.set(expectArray(sw.region, Uint8Array, tiles, "bölge"));
   for (let i = 0; i < world.heights.length; i++) {
     if (!Number.isFinite(world.heights[i])) throw new SaveError("Kayıt bozuk: geçersiz yükseklik.");
@@ -205,6 +227,9 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
     world.bridge[i] = 0;
     world.power[i] = 0;
     world.pipes[i] = 0;
+    world.track[i] = 0;
+    world.trackLink[i] = 0;
+    world.trackBridge[i] = 0;
   }
   // Yol türleri ve köprü kodları doğrulanır: bilinmeyen yol türü şehir yolu olur (sürüm 1–2'de
   // her yol 1 = şehir yoludur), yolsuz ya da bilinmeyen türdeki köprü kaydı silinir.
@@ -213,6 +238,7 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
     const code = world.bridge[i];
     if (code !== 0 && (world.road[i] === 0 || !isBridgeTypeId(bridgeTypeOf(code)))) world.bridge[i] = 0;
   }
+  sanitizeTracks(world);
   world.rebuildDerived();
 
   if (!isNum(econ.money) || !Array.isArray(econ.ledger)) throw new SaveError("Kayıttaki bütçe bilgisi bozuk.");
@@ -259,8 +285,51 @@ export function deserializeGame(data: unknown): { game: Game; camera: CameraStat
   }
   const game = new Game(world, economy, gameMeta);
   // Sürüm 1'de `sim` yoktur: 01.01.2026, boş nüfus, varsayılan vergiler.
-  simFromState(game.sim, data.version >= 2 ? data.sim : undefined);
+  simFromState(game.sim, data.version >= 2 ? data.sim : undefined, data.version);
   return { game, camera, fromVersion: data.version };
+}
+
+/**
+ * Ray ve tünel katmanlarını doğrular (bozuk kayıt oyunu çökertmez): bilinmeyen ya da yanlış
+ * düzeydeki tür silinir; yolla bir arada olamayan ray kaldırılır (yol kalır); ray köprüsü kodu
+ * yalnızca ray varken ve tanınan bir köprü türüyse kalır; bağlantı biti yalnızca iki yönlü ve
+ * birbirine bağlanabilen iki ray arasında kalır.
+ */
+function sanitizeTracks(world: World): void {
+  const n = world.width * world.height;
+  for (let i = 0; i < n; i++) {
+    const t = trackTypeDef(world.track[i]);
+    if (!t || t.level !== 0 || (world.road[i] && t.road === "none")) {
+      world.track[i] = 0;
+      world.trackLink[i] = 0;
+    }
+    if (world.trackBridge[i] && (!world.track[i] || !isBridgeTypeId(bridgeTypeOf(world.trackBridge[i])))) world.trackBridge[i] = 0;
+    const u = trackTypeDef(world.tunnel[i]);
+    if (!u || u.level !== 1) {
+      world.tunnel[i] = 0;
+      world.tunnelLink[i] = 0;
+    }
+  }
+  for (const [type, link] of [
+    [world.track, world.trackLink],
+    [world.tunnel, world.tunnelLink],
+  ] as const) {
+    for (let z = 0; z < world.height; z++) {
+      for (let x = 0; x < world.width; x++) {
+        const i = world.idx(x, z);
+        let m = link[i];
+        if (!m) continue;
+        for (let d = 0; d < 8; d++) {
+          if (!(m & (1 << d))) continue;
+          const nx = x + DIR8_DX[d];
+          const nz = z + DIR8_DZ[d];
+          const j = nx >= 0 && nz >= 0 && nx < world.width && nz < world.height ? world.idx(nx, nz) : -1;
+          if (j < 0 || !type[j] || !(link[j] & (1 << oppositeDir(d))) || !tracksConnect(type[i], type[j])) m &= ~(1 << d);
+        }
+        link[i] = m;
+      }
+    }
+  }
 }
 
 // ───────────── Dosyaya aktarma (taşınabilir JSON) ─────────────
@@ -282,8 +351,8 @@ function fromBase64(text: string): Uint8Array {
 }
 
 const TYPED_KEYS = ["heights", "terrain", "treeCount", "treeKind", "road", "region"] as const;
-/** Sürüm 2 (hat, boru) ve sürüm 3 (köprü) ile gelen katmanlar: eski dosyalarda yoktur. */
-const OPTIONAL_TYPED_KEYS = ["power", "pipes", "bridge"] as const;
+/** Sürüm 2 (hat, boru), sürüm 3 (köprü) ve sürüm 4 (ray, tünel) ile gelen katmanlar: eski dosyalarda yoktur. */
+const OPTIONAL_TYPED_KEYS = ["power", "pipes", "bridge", "track", "trackLink", "trackBridge", "tunnel", "tunnelLink"] as const;
 
 /** Kaydı tek bir JSON metnine çevirir (yedek almak ya da başka cihaza taşımak için). */
 export function exportSave(save: SaveGame): string {

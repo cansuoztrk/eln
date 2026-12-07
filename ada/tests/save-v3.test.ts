@@ -49,7 +49,9 @@ function roundTrip(): void {
   expect(g.sim.city.account.busFares).toBeGreaterThan(0);
   const save = serializeGame(g, null);
   expect(save.version).toBe(SAVE_VERSION);
-  expect(SAVE_VERSION).toBe(3);
+  // Biçim Aşama 4'te sürüm 4 oldu (raylar, tüneller, raylı hatlar: tests/save-v4.test.ts); Aşama 3
+  // alanları aynen yazılır ve okunur.
+  expect(SAVE_VERSION).toBe(4);
   // Geçici veri kayda girmez: yalnızca hatlar, ücretler, kalabalık, son gün, çarpanlar, geçmiş.
   expect(Object.keys(save.sim!.transit!).sort()).toEqual(["crowding", "fares", "lastDay", "lines", "nextLineId"]);
   expect(Object.keys(save.sim!.traffic!).sort()).toEqual(["factors", "history"]);
@@ -198,7 +200,7 @@ describe("kayıt sürümü 3", () => {
     const transit = save.sim!.transit as unknown as Record<string, unknown[] | unknown>;
     const lines = transit.lines as unknown[];
     lines.push({ id, mode: "bus", stops: [east.id, west.id] }); // aynı kimlik
-    lines.push({ id: 77, mode: "metro", stops: [west.id, east.id] }); // bilinmeyen tür
+    lines.push({ id: 77, mode: "teleferik", stops: [west.id, east.id] }); // bilinmeyen tür
     lines.push({ id: 78, mode: "bus", stops: [homes[0].id, west.id, east.id], headway: 999 }); // konut durak değildir
     lines.push("hat");
     transit.fares = { bus: -3, ferry: 1e9 };
@@ -221,7 +223,8 @@ describe("kayıt sürümü 3", () => {
     const l78 = t.lineOf(78)!;
     expect(l78.stops).toEqual([west.id, east.id]);
     expect(l78.headway).toBe(TRANSIT.headways[TRANSIT.headways.length - 1]);
-    expect(t.fares).toEqual({ bus: 0, ferry: TRANSIT.maxFare.ferry });
+    // Kayıtta olmayan (raylı) türlerin ücreti varsayılan kalır.
+    expect(t.fares).toEqual({ ...TRANSIT.defaultFare, bus: 0, ferry: TRANSIT.maxFare.ferry });
     expect([...t.crowding.keys()]).toEqual([]);
     expect(t.lastDay.get(id)).toEqual({ riders: 0, carried: 0, unserved: 0, revenue: 0, cost: 0, peak: 0 });
     expect(t.lastDay.has(999)).toBe(false);

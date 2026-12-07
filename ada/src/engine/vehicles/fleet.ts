@@ -1,4 +1,4 @@
-import { LINE_VEHICLES, roadTypeDef, TILE_METERS } from "../../game/catalog/transport";
+import { isRailMode, LINE_VEHICLES, roadTypeDef, TILE_METERS } from "../../game/catalog/transport";
 import type { Game } from "../../game/game";
 import { categoryShares, type Assignment, type HourState } from "../../game/sim/TrafficSystem";
 import { vehiclesAt, type LinePlan } from "../../game/transport/lines";
@@ -492,6 +492,8 @@ export class Fleet {
     for (const plan of plans.values()) {
       if (!plan.ok || plan.vehicles <= 0 || !plan.legs.length) continue;
       const mode = plan.line.mode;
+      // Raylı hatların araçları ray geometrisi üzerinde ayrı çizilir (otobüs/feribot filosu değil).
+      if (isRailMode(mode)) continue;
       const dwell = LINE_VEHICLES[mode].dwellMinutes / G;
       const legs: LineLeg[] = [];
       let ok = true;

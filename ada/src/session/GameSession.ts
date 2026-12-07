@@ -1,5 +1,6 @@
 import { Engine } from "../engine/Engine";
-import { CATEGORIES, getBuildingDef, type ServiceType } from "../game/catalog/buildings";
+import { getBuildingDef, type CategoryId, type ServiceType } from "../game/catalog/buildings";
+import { VISIBLE_CATEGORIES } from "../game/catalog/availability";
 import type { BridgeTypeId, LineModeId, RoadTypeId } from "../game/catalog/transport";
 import { LINE_COLORS, type LinePlan } from "../game/transport/lines";
 import { addDraftStop, addDraftWaypoint, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
@@ -757,7 +758,7 @@ export class GameSession {
     if (window.innerWidth < 720) useUI.setState({ category: null });
   }
 
-  openCategory(id: (typeof CATEGORIES)[number]["id"] | null): void {
+  openCategory(id: CategoryId | null): void {
     useUI.setState((s) => ({ category: s.category === id ? null : id }));
   }
 
@@ -1300,7 +1301,9 @@ export class GameSession {
       return;
     }
     if (digit) {
-      const cat = CATEGORIES[Number(digit[1]) - 1];
+      // 1–9 ilk dokuz kategori, 0 onuncu (yalnızca inşa menüsünde görünen kategoriler).
+      const n = Number(digit[1]);
+      const cat = VISIBLE_CATEGORIES[n === 0 ? 9 : n - 1];
       if (cat) useUI.setState({ category: cat.id });
       return;
     }
@@ -1329,7 +1332,7 @@ export class GameSession {
         this.rotateBuilding();
         break;
       case "KeyB":
-        useUI.setState((s) => ({ category: s.category ? null : (CATEGORIES[0]?.id ?? null) }));
+        useUI.setState((s) => ({ category: s.category ? null : (VISIBLE_CATEGORIES[0]?.id ?? null) }));
         break;
       case "KeyV":
         this.setTool("select");

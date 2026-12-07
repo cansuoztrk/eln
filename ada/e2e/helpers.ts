@@ -180,10 +180,24 @@ export async function startNewGame(page: Page, name: string, seed?: number, diff
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
   }
+  // İlk yeni oyunda kontroller penceresi kendiliğinden açılır (`helpSeen` bayrağı); pencere ayrı bir
+  // parça olarak geç yüklendiği için açıldığını beklemeden "pencere yok" denetimi erken geçerdi.
+  const helpPending = await page.evaluate(() => {
+    try {
+      return localStorage.getItem("ada.flag.helpSeen") !== "1";
+    } catch {
+      return false;
+    }
+  });
   await start.click();
   await expect(page.getByTestId("money")).toBeVisible({ timeout: 30_000 });
-  const dialog = page.getByRole("dialog");
-  if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  if (helpPending) {
+    await expect(page.getByRole("dialog")).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+  } else {
+    const dialog = page.getByRole("dialog");
+    if (await dialog.isVisible()) await page.keyboard.press("Escape");
+  }
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 

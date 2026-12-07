@@ -1,6 +1,7 @@
 import { BRIDGE_TYPES, bridgeTypeOf, roadTypeDef } from "../catalog/transport";
 import type { Timings } from "../core/timings";
 import type { Economy } from "../economy/economy";
+import { trackTileUpkeep } from "../rules/rail";
 import { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building, World } from "../world/world";
 import { ECONOMY, TIME } from "./balance";
@@ -412,6 +413,19 @@ export class Simulation {
     this.dirty = true;
   }
 
+  /**
+   * Ray ya da tünel değişti: ray ağı ve raylı hatlar yeniden çözülür (yollar etkilenmez; yol üstü
+   * geçitler yolu kesmez). Ray ağaç kestiyse çevre de yeniden hesaplanır.
+   */
+  onTracksChanged(treesCleared = false): void {
+    this.transport.rail.invalidate();
+    this.transit.invalidate();
+    if (treesCleared) this.services.invalidateSurroundings();
+    this.employment.markReach();
+    this.traffic.markDirty(true);
+    this.dirty = true;
+  }
+
   /** Hat ya da bilet ücreti değişti: yolculuklar ve işe erişim yeniden hesaplanır. */
   onLinesChanged(): void {
     this.transit.invalidate();
@@ -464,6 +478,7 @@ export class Simulation {
     let pipes = 0;
     let roadUpkeep = 0;
     let bridgeUpkeep = 0;
+    let trackUpkeep = 0;
     for (let i = 0; i < w.road.length; i++) {
       if (w.road[i]) {
         road++;
@@ -473,8 +488,10 @@ export class Simulation {
       }
       if (w.power[i]) power++;
       if (w.pipes[i]) pipes++;
+      if (w.track[i]) trackUpkeep += trackTileUpkeep(w, 0, i);
+      if (w.tunnel[i]) trackUpkeep += trackTileUpkeep(w, 1, i);
     }
-    return { road, power, pipes, roadUpkeep, bridgeUpkeep };
+    return { road, power, pipes, roadUpkeep, bridgeUpkeep, trackUpkeep };
   }
 
   private sortedHouseholds() {
@@ -564,7 +581,7 @@ export class Simulation {
       // "çalışmıyor" sayılan yapı çalışıyorsa bu da bir değişikliktir (ör. hat planları yenilenir).
       if (before ? before.active !== s.active : s.active) {
         this.traffic.markDirty(true);
-        if (p.stopRadius > 0) stopFlip = true;
+        if (p.stopRadius > 0 || p.railFacility) stopFlip = true;
       }
       this.prev.set(b.id, { powered: s.powered, watered: s.watered, active: s.active });
     }

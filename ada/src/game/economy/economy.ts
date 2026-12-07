@@ -5,6 +5,10 @@ export type TransactionKind =
   | "road"
   | "bridge"
   | "transit"
+  /** Ray, tünel, ray köprüsü ve yol üstü geçit. */
+  | "rail"
+  /** Raylı hat aracı alımı ve satışı. */
+  | "vehicles"
   | "network"
   | "terrain"
   | "region"

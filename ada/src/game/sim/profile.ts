@@ -1,6 +1,7 @@
 import {
   BUILDINGS,
   statsAtLevel,
+  TRANSIT_CATEGORIES,
   upkeepAtLevel,
   type BuildingDef,
   type CategoryId,
@@ -67,6 +68,8 @@ export interface BuildingProfile {
   patients: number;
   /** Aşama 3: toplu taşıma durağının yürüme alanı yarıçapı (kare); durak değilse 0. */
   stopRadius: number;
+  /** Aşama 4: raylı istasyon, depo ya da metro girişi mi (çalışma durumu değişince hat planları yenilenir). */
+  railFacility: boolean;
   /** Bu seviyeden sonra kalan yükseltmeler (etkileriyle). */
   upgradeEffects: readonly UpgradeDef[];
 }
@@ -78,6 +81,10 @@ const DEFAULT_JOB: Record<CategoryId, JobType | null> = {
   transport: "transport",
   social: "leisure",
   energy: "utility",
+  tram: "transport",
+  metro: "transport",
+  rail: "transport",
+  air: "transport",
 };
 
 const EMERGENCY: ReadonlySet<ServiceType> = new Set(["health", "fire", "police"]);
@@ -101,7 +108,7 @@ function priorityOf(def: BuildingDef, service: ServiceType | null): SupplyPriori
 const STOP_BUILDINGS: ReadonlySet<string> = new Set(Object.values(MODES).filter((m) => m.available && m.kind === "line").flatMap((m) => m.stopBuildings));
 
 function expenseOf(def: BuildingDef, p: { electricityProduction: number; waterProduction: number; waterStorage: number }): ExpenseCategory {
-  if (def.category === "transport" && !def.taxCategory) return STOP_BUILDINGS.has(def.id) ? "stationUpkeep" : "transportInfra";
+  if (TRANSIT_CATEGORIES.has(def.category) && !def.taxCategory) return STOP_BUILDINGS.has(def.id) ? "stationUpkeep" : "transportInfra";
   if (def.category === "energy") {
     if (p.electricityProduction > 0) return "electricity";
     if (p.waterProduction > 0 || p.waterStorage > 0) return "water";
@@ -154,6 +161,7 @@ export function buildingProfile(def: BuildingDef, level = 1): BuildingProfile {
     students: Math.max(0, s.students ?? 0),
     patients: Math.max(0, s.patients ?? 0),
     stopRadius: STOP_BUILDINGS.has(def.id) ? Math.max(0, s.serviceRadius ?? 0) : 0,
+    railFacility: Boolean(def.station || def.depot || def.entrance),
     upgradeEffects: def.upgrades.slice(Math.max(0, level - 1)),
   };
   levels[level] = profile;

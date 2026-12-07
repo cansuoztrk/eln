@@ -1,4 +1,4 @@
-import { CATEGORIES } from "../../game/catalog/buildings";
+import { VISIBLE_CATEGORIES } from "../../game/catalog/availability";
 import { session } from "../../session/GameSession";
 import { useUI, type ToolId } from "../../store/ui";
 import { Icon, type IconName } from "../common/icons";
@@ -32,7 +32,7 @@ export function Toolbar() {
             data-testid={`tool-${t.id}`}
             onClick={() => {
               if (t.id === "buildMenu") {
-                useUI.setState((s) => ({ category: s.category ? null : (CATEGORIES[0]?.id ?? null) }));
+                useUI.setState((s) => ({ category: s.category ? null : (VISIBLE_CATEGORIES[0]?.id ?? null) }));
               } else if (t.id === "line") {
                 useUI.setState({ category: null });
                 session.openLineTool();

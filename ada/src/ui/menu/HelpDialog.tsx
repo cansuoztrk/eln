@@ -1,4 +1,5 @@
-import { BUILDINGS, CATEGORIES, maxLevel } from "../../game/catalog/buildings";
+import { categoryKey, isBuildingAvailable, VISIBLE_CATEGORIES } from "../../game/catalog/availability";
+import { BUILDINGS, maxLevel } from "../../game/catalog/buildings";
 import { BRIDGE_TYPES, ROAD_TYPES } from "../../game/catalog/transport";
 import { FACTORS } from "../../game/sim/HappinessSystem";
 import { INFO_LAYERS } from "../../game/sim/overlays";
@@ -24,7 +25,7 @@ const KEYS: [string, string][] = [
   ["R", "Yerleştirilen yapıyı döndür"],
   ["Boşluk", "Zamanı duraklat / sürdür"],
   ["Shift + 1 · 2 · 3", "Oyun hızı 1× · 2× · 3× (Shift + 0 duraklatır)"],
-  ["B · 1–" + CATEGORIES.length, "İnşa menüsü · kategoriler"],
+  ["B · " + categoryKeys(), "İnşa menüsü · kategoriler"],
   ["V · Y · O · N · X · T · I", "Seç · Yol · Hat · Şebeke · Yık · Arazi · Adalar"],
   ["L · C", "Bilgi katmanları arasında geç · şehir istatistikleri"],
   ["Esc", "İptal · pencereyi kapat · oyun menüsü"],
@@ -41,13 +42,21 @@ const TOUCH: [string, string][] = [
   ["Sağ alttaki düğmeler", "Döndür, yakınlaş, başlangıca dön"],
 ];
 
-// Sayılar katalogdan okunur; metin elle güncellenmeyi unutup yanlış bilgi vermesin.
-const UPGRADABLE = BUILDINGS.filter((b) => maxLevel(b) > 1).length;
+// Sayılar katalogdan okunur; metin elle güncellenmeyi unutup yanlış bilgi vermesin. Yalnızca bu
+// sürümde kurulabilen yapılar sayılır (ulaşım biçimi kapalı olanlar inşa menüsünde yoktur).
+const AVAILABLE = BUILDINGS.filter(isBuildingAvailable);
+const UPGRADABLE = AVAILABLE.filter((b) => maxLevel(b) > 1).length;
+
+/** Kategori kısayolları: "1–9" ya da onuncu kategori varsa "1–9, 0". */
+function categoryKeys(): string {
+  const n = VISIBLE_CATEGORIES.length;
+  return n <= 9 ? `1–${n}` : `1–9, ${categoryKey(9)}`;
+}
 
 const DONE = [
   `Rastgele üretilen takımadalar: tohum, ${Object.keys(MAP_SIZES).length} harita boyutu, ${Object.keys(BIOME_NAMES).length} ada iklimi`,
   "İzometrik 3B görünüm: kaydırma, yakınlaşma, 90° döndürme, mini harita",
-  `${CATEGORIES.length} kategoride ${BUILDINGS.length} yapı, her biri kendi modeliyle; ${UPGRADABLE} tanesi yükseltilebilir`,
+  `${VISIBLE_CATEGORIES.length} kategoride ${AVAILABLE.length} yapı, her biri kendi modeliyle; ${UPGRADABLE} tanesi yükseltilebilir`,
   "Yol çizme ve kaldırma, arazi düzenleme, yeni ada oluşturma, ada keşfi",
   "Zaman: 1 Ocak 2026'dan başlayan takvim, duraklatma ve üç hız, ayarlanabilir gün uzunluğu",
   "Nüfus: elektriği ve suyu olan konutlara hane hane taşınma, iş, eğitim, yaş grupları",

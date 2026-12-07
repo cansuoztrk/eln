@@ -54,6 +54,8 @@ export const BALANCE = {
   /** Yıkımda iade oranı (inşaat + yükseltmeler). */
   demolishRefund: 0.5,
   roadRefund: 0.5,
+  /** Raylı hattan çıkarılan (satılan) aracın alış fiyatına oranla iadesi. */
+  vehicleRefund: 0.5,
   /** Yapı alanındaki her ağaç için temizlik bedeli. */
   treeClear: 120,
   /** Arazi araçlarıyla ağaç dikme/kesme. */

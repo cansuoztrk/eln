@@ -9,9 +9,10 @@
  */
 
 import { BALANCE } from "../economy/balance";
+import { RAIL_VEHICLES, type RailModeId } from "./rail";
+import { TILE_METERS } from "./units";
 
-/** Bir karenin gerçek uzunluğu (metre). Bütün süre ve mesafe hesapları bu ölçeği kullanır. */
-export const TILE_METERS = 100;
+export { TILE_METERS };
 
 // ───────────── Yol türleri ─────────────
 
@@ -269,17 +270,25 @@ export const MODES: Readonly<Record<ModeId, ModeDef>> = {
   taxi: { id: "taxi", name: "Taksi", kind: "private", infra: "road", available: true, emergency: false, stopBuildings: [], color: "#f4c84a" },
   bus: { id: "bus", name: "Otobüs", kind: "line", infra: "road", available: true, emergency: false, stopBuildings: ["bus_stop"], color: "#4fb3e8" },
   ferry: { id: "ferry", name: "Feribot", kind: "line", infra: "sea", available: true, emergency: false, stopBuildings: ["ferry_terminal"], color: "#5ad1c4" },
-  tram: { id: "tram", name: "Tramvay", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: [], color: "#d46a9b" },
-  metro: { id: "metro", name: "Metro", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: ["metro_station"], color: "#c25bd6" },
-  rail: { id: "rail", name: "Banliyö treni", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: ["train_station"], color: "#8d7ae0" },
-  highSpeedRail: { id: "highSpeedRail", name: "Hızlı tren", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: ["train_station"], color: "#6a6fe0" },
+  tram: { id: "tram", name: "Tramvay", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: ["tram_stop", "tram_station"], color: "#d46a9b" },
+  metro: { id: "metro", name: "Metro", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: ["metro_station", "metro_transfer"], color: "#c25bd6" },
+  rail: { id: "rail", name: "Banliyö treni", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: ["train_station", "intercity_station"], color: "#8d7ae0" },
+  highSpeedRail: { id: "highSpeedRail", name: "Hızlı tren", kind: "line", infra: "rail", available: false, emergency: false, stopBuildings: ["intercity_station", "hsr_station"], color: "#6a6fe0" },
   air: { id: "air", name: "Hava yolu", kind: "line", infra: "air", available: false, emergency: false, stopBuildings: ["airport"], color: "#9ab8f0" },
   seaBus: { id: "seaBus", name: "Deniz otobüsü", kind: "line", infra: "sea", available: false, emergency: false, stopBuildings: ["ferry_terminal"], color: "#3fa7b8" },
 };
 
-/** Şu an kurulabilen hat biçimleri. */
-export type LineModeId = "bus" | "ferry";
-export const LINE_MODES: readonly LineModeId[] = ["bus", "ferry"];
+/** Tarifeli hat biçimleri (otobüs, feribot ve raylı sistemler). */
+export type LineModeId = "bus" | "ferry" | RailModeId;
+/** Bütün hat biçimleri (kayıt ve ücret tablosu sırası). */
+export const ALL_LINE_MODES: readonly LineModeId[] = ["bus", "ferry", "tram", "metro", "rail", "highSpeedRail"];
+/** Şu an kurulabilen hat biçimleri (`MODES[m].available`). */
+export const LINE_MODES: readonly LineModeId[] = ALL_LINE_MODES.filter((m) => MODES[m].available);
+
+/** Raylı hat biçimi mi (raylı ağ, satın alınan araç, depo). */
+export function isRailMode(m: LineModeId): m is RailModeId {
+  return m === "tram" || m === "metro" || m === "rail" || m === "highSpeedRail";
+}
 
 // ───────────── Araç türleri ─────────────
 
@@ -304,7 +313,17 @@ export interface LineVehicleDef {
   airDraft: number;
 }
 
+/** Raylı aracın ortak hat aracı görünümü (ayrıntılar: `RAIL_VEHICLES`). */
+function railLineVehicle(mode: RailModeId): LineVehicleDef {
+  const v = RAIL_VEHICLES[mode];
+  return { mode, name: v.name, capacity: v.capacity, speedKmh: v.maxSpeedKmh, dwellMinutes: v.dwellMinutes, dailyCost: v.dailyCost, pcu: 0, airDraft: 0 };
+}
+
 export const LINE_VEHICLES: Readonly<Record<LineModeId, LineVehicleDef>> = {
   bus: { mode: "bus", name: "Otobüs", capacity: 70, speedKmh: 45, dwellMinutes: 0.5, dailyCost: 70, pcu: 2.5, airDraft: 0 },
   ferry: { mode: "ferry", name: "Yolcu feribotu", capacity: 250, speedKmh: 28, dwellMinutes: 4, dailyCost: 260, pcu: 0, airDraft: 1 },
+  tram: railLineVehicle("tram"),
+  metro: railLineVehicle("metro"),
+  rail: railLineVehicle("rail"),
+  highSpeedRail: railLineVehicle("highSpeedRail"),
 };

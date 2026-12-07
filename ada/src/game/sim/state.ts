@@ -140,6 +140,20 @@ export interface MonthAccount {
   stationUpkeep: number;
   /** Aşama 3: diğer ulaşım yapıları (istasyon, havalimanı) bakımı. */
   transportInfra: number;
+  /** Aşama 4: raylı hat bilet gelirleri (gün sonunda taşınan yolcudan). */
+  tramFares: number;
+  metroFares: number;
+  railFares: number;
+  hsrFares: number;
+  /** Aşama 4: raylı hat işletmesi (araç başına personel ve bakım, gün sonunda). */
+  tramOperating: number;
+  metroOperating: number;
+  railOperating: number;
+  hsrOperating: number;
+  /** Aşama 4: raylı araçların çekiş elektriği (araç-km başına, gün sonunda). */
+  tractionEnergy: number;
+  /** Aşama 4: ray bakımı (ray türüne göre kare başına; köprü ve geçit dahil). */
+  trackUpkeep: number;
 }
 
 export function emptyAccount(): MonthAccount {
@@ -159,13 +173,67 @@ export function emptyAccount(): MonthAccount {
     ferryOperating: 0,
     stationUpkeep: 0,
     transportInfra: 0,
+    tramFares: 0,
+    metroFares: 0,
+    railFares: 0,
+    hsrFares: 0,
+    tramOperating: 0,
+    metroOperating: 0,
+    railOperating: 0,
+    hsrOperating: 0,
+    tractionEnergy: 0,
+    trackUpkeep: 0,
   };
 }
 
-export const INCOME_KEYS = ["residentialTax", "commercialTax", "operating", "busFares", "ferryFares"] as const;
-export const EXPENSE_KEYS = ["maintenance", "electricity", "water", "services", "roadUpkeep", "bridgeUpkeep", "busOperating", "ferryOperating", "stationUpkeep", "transportInfra"] as const;
+export const INCOME_KEYS = ["residentialTax", "commercialTax", "operating", "busFares", "ferryFares", "tramFares", "metroFares", "railFares", "hsrFares"] as const;
+export const EXPENSE_KEYS = [
+  "maintenance",
+  "electricity",
+  "water",
+  "services",
+  "roadUpkeep",
+  "bridgeUpkeep",
+  "busOperating",
+  "ferryOperating",
+  "stationUpkeep",
+  "transportInfra",
+  "tramOperating",
+  "metroOperating",
+  "railOperating",
+  "hsrOperating",
+  "tractionEnergy",
+  "trackUpkeep",
+] as const;
 /** Saat saat değil, gün sonunda (o günün gerçekleşen yolcu ve seferlerinden) işlenen kalemler. */
-export const DAILY_KEYS = ["busFares", "ferryFares", "busOperating", "ferryOperating"] as const;
+export const DAILY_KEYS = [
+  "busFares",
+  "ferryFares",
+  "busOperating",
+  "ferryOperating",
+  "tramFares",
+  "metroFares",
+  "railFares",
+  "hsrFares",
+  "tramOperating",
+  "metroOperating",
+  "railOperating",
+  "hsrOperating",
+  "tractionEnergy",
+] as const;
+
+/** Hat biçimi → bilet geliri ve işletme gideri kalemleri. */
+export const FARE_KEY = { bus: "busFares", ferry: "ferryFares", tram: "tramFares", metro: "metroFares", rail: "railFares", highSpeedRail: "hsrFares" } as const;
+export const OPERATING_KEY = {
+  bus: "busOperating",
+  ferry: "ferryOperating",
+  tram: "tramOperating",
+  metro: "metroOperating",
+  rail: "railOperating",
+  highSpeedRail: "hsrOperating",
+} as const;
+/** Aşama 4'te eklenen hesap kalemleri (eski kayıtlarda yoktur; 0 başlar). */
+export const PHASE4_ACCOUNT_KEYS = ["tramFares", "metroFares", "railFares", "hsrFares", "tramOperating", "metroOperating", "railOperating", "hsrOperating", "tractionEnergy", "trackUpkeep"] as const;
 
 export const ACCOUNT_LABELS: Record<keyof MonthAccount, string> = {
   residentialTax: "Konut vergisi",
@@ -183,6 +251,16 @@ export const ACCOUNT_LABELS: Record<keyof MonthAccount, string> = {
   ferryOperating: "Feribot işletmesi",
   stationUpkeep: "Durak ve terminal bakımı",
   transportInfra: "Ulaşım altyapısı",
+  tramFares: "Tramvay biletleri",
+  metroFares: "Metro biletleri",
+  railFares: "Banliyö biletleri",
+  hsrFares: "Hızlı tren biletleri",
+  tramOperating: "Tramvay işletmesi",
+  metroOperating: "Metro işletmesi",
+  railOperating: "Banliyö işletmesi",
+  hsrOperating: "Hızlı tren işletmesi",
+  tractionEnergy: "Raylı sistem elektriği",
+  trackUpkeep: "Ray bakımı",
 };
 
 export function accountIncome(a: MonthAccount): number {

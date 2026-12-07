@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILDINGS, CATEGORIES, getBuildingDef, maxLevel, statsAtLevel } from "../src/game/catalog/buildings";
+import { BUILDINGS, CATEGORIES, getBuildingDef, maxLevel, statsAtLevel, TRANSIT_CATEGORIES } from "../src/game/catalog/buildings";
 import { Noise2D } from "../src/game/core/noise";
 import { BALANCE } from "../src/game/economy/balance";
 import { Game } from "../src/game/game";
@@ -132,7 +132,9 @@ describe("catalog", () => {
   it("has distinct, complete building definitions", () => {
     const ids = new Set(BUILDINGS.map((b) => b.id));
     expect(ids.size).toBe(BUILDINGS.length);
-    for (const c of CATEGORIES) expect(BUILDINGS.filter((b) => b.category === c.id).length).toBeGreaterThanOrEqual(5);
+    // Asıl kategorilerde en az beş yapı; ulaşım kategorilerinde (yol ve deniz, tramvay, metro,
+    // demiryolu, havalimanı) en az bir yapı.
+    for (const c of CATEGORIES) expect(BUILDINGS.filter((b) => b.category === c.id).length).toBeGreaterThanOrEqual(TRANSIT_CATEGORIES.has(c.id) ? 1 : 5);
     for (const b of BUILDINGS) {
       expect(b.cost).toBeGreaterThan(0);
       expect(b.upkeep).toBeGreaterThan(0);
