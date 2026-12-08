@@ -64,12 +64,27 @@ export interface AirPlanInfo {
   /** Tarife: dönüş kalkışı ve dönüş varışı gidiş kalkışından kaç dakika sonra; bir turun tarife süresi. */
   backDepOffset: number;
   backArrOffset: number;
-  /** Ana üste bu hattın uçaklarına ayrılan park yerleri (hazır havalimanında boş). */
+  /**
+   * Ana üste bu hattın uçaklarına ayrılan park yerleri: uçak `j` her zaman `stands[j]`'ye döner. Modüler
+   * havalimanında park yeri yapılarının kimliği, hazır havalimanında yerleşik park yerinin sırası (0'dan).
+   */
   stands: number[];
+  /**
+   * Karşı uçta (iki havalimanı arası hatta) bu hattın uçaklarına ayrılan park yerleri (aynı biçimde);
+   * dönüş uçuşuna kadar uçak bunlardan birinde bekler. Harita dışı varışta boş.
+   */
+  awayStands: number[];
   /** Ana üste bu hat için kalan park yeri (önceki hatların kullandığı düşülür). */
   room: number;
   /** Park yeri bulan uçak (satın alınanlardan). */
   based: number;
+}
+
+/** Bir havalimanında hatların paylaştığı park yerleri: modülerde yapı kimlikleri, hazır havalimanında sıra. */
+function standPool(cx: AirportComplex): { ids: number[]; stands: Stand[] } {
+  if (cx.regional) return { ids: Array.from({ length: cx.regionalStands }, (_, k) => k), stands: [] };
+  const stands = orderedStands(cx);
+  return { ids: stands.map((s) => s.id), stands };
 }
 
 /** Hattın bilet ücreti (₺): ücret 100 km başınadır, en az 100 km sayılır. */
@@ -294,19 +309,23 @@ export function planAirLine(line: TransitLine, ctx: PlanContext, plan: LinePlan,
     return;
   }
 
-  // Ana üsteki park yerleri: hatlar havuzdan kimlik sırasıyla alır (köprülü kapılar önce).
+  // Park yerleri havalimanı başına bir havuzdur: hatlar kimlik sırasıyla alır (köprülü kapılar önce). Ana
+  // üste hattın uçakları, karşı uçta dönüşü bekleyen uçakları için yer ayrılır.
   const home = ends[0].cx;
-  const pool = home.regional ? [] : orderedStands(home);
-  const capacity = home.regional ? home.regionalStands : pool.length;
+  const pool = standPool(home);
   const used = standUse.get(home.id) ?? 0;
-  const room = Math.max(0, capacity - used);
+  const room = Math.max(0, pool.ids.length - used);
   const based = Math.min(line.vehicles, room);
   // Süre hesabındaki park yeri: hattın ilk park yeri (yer yoksa havuzun ilki).
-  const homeStand = pool.length ? pool[Math.min(used, pool.length - 1)] : null;
+  const homeStand = pool.stands.length ? pool.stands[Math.min(used, pool.stands.length - 1)] : null;
+  const awayCx = ends[1]?.cx ?? null;
+  const awayPool = awayCx ? standPool(awayCx) : null;
+  const awayUsed = awayCx ? (standUse.get(awayCx.id) ?? 0) : 0;
+  const awayRoom = awayPool ? Math.max(0, awayPool.ids.length - awayUsed) : 0;
+  const awayStand = awayPool?.stands.length ? awayPool.stands[Math.min(awayUsed, awayPool.stands.length - 1)] : null;
   const rail = net.rail;
   const homeEnd = resolveEnd(world, rail, a, home, ends[0].b.id, homeStand, END_LABEL[0], problems);
-  const awayCx = ends[1]?.cx ?? null;
-  const awayEnd = awayCx ? resolveEnd(world, rail, a, awayCx, ends[1].b.id, orderedStands(awayCx)[0] ?? null, END_LABEL[1], problems) : null;
+  const awayEnd = awayCx ? resolveEnd(world, rail, a, awayCx, ends[1].b.id, awayStand, END_LABEL[1], problems) : null;
   if (!homeEnd || (awayCx && !awayEnd)) return;
 
   const roll = rollMinutes(a);
@@ -337,7 +356,8 @@ export function planAirLine(line: TransitLine, ctx: PlanContext, plan: LinePlan,
     blockBack,
     backDepOffset,
     backArrOffset,
-    stands: pool.slice(used, used + based).map((s) => s.id),
+    stands: pool.ids.slice(used, used + based),
+    awayStands: [],
     room,
     based,
   };
@@ -349,11 +369,24 @@ export function planAirLine(line: TransitLine, ctx: PlanContext, plan: LinePlan,
     problems.push("Ana üsteki apronda yer kalmadı: park yeri ekle ya da başka hatların uçaklarını azalt.");
     return;
   }
+  if (awayCx && awayRoom <= 0) {
+    problems.push("Varış havalimanının apronunda bu hattın uçaklarına yer kalmadı: orada park yeri ekle ya da oraya uçan hatları azalt.");
+    return;
+  }
   standUse.set(home.id, used + based);
   const operating = Math.min(based, plan.needed);
   plan.vehicles = operating;
   plan.fleet = based;
   plan.headway = Math.max(line.headway, ceilTo(cycle / operating, step));
+  if (awayCx && awayPool) {
+    // Karşı uçta aynı anda bekleyen uçak: tarifedeki iniş ile dönüş kalkışı arası ÷ sefer aralığı.
+    const occupy = backDepOffset - Math.ceil(blockOut - 1e-9);
+    const want = Math.min(operating, Math.max(1, Math.ceil(occupy / plan.headway - 1e-9)));
+    const got = Math.min(want, awayRoom);
+    plan.air.awayStands = awayPool.ids.slice(awayUsed, awayUsed + got);
+    standUse.set(awayCx.id, awayUsed + got);
+    if (got < want) plan.warnings.push(`Varış havalimanında ${want} park yeri gerekiyor, ${got} ayrılabildi: uçaklar kapı bekleyebilir.`);
+  }
   if (based < line.vehicles) plan.warnings.push(idleAircraftWarning(based, line.vehicles));
   if (operating < plan.needed) plan.warnings.push(`${plan.needed} uçak gerekiyor, ${operating} uçak uçuyor: sefer aralığı uzadı.`);
   plan.ok = true;

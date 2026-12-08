@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { getBuildingDef } from "../../game/catalog/buildings";
 import { trackTypeDef, type TrackTypeDef } from "../../game/catalog/rail";
 import type { Rect } from "../../game/core/math";
 import type { World } from "../../game/world/world";
@@ -7,6 +8,7 @@ import { lin, type RGB } from "../palette";
 import { ROAD_LIFT } from "../roads/RoadLayer";
 import { patchShared, type SharedUniforms } from "../shared";
 import { CHUNK } from "../terrain/TerrainLayer";
+import { airfieldGlowMaterial, airfieldTile, regionalRunwayLights } from "./airfieldTiles";
 import { curveAt, curveLength, isStraight, isViaductTile, RAIL_DIM, stubCurve, tileCurve, tileRoutes, type Curve, type TrackHeights } from "./geometry";
 
 type V3 = [number, number, number];
@@ -106,8 +108,11 @@ interface TileLook {
 export class TrackLayer {
   readonly group = new THREE.Group();
   private readonly material: THREE.MeshLambertMaterial;
+  private readonly glowMat: THREE.ShaderMaterial;
   private readonly flat: (THREE.Mesh | null)[] = [];
   private readonly tall: (THREE.Mesh | null)[] = [];
+  /** Havalimanı ışıkları (toplanarak çizilir, gece parlar). */
+  private readonly glow: (THREE.Mesh | null)[] = [];
   private readonly cols: number;
   private readonly rows: number;
   private readonly p = [0, 0, 0, 0];
@@ -120,11 +125,13 @@ export class TrackLayer {
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
     this.material.onBeforeCompile = (shader) => patchShared(shader, shared);
     this.material.customProgramCacheKey = () => "ada-track";
+    this.glowMat = airfieldGlowMaterial(shared);
     this.cols = Math.ceil(world.width / CHUNK);
     this.rows = Math.ceil(world.height / CHUNK);
     for (let i = 0; i < this.cols * this.rows; i++) {
       this.flat.push(null);
       this.tall.push(null);
+      this.glow.push(null);
     }
     for (let cz = 0; cz < this.rows; cz++) for (let cx = 0; cx < this.cols; cx++) this.buildChunk(cx, cz);
   }
@@ -138,15 +145,16 @@ export class TrackLayer {
   }
 
   dispose(): void {
-    for (const m of [...this.flat, ...this.tall]) m?.geometry.dispose();
+    for (const m of [...this.flat, ...this.tall, ...this.glow]) m?.geometry.dispose();
     this.material.dispose();
+    this.glowMat.dispose();
     this.group.clear();
   }
 
   private buildChunk(cx: number, cz: number): void {
     const w = this.world;
     const key = cz * this.cols + cx;
-    for (const list of [this.flat, this.tall]) {
+    for (const list of [this.flat, this.tall, this.glow]) {
       const old = list[key];
       if (old) {
         this.group.remove(old);
@@ -160,14 +168,36 @@ export class TrackLayer {
     const z1 = Math.min(w.height, z0 + CHUNK);
     const flat = new ModelBuilder(0);
     const tall = new ModelBuilder(0);
+    const glow = new ModelBuilder(0);
     for (let z = z0; z < z1; z++) {
       for (let x = x0; x < x1; x++) {
         const i = w.idx(x, z);
-        if (w.track[i]) this.buildTile(flat, tall, x, z, i);
+        if (!w.track[i]) continue;
+        if (trackTypeDef(w.track[i])?.family === "air") airfieldTile(flat, glow, w, this.heights, x, z, i);
+        else this.buildTile(flat, tall, x, z, i);
       }
+    }
+    // Hazır havalimanının pist ışıkları, yapının ortası bu parçadaysa.
+    for (const b of w.buildings.values()) {
+      if (getBuildingDef(b.defId).air?.kind !== "regional") continue;
+      const mx = b.x + b.w / 2;
+      const mz = b.z + b.d / 2;
+      if (mx >= x0 && mx < x1 && mz >= z0 && mz < z1) regionalRunwayLights(glow, b);
     }
     this.flat[key] = this.toMesh(flat, false);
     this.tall[key] = this.toMesh(tall, true);
+    this.glow[key] = this.toGlow(glow);
+  }
+
+  private toGlow(b: ModelBuilder): THREE.Mesh | null {
+    if (!b.vertexCount) return null;
+    const g = b.toGeometry();
+    g.deleteAttribute("normal");
+    const mesh = new THREE.Mesh(g, this.glowMat);
+    mesh.matrixAutoUpdate = false;
+    mesh.renderOrder = 2;
+    this.group.add(mesh);
+    return mesh;
   }
 
   private toMesh(b: ModelBuilder, shadows: boolean): THREE.Mesh | null {
@@ -185,8 +215,7 @@ export class TrackLayer {
   private buildTile(flat: ModelBuilder, tall: ModelBuilder, x: number, z: number, i: number): void {
     const w = this.world;
     const def = trackTypeDef(w.track[i]);
-    // Havalimanı yolları (taksi yolu, pist) bu sürümde döşenemez; çizimleri havacılıkla gelir.
-    if (!def || def.family === "air") return;
+    if (!def) return;
     const street = def.road === "shared" && !!w.road[i];
     const bridge = !!w.trackBridge[i];
     const look: TileLook = { def, street, raised: bridge || !!w.bridge[i] || isViaductTile(w, i), bridge, double: def.tracks === 2 };

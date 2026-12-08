@@ -36,6 +36,13 @@ export interface Flight {
   /** Kalkış ve varış havalimanı (kompleks kimliği; harita dışındaki varışta −1). */
   from: number;
   to: number;
+  /**
+   * Uçağın ayrıldığı ve girdiği park yeri: modüler havalimanında park yeri yapısının kimliği, hazır
+   * havalimanında yerleşik park yerinin sırası (0'dan); harita dışında −1. Karşı uçtaki park yerini
+   * gün oynatılırken iniş anında boş olanlardan alır.
+   */
+  fromStand: number;
+  toStand: number;
   /** Harita dışındaki varış (yoksa ""). */
   virtual: string;
   /** Tarife: park yerinden ayrılış ve park yerine varış. */
@@ -184,13 +191,30 @@ export class AirSystem {
         const d = first + k * p.headway;
         const plane = k % n;
         const common = { line: p.line.id, plane, virtual: air.virtual ?? "", seats: a.seats, demand: 0, pax: 0 };
-        const out: Flight = { ...common, no: flightNumber(code, 2 * k + 1), out: true, from: air.home.complex, to: away, sched: d, schedArr: d + outArr, dep: d, takeoff: d, landing: d, arr: d };
+        const homeStand = air.stands[plane] ?? -1;
+        const out: Flight = {
+          ...common,
+          no: flightNumber(code, 2 * k + 1),
+          out: true,
+          from: air.home.complex,
+          to: away,
+          fromStand: homeStand,
+          toStand: -1,
+          sched: d,
+          schedArr: d + outArr,
+          dep: d,
+          takeoff: d,
+          landing: d,
+          arr: d,
+        };
         const back: Flight = {
           ...common,
           no: flightNumber(code, 2 * k + 2),
           out: false,
           from: away,
           to: air.home.complex,
+          fromStand: -1,
+          toStand: homeStand,
           sched: d + air.backDepOffset,
           schedArr: d + air.backArrOffset,
           dep: d,
@@ -213,10 +237,15 @@ export class AirSystem {
   /**
    * Günü ayrık olaylarla oynatır: kalkış ve iniş istekleri zaman sırasıyla pistten yer alır. Her uçak
    * zinciri sırayla ilerler; bir sonraki uçuş, uçak dönüp hazırlanmadan ve tarifesinden önce kalkmaz.
+   * Karşı uçtaki havalimanında uçak, hattına ayrılan park yerlerinden ilk boşalanına girer; hepsi doluysa
+   * taksi yolunda kapı bekler (dönüşü de o kadar gecikir).
    */
   private simulate(flights: Flight[], chains: number[][], info: { taxiOut: number; taxiIn: number; turn: number }[][], plans: LinePlan[], capacity: Map<number, { movements: number; passengers: number }>): void {
     const byLine = new Map(plans.map((p) => [p.line.id, p]));
     const runwayFree = new Map<number, number>();
+    /** Hat → karşı uçtaki park yerlerinin boşalacağı an (park yeri sırasıyla). */
+    const gateFree = new Map<number, Float64Array>();
+    for (const p of plans) if (p.air!.awayStands.length) gateFree.set(p.line.id, new Float64Array(p.air!.awayStands.length).fill(-Infinity));
     const grant = (complex: number, t: number): number => {
       if (complex < 0) return t;
       const mph = capacity.get(complex)?.movements ?? 0;
@@ -260,8 +289,24 @@ export class AirSystem {
         f.landing = grant(f.to, t);
         const end = info[c][f.out ? 1 : 0];
         f.arr = f.landing + tm.roll + end.taxiIn;
+        // Karşı uçta: ilk boşalan park yeri (eşitlikte sıradaki ilk); doluysa kapı beklenir.
+        const free = f.out ? gateFree.get(f.line) : undefined;
+        let gate = -1;
+        if (free) {
+          gate = 0;
+          for (let s = 1; s < free.length; s++) if (free[s] < free[gate]) gate = s;
+          f.arr = Math.max(f.arr, free[gate]);
+          f.toStand = byLine.get(f.line)!.air!.awayStands[gate];
+        }
         pos[c]++;
-        if (pos[c] < chains[c].length) requestTakeoff(c, f.arr + end.turn);
+        if (pos[c] < chains[c].length) {
+          requestTakeoff(c, f.arr + end.turn);
+          if (free && gate >= 0) {
+            const next = flights[chains[c][pos[c]]];
+            next.fromStand = f.toStand;
+            free[gate] = next.dep;
+          }
+        } else if (free && gate >= 0) free[gate] = Infinity;
       }
     }
   }
@@ -392,6 +437,8 @@ function readFlight(v: unknown): Flight | null {
     plane: Number.isInteger(o.plane) ? Math.max(0, o.plane as number) : 0,
     from: Number.isInteger(o.from) ? (o.from as number) : -1,
     to: Number.isInteger(o.to) ? (o.to as number) : -1,
+    fromStand: Number.isInteger(o.fromStand) ? Math.max(-1, o.fromStand as number) : -1,
+    toStand: Number.isInteger(o.toStand) ? Math.max(-1, o.toStand as number) : -1,
     virtual: typeof o.virtual === "string" ? o.virtual.slice(0, 40) : "",
     sched: times[0],
     schedArr: times[1],

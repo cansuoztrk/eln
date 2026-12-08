@@ -8,6 +8,7 @@ import { airDemand, airFareFactor, airFrequencyFactor, type AirMarketLine } from
 import { AIR, TRANSIT } from "../src/game/sim/balance";
 import { packHousehold } from "../src/game/sim/serialize";
 import { airborneMinutes, airRotations, airTicket, rollMinutes } from "../src/game/transport/airLines";
+import { TRACK_BY_KEY } from "../src/game/catalog/rail";
 import { railState } from "../src/game/transport/RailNetwork";
 import type { Building } from "../src/game/world/world";
 import { airField, households, place, road } from "./helpers";
@@ -43,6 +44,33 @@ function regional(g: Game): Building {
   g.sim.refresh();
   if (!g.sim.city.sims.get(b.id)?.active) throw new Error("bölgesel havalimanı çalışmıyor");
   return b;
+}
+
+/**
+ * İkinci modüler havalimanı (doğuda, 2 km'lik pist): taksi yolu, `stands` kadar köprülü park yeri, terminal,
+ * kule, elektrik ve su; terminalin önündeki yol batıdaki ana yola bağlanır. İlk havalimanına uzaklık 3,2 km.
+ */
+function eastField(g: Game, stands = 1): { terminal: Building; stands: Building[] } {
+  const T = TRACK_BY_KEY;
+  const track = (type: number, ax: number, az: number, bx: number, bz: number) => {
+    const r = g.buildTrack(ax, az, bx, bz, type as never);
+    if (!r.ok) throw new Error(`ray ${ax},${az} → ${bx},${bz}: ${r.message}`);
+  };
+  track(T.runway.id, 40, 35, 59, 35);
+  track(T.taxiway.id, 42, 35, 42, 39);
+  track(T.taxiway.id, 42, 39, 57, 39);
+  track(T.taxiway.id, 57, 39, 57, 35);
+  const list: Building[] = [];
+  for (let k = 0; k < stands; k++) list.push(place(g, "aircraft_stand", 44 + k * 2, 40, 2));
+  const terminal = place(g, "air_terminal", 44, 42, 0);
+  place(g, "wind_turbine", 48, 42);
+  place(g, "wind_turbine", 48, 43);
+  place(g, "atc_tower", 48, 41);
+  place(g, "water_pump", 49, 41);
+  road(g, 31, 44, 50, 44);
+  g.sim.refresh();
+  if (!g.sim.city.sims.get(terminal.id)?.active) throw new Error("doğu terminali çalışmıyor");
+  return { terminal, stands: list };
 }
 
 const anakent = (terminal: Building, extra: Record<string, unknown> = {}) => ({ mode: "air" as const, stops: [terminal.id], loop: false, aircraft: "narrowbody" as const, virtual: "anakent", vehicles: 1, headway: 180, ...extra });
@@ -231,6 +259,72 @@ describe("tarife ve pist kuyruğu", () => {
     // Pist aralığı hiçbir zaman ihlal edilmez.
     const moves = day.flights.flatMap((f) => [...(f.from === port.id ? [f.takeoff] : []), ...(f.to === port.id ? [f.landing] : [])]).sort((x, y) => x - y);
     for (let i = 1; i < moves.length; i++) expect(moves[i] - moves[i - 1]).toBeGreaterThanOrEqual(sep - 1e-9);
+  });
+});
+
+describe("park yerleri", () => {
+  it("uçak her uçuşta kendi park yerinden kalkar ve ona döner; hazır havalimanında yerleşik park yerleri sırayla", () => {
+    const { g, terminal } = airField();
+    const port = regional(g);
+    const r = g.createLine({ mode: "air", stops: [port.id, terminal.id], loop: false, aircraft: "turboprop", vehicles: 2, headway: 30 });
+    expect(r.ok, r.message).toBe(true);
+    const plan = g.sim.transit.planOf(r.line!.id)!;
+    // Hazır havalimanında park yerleri sırayla (0, 1); karşı uçta modüler havalimanının ilk park yeri.
+    expect(plan.air!.stands).toEqual([0, 1]);
+    const first = [...g.world.buildings.values()].filter((b) => b.defId === "aircraft_stand").sort((a, b) => a.id - b.id)[0];
+    expect(plan.air!.awayStands).toEqual([first.id]);
+    for (const f of g.sim.air.day().flights) {
+      const home = plan.air!.stands[f.plane];
+      expect(f.out ? f.fromStand : f.toStand).toBe(home);
+      expect(f.out ? f.toStand : f.fromStand).toBe(first.id);
+    }
+  });
+
+  it("karşı uçta park yeri ayrılır: oraya bağlı hatlar kalanı kullanır; yer yoksa hat kurulamaz", () => {
+    const { g, terminal } = airField();
+    const east = eastField(g, 1);
+    // Batıdan doğuya: doğudaki tek park yeri bu hattın uçaklarına ayrılır.
+    const r = g.createLine({ mode: "air", stops: [terminal.id, east.terminal.id], loop: false, aircraft: "narrowbody", vehicles: 1, headway: 120 });
+    expect(r.ok, r.message).toBe(true);
+    expect(g.sim.transit.planOf(r.line!.id)!.air!.awayStands).toEqual([east.stands[0].id]);
+    // Doğudan kalkan bir hat için apronda yer kalmadı.
+    const based = g.previewLine({ mode: "air", stops: [east.terminal.id], loop: false, aircraft: "narrowbody", virtual: "anakent", vehicles: 1, headway: 180 });
+    expect(based.problems).toContain("Ana üsteki apronda yer kalmadı: park yeri ekle ya da başka hatların uçaklarını azalt.");
+    // Doğuya ikinci bir hat da inemez.
+    const again = g.previewLine({ mode: "air", stops: [terminal.id, east.terminal.id], loop: false, aircraft: "narrowbody", vehicles: 1, headway: 120 });
+    expect(again.problems.join(" ")).toContain("Varış havalimanının apronunda bu hattın uçaklarına yer kalmadı");
+  });
+
+  it("karşı uçta park yeri yetmezse uçak kapı bekler: bir park yerinde aynı anda tek uçak, gecikme dönüşe yayılır", () => {
+    const { g, terminal } = airField();
+    place(g, "aircraft_stand", 18, 45, 2);
+    g.sim.refresh();
+    const east = eastField(g, 1);
+    const r = g.createLine({ mode: "air", stops: [terminal.id, east.terminal.id], loop: false, aircraft: "narrowbody", vehicles: 3, headway: 30 });
+    expect(r.ok, r.message).toBe(true);
+    const plan = g.sim.transit.planOf(r.line!.id)!;
+    expect(plan.vehicles).toBe(3);
+    expect(plan.air!.awayStands).toEqual([east.stands[0].id]);
+    expect(plan.warnings.join(" ")).toMatch(/Varış havalimanında 2 park yeri gerekiyor, 1 ayrılabildi/);
+    const day = g.sim.air.day();
+    const flights = day.flights.filter((f) => f.line === r.line!.id);
+    let waited = 0;
+    const visits: [number, number][] = [];
+    for (const f of flights) {
+      if (!f.out) continue;
+      // Uçağın bir sonraki uçuşu (dönüş) bu park yerinden kalkar.
+      const next = flights.find((x) => x.plane === f.plane && !x.out && x.dep >= f.arr)!;
+      expect(f.toStand).toBe(east.stands[0].id);
+      expect(next.fromStand).toBe(f.toStand);
+      expect(next.dep).toBeGreaterThanOrEqual(f.arr + plan.air!.away!.turnMinutes - 1e-9);
+      visits.push([f.arr, next.dep]);
+      const atGate = f.landing + plan.air!.rollMinutes + plan.air!.away!.taxiInMinutes;
+      if (f.arr > atGate + 1e-9) waited++;
+      expect(f.arr).toBeGreaterThanOrEqual(atGate - 1e-9);
+    }
+    expect(waited).toBeGreaterThan(0);
+    visits.sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < visits.length; i++) expect(visits[i][0]).toBeGreaterThanOrEqual(visits[i - 1][1] - 1e-9);
   });
 });
 

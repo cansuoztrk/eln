@@ -26,6 +26,13 @@ export const PART = {
   Beacon: 6,
   /** Sancak (sağ) seyir feneri: yeşil. */
   NavGreen: 7,
+  /** Uçak yolcu penceresi: `Load` gibi, sık ve küçük pencereli. */
+  Cabin: 8,
+  /** Uçağın iniş ve taksi ışıkları: yalnızca uçak hareket ederken yanar (aExtra.z). */
+  AirLamp: 9,
+  /** Uçağın kırmızı (iskele, çakar) ve yeşil (sancak) fenerleri: uçak çalışırken yanar (aExtra.y). */
+  AirRed: 10,
+  AirGreen: 11,
 } as const;
 
 type V3 = [number, number, number];

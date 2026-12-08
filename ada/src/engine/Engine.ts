@@ -21,6 +21,7 @@ import { RoadLayer } from "./roads/RoadLayer";
 import { TrackHeights } from "./rail/geometry";
 import { TrackLayer } from "./rail/TrackLayer";
 import { TrainLayer } from "./rail/TrainLayer";
+import { AircraftLayer } from "./air/AircraftLayer";
 import { TunnelLayer } from "./rail/TunnelLayer";
 import { createSharedUniforms, type SharedUniforms } from "./shared";
 import { TerrainLayer } from "./terrain/TerrainLayer";
@@ -76,6 +77,8 @@ interface Layers {
   vehicles: VehicleLayer;
   /** Raylı hatların trenleri (metro yalnızca yer altı görünümünde). */
   trains: TrainLayer;
+  /** Uçuş hatlarının uçakları (park, taksi, kalkış, iniş). */
+  aircraft: AircraftLayer;
   buildings: BuildingLayer;
   ghost: GhostBuilding;
   tiles: TileOverlay;
@@ -184,6 +187,7 @@ export class Engine {
     if (!s.vehicles) {
       this.layers?.vehicles.clear();
       this.layers?.trains.clear();
+      this.layers?.aircraft.clear();
     }
     this.resize();
     this.shadowDirty = true;
@@ -247,6 +251,7 @@ export class Engine {
       tunnels: new TunnelLayer(world, () => game.sim.transit.plans().values()),
       vehicles: new VehicleLayer(world, this.shared, deck),
       trains: new TrainLayer(world, this.shared, railHeights),
+      aircraft: new AircraftLayer(this.shared, SUN_DIR),
       buildings: new BuildingLayer(world, this.shared),
       ghost: new GhostBuilding(world, this.shared),
       tiles: new TileOverlay(world, 5, deck),
@@ -267,6 +272,7 @@ export class Engine {
       layers.railBridges.group,
       layers.vehicles.group,
       layers.trains.group,
+      layers.aircraft.group,
       layers.buildings.group,
       layers.tunnels.group,
       layers.ghost.mesh,
@@ -289,6 +295,12 @@ export class Engine {
     this.menu = !!opts.menu;
 
     const ev = game.events;
+    // Park yerinin ya da terminalin önündeki taksi yolu apron betonuyla döşenir, hazır havalimanının pist ışıklarını
+    // ray katmanı çizer: yapı gelince ya da gidince o bölge yeniden çizilir.
+    const apronChanged = (b: { defId: string; x: number; z: number; w: number; d: number }) => {
+      const kind = getBuildingDef(b.defId).air?.kind;
+      if (kind === "stand" || kind === "terminal" || kind === "regional") layers.tracks.updateTileRect({ x0: b.x - 1, z0: b.z - 1, x1: b.x + b.w, z1: b.z + b.d });
+    };
     this.unsubs.push(
       ev.on("terrain", (r) => {
         layers.terrain.updateVertexRect(r);
@@ -350,6 +362,7 @@ export class Engine {
       ev.on("buildingAdded", (b) => {
         layers.networks.markAll();
         layers.tunnels.markDirty();
+        apronChanged(b);
         layers.buildings.set(b, this.time);
         layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time);
         layers.effects.ring(b.x + b.w / 2, b.z + b.d / 2, b.baseHeight, Math.max(b.w, b.d) * 0.85, this.time, "#bff5dc");
@@ -357,6 +370,7 @@ export class Engine {
       ev.on("buildingRemoved", (b) => {
         layers.networks.markAll();
         layers.tunnels.markDirty();
+        apronChanged(b);
         layers.buildings.remove(b.id);
         layers.effects.dust(b.x, b.z, b.x + b.w, b.z + b.d, b.baseHeight, this.time, 1.4);
       }),
@@ -388,6 +402,7 @@ export class Engine {
         L.tunnels.group,
         L.vehicles.group,
         L.trains.group,
+        L.aircraft.group,
         L.buildings.group,
         L.ghost.mesh,
         L.tiles.mesh,
@@ -406,6 +421,7 @@ export class Engine {
       L.tunnels.dispose();
       L.vehicles.dispose();
       L.trains.dispose();
+      L.aircraft.dispose();
       L.buildings.dispose();
       L.ghost.dispose();
       L.tiles.dispose();
@@ -489,7 +505,9 @@ export class Engine {
       const small = Math.min(this.camera.viewportWidth, this.camera.viewportHeight) < 600;
       const view = this.viewRect();
       L.vehicles.update(this.game, dt, view, this.camera.viewSize, this.time, this.shared.uNight.value, small ? 280 : 700);
-      L.trains.update(this.game, dt, view, this.camera.viewSize, this.shared.uNight.value, this.game.sim.traffic.peek());
+      const assignment = this.game.sim.traffic.peek();
+      L.trains.update(this.game, dt, view, this.camera.viewSize, this.shared.uNight.value, assignment);
+      L.aircraft.update(this.game, dt, view, this.shared.uNight.value, assignment?.air ?? null);
     }
     if (L) {
       if (L.buildings.flush()) this.shadowDirty = true;
@@ -544,6 +562,11 @@ export class Engine {
   /** Trenlerin durumu (test kancası ve ölçüm). */
   trainStats(): ReturnType<TrainLayer["stats"]> | null {
     return this.layers?.trains.stats() ?? null;
+  }
+
+  /** Uçakların durumu (test kancası ve ölçüm). */
+  aircraftStats(): ReturnType<AircraftLayer["stats"]> | null {
+    return this.layers?.aircraft.stats() ?? null;
   }
 
   /** Gölge kamerasını görünen alana oturtur; titremeyi önlemek için doku hücresine hizalar. */

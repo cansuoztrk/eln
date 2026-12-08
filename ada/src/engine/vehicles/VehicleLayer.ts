@@ -71,16 +71,18 @@ varying vec4 vExtra;
 /**
  * Parça kodlarına göre renk ve ışık (models.ts → PART). Yolcu penceresi: doluluk kadarı
  * önden arkaya dolu (kalabalıkta kızarır), gece içi aydınlık. Tepe lambaları sabit, sönük yanar:
- * simülasyonda acil durum yok, yanıp sönme bir olay varmış gibi göstermesin.
+ * simülasyonda acil durum yok, yanıp sönme bir olay varmış gibi göstermesin. Uçak ışıkları
+ * uçağın durumuna bağlıdır: fenerler çalışırken (aExtra.y), iniş ve taksi ışıkları hareket
+ * ederken (aExtra.z) yanar; parktaki uçak karanlıktır.
  */
 const FRAG_COLOR = /* glsl */ `
 float adaPart = floor(vFacade.z + 0.5);
 vec3 adaEmit = vec3(0.0);
 if (adaPart == 1.0) {
   diffuseColor.rgb *= vTint;
-} else if (adaPart == 5.0) {
+} else if (adaPart == 5.0 || adaPart == 8.0) {
   float fill = vExtra.x;
-  float bay = step(0.12, fract(vFacade.x * 9.0));
+  float bay = adaPart == 8.0 ? step(0.45, fract(vFacade.x * 24.0)) : step(0.12, fract(vFacade.x * 9.0));
   if (fill >= 0.0) {
     float taken = step(vFacade.x, clamp(fill, 0.0, 1.0)) * bay;
     float crowd = smoothstep(1.0, 1.3, fill);
@@ -101,6 +103,12 @@ if (adaPart == 1.0) {
   adaEmit = diffuseColor.rgb * (0.15 + 0.6 * uNight);
 } else if (adaPart == 7.0) {
   adaEmit = vec3(0.2, 1.0, 0.45) * (0.25 + 1.1 * uNight);
+} else if (adaPart == 9.0) {
+  adaEmit = vec3(1.0, 0.95, 0.84) * (0.1 + 1.6 * uNight) * vExtra.z;
+} else if (adaPart == 10.0) {
+  adaEmit = vec3(1.0, 0.12, 0.08) * (0.25 + 1.0 * uNight) * vExtra.y;
+} else if (adaPart == 11.0) {
+  adaEmit = vec3(0.2, 1.0, 0.45) * (0.25 + 1.0 * uNight) * vExtra.y;
 }
 `;
 
@@ -120,7 +128,7 @@ export function vehicleMaterial(shared: SharedUniforms, info: "dim" | "none" = "
       .replace("#include <color_fragment>", `#include <color_fragment>\n${FRAG_COLOR}`)
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += adaEmit;");
   };
-  m.customProgramCacheKey = () => `ada-vehicle-1-${info}`;
+  m.customProgramCacheKey = () => `ada-vehicle-2-${info}`;
   return m;
 }
 

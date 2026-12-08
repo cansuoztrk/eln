@@ -6,8 +6,8 @@ import { car, lamp, P, rooftopUnits, tree, vault } from "./common";
 /**
  * Havalimanı yapıları (Aşama 4.6). Kurallar oyunun kuralıyla aynıdır: terminalin ön cephesi (+z) yola,
  * arka cephesi (−z) hava tarafına bakar; yolcu köprüleri arkadaki park yerlerine uzanır. Park yerinin
- * önü (+z) taksi yoluna bakar; uçak önden girer, burnu arka kenara dönük durur. Park yerinde ya da
- * apronda duran uçak çizilmez: uçaklar yalnızca gerçekten bir hatta çalışırken görünür.
+ * önü (+z) taksi yoluna bakar; uçak önden girer, burnu arka kenara dönük durur. Uçaklar yapı modelinin
+ * parçası değildir: bir hatta çalışan uçakları (park yerinde beklerken de) uçak katmanı çizer.
  */
 
 const G = 0.03;

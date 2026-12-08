@@ -1,7 +1,8 @@
 import { TreeKind } from "../../../game/world/terrain";
 import { lin, type RGB } from "../../palette";
 import { lot, pickColor, S, shade, type ModelBuilder, type ModelFn } from "../kit";
-import { bench, BRIGHT, car, fence, flagPole, lamp, P, tree, tube, vault } from "./common";
+import { REGIONAL_LAYOUT } from "../../air/layout";
+import { bench, BRIGHT, car, fence, flagPole, lamp, P, tree, vault } from "./common";
 
 const G = 0.03;
 
@@ -150,55 +151,54 @@ export const metro_station: ModelFn = (b, ctx) => {
   tree(b, -0.85, 0.3, TreeKind.Bush, 0.6);
 };
 
-/** Yolcu uçağı (burun +z). */
-function airplane(b: ModelBuilder, x: number, z: number, y: number, tail: RGB): void {
-  const body = P.white;
-  tube(b, [x, y, z - 0.42], [x, y, z + 0.42], 0.055, 8, body);
-  tube(b, [x, y, z + 0.42], [x, y - 0.005, z + 0.56], 0.055, 8, body, 0.008);
-  tube(b, [x, y, z - 0.42], [x, y + 0.03, z - 0.6], 0.055, 8, body, 0.012);
-  // Kanatlar (ok açılı)
-  for (const sx of [-1, 1]) {
-    b.quad([x, y - 0.01, z + 0.12], [x + sx * 0.5, y + 0.01, z - 0.12], [x + sx * 0.5, y + 0.01, z - 0.2], [x, y - 0.01, z - 0.1], lin("#d9dde1"));
-    b.quad([x, y + 0.02, z - 0.42], [x + sx * 0.2, y + 0.03, z - 0.52], [x + sx * 0.2, y + 0.03, z - 0.57], [x, y + 0.02, z - 0.5], lin("#d9dde1"));
-    tube(b, [x + sx * 0.2, y - 0.04, z + 0.06], [x + sx * 0.2, y - 0.04, z - 0.08], 0.025, 6, lin("#b8bec4"));
-  }
-  // Dikey kuyruk
-  b.quad([x, y + 0.03, z - 0.4], [x, y + 0.03, z - 0.58], [x, y + 0.24, z - 0.62], [x, y + 0.24, z - 0.52], tail);
-  b.box(x, y + 0.005, z + 0.41, 0.07, 0.015, 0.05, { color: lin("#2b3440"), ao: false });
-}
-
 export const airport: ModelFn = (b, ctx) => {
   const r = ctx.rng;
   lot(b, ctx, lin("#7da35a"), S.Grass);
   const asphalt = P.asphalt;
-  // Pist (x boyunca): şerit çizgileri gölgelendiricide
-  const rz = -1.5;
-  const rx0 = -3.85;
-  const rx1 = 3.85;
-  const ry = G + 0.008;
-  b.quad([rx0, ry, rz + 0.45], [rx1, ry, rz + 0.45], [rx1, ry, rz - 0.45], [rx0, ry, rz - 0.45], lin("#3b3e42"), S.Runway, [
+  // Yerleşim uçakların yollarıyla ortaktır (REGIONAL_LAYOUT): uçak pistin yüzeyinde koşar, taksi yolundan
+  // kapılara gider. Pist x boyunca; şerit çizgileri gölgelendiricide.
+  const RL = REGIONAL_LAYOUT;
+  const rz = RL.runwayZ;
+  const [rx0, rx1] = RL.runwayEnds;
+  const rh = RL.runwayHalf;
+  const ry = RL.ground;
+  b.quad([rx0, ry, rz + rh], [rx1, ry, rz + rh], [rx1, ry, rz - rh], [rx0, ry, rz - rh], lin("#3b3e42"), S.Runway, [
     [1, 0],
     [1, 1],
     [0, 1],
     [0, 0],
   ]);
-  // Taksi yolu ve bağlantılar
-  b.flat(0, G + 0.006, -0.62, 7.0, 0.26, asphalt, S.Asphalt);
-  for (const x of [-3.3, 0, 3.3]) b.flat(x, G + 0.006, -0.9, 0.26, 0.3, asphalt, S.Asphalt);
-  // Apron
-  b.flat(-0.5, G + 0.006, 0.3, 5.2, 1.1, lin("#5a5d62"), S.Asphalt);
+  // Taksi yolu ve pist bağlantıları: düz asfalt, sarı orta çizgi (modüler havalimanının taksi yoluyla aynı).
+  const tw = 0.26;
+  const mark = lin("#f0c443");
+  const [tx0, tx1] = RL.taxiEnds;
+  b.flat((tx0 + tx1) / 2, G + 0.006, RL.taxiZ, tx1 - tx0, tw, asphalt, S.Plain);
+  b.flat((tx0 + tx1) / 2, G + 0.009, RL.taxiZ, tx1 - tx0, 0.016, mark, S.Plain);
+  const linkZ0 = rz + rh;
+  const linkZ1 = RL.taxiZ - tw / 2;
+  for (const x of RL.links) {
+    b.flat(x, G + 0.006, (linkZ0 + linkZ1) / 2, tw, linkZ1 - linkZ0, asphalt, S.Plain);
+    b.flat(x, G + 0.009, (linkZ0 + RL.taxiZ) / 2, 0.016, RL.taxiZ - linkZ0, mark, S.Plain);
+  }
+  // Apron: taksi yolundan terminalin önüne kadar beton plaka; kapılara sarı giriş çizgisi.
+  const az0 = RL.taxiZ + tw / 2;
+  const az1 = 0.85;
+  b.flat(-0.5, G + 0.006, (az0 + az1) / 2, 5.2, az1 - az0, lin("#9da2a7"), S.Paving);
+  for (const x of RL.gates) b.flat(x, G + 0.009, (RL.taxiZ + RL.gateNoseZ) / 2, 0.016, RL.gateNoseZ - RL.taxiZ, mark, S.Plain);
   // Terminal: cam gövde, kavisli çatı
   const tz = 1.35;
   b.box(-0.5, G, tz, 4.6, 0.5, 0.8, { color: lin("#a9c3d3"), style: S.Office, top: P.concrete, vBase: G });
   vault(b, -0.5, G + 0.5, tz, 4.8, 0.98, 0.2, P.white, 8);
   b.box(-0.5, G + 0.36, tz + 0.405, 1.0, 0.07, 0.012, { color: lin("#5b9cf0"), style: S.Glow, ao: false });
-  // Yolcu köprüleri
-  for (const x of [-2.2, -0.5, 1.2]) {
-    b.box(x, G + 0.16, 0.785, 0.09, 0.09, 0.33, { color: lin("#d9dde1"), top: P.white, ao: false });
-    b.box(x, G, 0.68, 0.03, 0.16, 0.03, { color: P.steelDark, ao: false });
+  // Yolcu köprüleri: iki kapıda, burnu terminale dönük duran uçağın ön kapısına (iskele yanı) uzanır.
+  // Uçaklar modelin parçası değildir; hatta çalışan uçakları uçak katmanı çizer.
+  for (const x of RL.gates) {
+    const bx = x + 0.075;
+    const z0 = RL.gateNoseZ - 0.1;
+    const z1 = tz - 0.4;
+    b.box(bx, G + 0.045, (z0 + z1) / 2, 0.08, 0.055, z1 - z0, { color: lin("#d9dde1"), top: P.white, ao: false });
+    b.box(bx, G, z0 + 0.06, 0.03, 0.045, 0.03, { color: P.steelDark, ao: false });
   }
-  airplane(b, -2.2, 0.05, G + 0.12, pickColor(r, ["#d8322e", "#2e6fae", "#3aa38f"]));
-  airplane(b, 1.2, 0.05, G + 0.12, pickColor(r, ["#e8a33a", "#8c6cc4", "#d8322e"]));
   // Kontrol kulesi
   const cx = 3.2;
   const cz = 1.3;
