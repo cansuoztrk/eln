@@ -55,6 +55,8 @@ const KIND_OF: Record<keyof MonthAccount, TransactionKind> = {
   hsrOperating: "transit",
   tractionEnergy: "transit",
   trackUpkeep: "upkeep",
+  airFares: "transit",
+  airOperating: "transit",
 };
 
 const DAILY: ReadonlySet<string> = new Set(DAILY_KEYS);

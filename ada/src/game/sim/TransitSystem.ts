@@ -1,3 +1,4 @@
+import { isAircraftId } from "../catalog/air";
 import { ALL_LINE_MODES, isRailMode, LINE_VEHICLES, type LineModeId } from "../catalog/transport";
 import { MinHeap } from "../core/heap";
 import { reachFrom, stopWalkMinutes, type ReachEntry } from "../transport/accessibility";
@@ -7,8 +8,8 @@ import {
   isStopFor,
   lineDailyCost,
   lineEnergyCost,
+  lineNightHeadway,
   normalizeHeadway,
-  normalizeNightHeadway,
   normalizeServiceHours,
   normalizeVehicles,
   planHeadwayAt,
@@ -212,7 +213,7 @@ export class TransitSystem implements TransitAccess {
   plans(): Map<number, LinePlan> {
     if (this.planCache) return this.planCache;
     const out = new Map<number, LinePlan>();
-    const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive, depotUse: new Map<string, number>() };
+    const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive, depotUse: new Map<string, number>(), standUse: new Map<number, number>() };
     for (const line of [...this.lines].sort((a, b) => a.id - b.id)) out.set(line.id, planLine(line, ctx));
     this.planCache = out;
     return out;
@@ -224,7 +225,7 @@ export class TransitSystem implements TransitAccess {
    */
   planDraft(line: TransitLine): LinePlan {
     const depotUse = new Map<string, number>();
-    const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive, depotUse };
+    const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive, depotUse, standUse: new Map<number, number>() };
     for (const l of [...this.lines].sort((a, b) => a.id - b.id)) if (l.id !== line.id) planLine(l, ctx);
     return planLine(line, ctx);
   }
@@ -252,7 +253,8 @@ export class TransitSystem implements TransitAccess {
   private stopNet(): StopNet {
     if (this.stopCache) return this.stopCache;
     const world = this.city.world;
-    const plans = [...this.plans().values()].filter((p) => p.ok);
+    // Uçuş hatları şehir içi yolculuk ağına girmez: yolcuları ve seferleri `AirSystem` hesaplar.
+    const plans = [...this.plans().values()].filter((p) => p.ok && p.line.mode !== "air");
     const stopSet = new Set<number>();
     for (const p of plans) for (const id of p.order.seq) stopSet.add(id);
     const stops = [...stopSet].sort((a, b) => a - b);
@@ -669,7 +671,15 @@ export class TransitSystem implements TransitAccess {
   // ───────────── Hat yönetimi (doğrulama Game'de) ─────────────
 
   addLine(line: Omit<TransitLine, "id">): TransitLine {
-    const l: TransitLine = { ...line, id: this.nextLineId++, stops: [...line.stops], waypoints: line.waypoints.map((w) => [...w]), vehicles: normalizeVehicles(line.vehicles, line.mode) };
+    const l: TransitLine = {
+      ...line,
+      id: this.nextLineId++,
+      stops: [...line.stops],
+      waypoints: line.waypoints.map((w) => [...w]),
+      vehicles: normalizeVehicles(line.vehicles, line.mode),
+      nightHeadway: lineNightHeadway(line.mode, line.nightHeadway),
+    };
+    airFields(l);
     this.lines.push(l);
     this.invalidate();
     return l;
@@ -689,8 +699,11 @@ export class TransitSystem implements TransitAccess {
       l.firstHour = h.firstHour;
       l.lastHour = h.lastHour;
     }
-    if (patch.nightHeadway !== undefined) l.nightHeadway = normalizeNightHeadway(patch.nightHeadway);
+    if (patch.nightHeadway !== undefined) l.nightHeadway = lineNightHeadway(l.mode, patch.nightHeadway);
     if (patch.vehicles !== undefined) l.vehicles = normalizeVehicles(patch.vehicles, l.mode);
+    if ("aircraft" in patch) l.aircraft = patch.aircraft;
+    if ("virtual" in patch) l.virtual = patch.virtual;
+    airFields(l);
     fitWaypoints(l);
     this.invalidate();
     return l;
@@ -738,7 +751,7 @@ export class TransitSystem implements TransitAccess {
     };
   }
 
-  /** `version`: kaydın sürümü; raylı hat türleri sürüm 4'ten önce yoktur (eski kayıtta bozuk veri sayılır). */
+  /** `version`: kaydın sürümü; raylı hat türleri ve uçuş hatları sürüm 4'ten önce yoktur (eski kayıtta bozuk veri sayılır). */
   loadState(raw: Partial<TransitSaveState> | undefined, version = Infinity): void {
     this.lines = [];
     this.crowding.clear();
@@ -830,6 +843,18 @@ function removeStop(l: TransitLine, id: number): boolean {
   return true;
 }
 
+/** Uçuş alanları yalnızca uçuş hatlarında durur (uçak türü geçerli olmalı; varış kimliği metin). */
+function airFields(l: TransitLine): void {
+  if (l.mode !== "air") {
+    delete l.aircraft;
+    delete l.virtual;
+    return;
+  }
+  if (!isAircraftId(l.aircraft)) delete l.aircraft;
+  if (typeof l.virtual !== "string" || !l.virtual) delete l.virtual;
+  else l.virtual = l.virtual.slice(0, 40);
+}
+
 /** Ara nokta dizisini ileri bacak sayısına uydurur. */
 export function fitWaypoints(l: TransitLine): void {
   const n = forwardLegCount(l);
@@ -844,7 +869,9 @@ function readLine(v: unknown, version: number): TransitLine | null {
   if (!Number.isInteger(o.id) || (o.id as number) <= 0) return null;
   if (typeof o.mode !== "string" || !(ALL_LINE_MODES as readonly string[]).includes(o.mode)) return null;
   // Sürüm 4 öncesinde yalnızca otobüs ve feribot hattı vardı.
-  if (version < 4 && isRailMode(o.mode)) return null;
+  if (version < 4 && (isRailMode(o.mode) || o.mode === "air")) return null;
+  // Uçuş hattının uçak türü geçerli olmalı (uçakların değeri ve satışı ona bağlı).
+  if (o.mode === "air" && !isAircraftId(o.aircraft)) return null;
   const ints = (a: unknown) => (Array.isArray(a) ? a.filter((x) => Number.isInteger(x) && x >= 0) : []);
   const stops = ints(o.stops).slice(0, TRANSIT.maxStops);
   const line: TransitLine = {
@@ -858,10 +885,15 @@ function readLine(v: unknown, version: number): TransitLine | null {
     color: Number.isInteger(o.color) ? Math.abs(o.color as number) % 64 : 0,
     // Sürüm 3 ve öncesi kayıtlarda sefer saatleri yok: Aşama 3 düzeni (06.00–23.00, gece yok).
     ...(o.firstHour === undefined && o.lastHour === undefined ? { firstHour: DEFAULT_SCHEDULE.firstHour, lastHour: DEFAULT_SCHEDULE.lastHour } : normalizeServiceHours(o.firstHour, o.lastHour)),
-    nightHeadway: normalizeNightHeadway(o.nightHeadway),
+    nightHeadway: lineNightHeadway(o.mode, o.nightHeadway),
     // Sürüm 4 öncesinde araç alanı yok (otobüs ve feribot araç satın almaz).
     vehicles: normalizeVehicles(o.vehicles, o.mode),
   };
+  if (o.mode === "air") {
+    line.aircraft = o.aircraft;
+    if (typeof o.virtual === "string") line.virtual = o.virtual;
+  }
+  airFields(line);
   fitWaypoints(line);
   return line;
 }

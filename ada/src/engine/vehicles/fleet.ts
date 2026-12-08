@@ -492,8 +492,8 @@ export class Fleet {
     for (const plan of plans.values()) {
       if (!plan.ok || plan.vehicles <= 0 || !plan.legs.length) continue;
       const mode = plan.line.mode;
-      // Raylı hatların araçları ray geometrisi üzerinde ayrı çizilir (otobüs/feribot filosu değil).
-      if (isRailMode(mode)) continue;
+      // Raylı hatların araçları ray geometrisi, uçaklar hava tarafı üzerinde ayrı çizilir (otobüs/feribot filosu değil).
+      if (isRailMode(mode) || mode === "air") continue;
       const dwell = LINE_VEHICLES[mode].dwellMinutes / G;
       const legs: LineLeg[] = [];
       let ok = true;

@@ -1,5 +1,6 @@
 import { ALL_LINE_MODES, isRailMode } from "../src/game/catalog/transport";
 import type { Game } from "../src/game/game";
+import type { AssignmentSummary } from "../src/game/sim/TrafficSystem";
 import { exportSave, serializeGame, type SaveGame } from "../src/game/save/serialize";
 import { TRANSIT } from "../src/game/sim/balance";
 import { packHousehold } from "../src/game/sim/serialize";
@@ -56,7 +57,7 @@ const hashText = (s: string): string => new Fnv().text(s).hex();
  */
 function phase3View(transit: TransitSaveState): TransitSaveState {
   const fares: Record<string, number> = { ...transit.fares };
-  for (const m of ALL_LINE_MODES) if (isRailMode(m) && fares[m] === TRANSIT.defaultFare[m]) delete fares[m];
+  for (const m of ALL_LINE_MODES) if ((isRailMode(m) || m === "air") && fares[m] === TRANSIT.defaultFare[m]) delete fares[m];
   const out: TransitSaveState = {
     ...transit,
     fares: fares as TransitSaveState["fares"],
@@ -95,7 +96,15 @@ function phase3Save(save: SaveGame): void {
     save.sim.account = phase3Account(save.sim.account);
     save.sim.reports = save.sim.reports.map((r) => ({ ...r, account: phase3Account(r.account) }));
     if (save.sim.transit) save.sim.transit = phase3View(save.sim.transit);
+    // Uçuş kayıtları (Aşama 4.6) uçuş hattı yokken boştur.
+    if (save.sim.air && !save.sim.air.flights.length) delete save.sim.air;
   }
+}
+
+/** Trafik özeti: Aşama 4.6'nın "Havalimanı" yolculuk amacı sıfırken görünmez (Aşama 3'ün altı amacı). */
+function phase3Summary(summary: AssignmentSummary): AssignmentSummary {
+  const p = summary.byPurpose;
+  return p.length > 6 && p.slice(6).every((v) => v === 0) ? { ...summary, byPurpose: p.slice(0, 6) } : summary;
 }
 
 export function fingerprint(g: Game): Fingerprint {
@@ -124,7 +133,7 @@ export function fingerprint(g: Game): Fingerprint {
     households: hashText(JSON.stringify(households.map(packHousehold))),
     employment: JSON.stringify(sim.employment.totals()),
     traffic: traffic.hex(),
-    trafficSummary: JSON.stringify(a.summary),
+    trafficSummary: JSON.stringify(phase3Summary(a.summary)),
     transit: hashText(JSON.stringify(phase3View(sim.transit.saveState()))),
     save: hashText(exportSave(save)),
   };

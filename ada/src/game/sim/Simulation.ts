@@ -4,6 +4,7 @@ import type { Economy } from "../economy/economy";
 import { trackTileUpkeep } from "../rules/rail";
 import { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building, World } from "../world/world";
+import { AirSystem } from "./AirSystem";
 import { ECONOMY, TIME } from "./balance";
 import { dateParts, dayIndex, minutesToMonthEnd, monthIndex } from "./calendar";
 import { CitizenSystem, seniorsOf } from "./CitizenSystem";
@@ -46,6 +47,8 @@ export class Simulation {
   readonly services: ServiceCoverageSystem;
   /** Otobüs ve feribot hatları. */
   readonly transit: TransitSystem;
+  /** Uçuşlar: tarife, pist kuyruğu, seferlerin yolcuları ve gün sonu hesabı. */
+  readonly air: AirSystem;
   /** Yolculuklar, trafik ataması, tıkanıklık. */
   readonly traffic: TrafficSystem;
   readonly citizens: CitizenSystem;
@@ -82,6 +85,8 @@ export class Simulation {
     this.transit = new TransitSystem(this.city, this.transport);
     this.employment.transit = this.transit;
     this.traffic = new TrafficSystem(this.city, this.transport, this.transit, this.services);
+    this.air = new AirSystem(this.city, this.transport, this.transit);
+    this.traffic.air = this.air;
     this.happiness = new HappinessSystem(this.city);
     this.finance = new EconomySystem(this.city);
     this.finance.transitDaily = () => this.transit.daily();
@@ -239,6 +244,8 @@ export class Simulation {
     const end = this.traffic.endOfDay(dayStart);
     T?.start("gün sonu: hat ve sefer hesabı");
     this.finance.accrueDaily(this.transit.settleDay(end.assignment.plans, end.assignment.loads));
+    // Uçuşlar: hatların son gün kaydı (`transit.settleDay` kayıtları sıfırladıktan sonra yazılır).
+    this.finance.accrueDaily(this.air.settleDay(end.assignment.air));
     T?.stop();
     this.employment.markChanged();
     if (end.routingChanged) {

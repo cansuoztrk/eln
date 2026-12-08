@@ -187,5 +187,7 @@ export const AIRPORT = {
   virtualTaxiMinutes: 12,
   /** İki havalimanı arasındaki en kısa uçuş (km): daha yakın havalimanları arasında hat kurulamaz. */
   minRouteKm: 3,
+  /** Hazır bölgesel havalimanında park yeriyle pist arasındaki taksi (dk; yerleşik kısa taksi yolu). */
+  regionalTaxiMinutes: 3,
 } as const;
 

@@ -4,6 +4,7 @@ import { SimRng } from "./rng";
 import type { Simulation } from "./Simulation";
 import { emptyAccount, type DaySample, type EducationLevel, type Household, type HouseholdKind, type MonthAccount, type MonthReport } from "./state";
 import { isSpeed, type Speed } from "./TimeSystem";
+import type { AirSaveState } from "./AirSystem";
 import type { TrafficSaveState } from "./TrafficSystem";
 import type { TransitSaveState } from "./TransitSystem";
 
@@ -34,6 +35,8 @@ export interface SimSaveState {
   transit?: TransitSaveState;
   /** Sürüm 3: yumuşatılmış tıkanıklık çarpanları ve günlük trafik geçmişi. */
   traffic?: TrafficSaveState;
+  /** Aşama 4: son tamamlanan günün uçuşları (eski kayıtlarda yok). */
+  air?: AirSaveState;
 }
 
 const HEADER = 12;
@@ -107,6 +110,7 @@ export function simToState(sim: Simulation): SimSaveState {
     pendingArrival: c.pendingArrival ? { ...c.pendingArrival } : null,
     transit: sim.transit.saveState(),
     traffic: sim.traffic.saveState(),
+    air: sim.air.saveState(),
   };
 }
 
@@ -220,5 +224,7 @@ export function simFromState(sim: Simulation, raw: unknown, version = Infinity):
   // Sürüm 3 (yoksa hatsız, tıkanıklıksız başlar).
   sim.transit.loadState(isObj(raw.transit) ? (raw.transit as Partial<TransitSaveState>) : undefined, version);
   sim.traffic.loadState(isObj(raw.traffic) ? (raw.traffic as Partial<TrafficSaveState>) : undefined);
+  // Sürüm 4 (uçuş hatları): yoksa uçuş geçmişi boş başlar; satırlar hatlardan sonra denetlenir.
+  sim.air.loadState(isObj(raw.air) ? (raw.air as Partial<AirSaveState>) : undefined);
   sim.afterLoad();
 }

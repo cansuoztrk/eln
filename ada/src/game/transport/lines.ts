@@ -1,8 +1,10 @@
+import { AIRCRAFT, isAircraftId, type AircraftId } from "../catalog/air";
 import { getBuildingDef } from "../catalog/buildings";
 import { RAIL_VEHICLES } from "../catalog/rail";
 import { isRailMode, LINE_VEHICLES, MODES, type LineModeId } from "../catalog/transport";
 import { BALANCE } from "../economy/balance";
-import { TRANSIT } from "../sim/balance";
+import { AIR, TRANSIT } from "../sim/balance";
+import { airDailyCost, planAirLine, type AirPlanInfo } from "./airLines";
 import type { World } from "../world/world";
 import type { SpeedProfile } from "./RailNetwork";
 import { planRailLine, type RailPlanInfo } from "./railLines";
@@ -43,10 +45,18 @@ export interface TransitLine {
    */
   nightHeadway: number;
   /**
-   * Raylı hat: satın alınmış araç sayısı (depoda yer bulduğu kadarı çalışır). Otobüs ve feribotta 0:
-   * araç sayısı sefer aralığından hesaplanır.
+   * Raylı hat: satın alınmış araç sayısı (depoda yer bulduğu kadarı çalışır). Uçuş hattında satın
+   * alınmış uçak (ana üsteki apronda yer bulduğu kadarı uçar). Otobüs ve feribotta 0: araç sayısı sefer
+   * aralığından hesaplanır.
    */
   vehicles: number;
+  /** Uçuş hattı: uçak türü (yalnızca uçuş hatlarında). */
+  aircraft?: AircraftId;
+  /**
+   * Uçuş hattı: harita dışındaki varışın kimliği (`VIRTUAL_DESTINATIONS`); bu durumda `stops` tek
+   * havalimanıdır. Yoksa hat `stops`'taki iki havalimanı arasında çalışır.
+   */
+  virtual?: string;
 }
 
 /** Hattın sefer düzeni (gündüz saatleri, aralıklar). */
@@ -64,6 +74,8 @@ export interface ScheduledPlan {
   /** Bir turun uzunluğu (m; elektrik gideri için). */
   meters?: number;
   line: LineSchedule & { mode: LineModeId };
+  /** Uçuş hattı bilgileri (gider hesabı: uçak türü, uzaklık). */
+  air?: AirPlanInfo | null;
 }
 
 /** Varsayılan sefer düzeni: 06.00–23.00, gece seferi yok (Aşama 3 kurallarıyla aynı). */
@@ -135,14 +147,21 @@ export function lineEnergyCost(plan: ScheduledPlan): number {
   return planRunsPerDay(plan) * (plan.meters / 1000) * RAIL_VEHICLES[plan.line.mode].energyPerKm;
 }
 
+/** Hattın bir aracının alış fiyatı (₺): raylı araç ya da hattın uçak türü; otobüs ve feribotta 0. */
+export function vehiclePrice(mode: LineModeId, aircraft?: AircraftId): number {
+  if (isRailMode(mode)) return RAIL_VEHICLES[mode].price;
+  if (mode === "air") return isAircraftId(aircraft) ? AIRCRAFT[aircraft].price : 0;
+  return 0;
+}
+
 /**
- * Raylı hattın araç sayısı `from`'dan `to`'ya değişince ödenen (+) ya da geri alınan (−) tutar (₺):
- * alınan araç başına alış fiyatı, satılan araç başına alış fiyatının `BALANCE.vehicleRefund` payı.
- * Otobüs ve feribotta araç satın alınmaz (0).
+ * Raylı ya da uçuş hattının araç sayısı `from`'dan `to`'ya değişince ödenen (+) ya da geri alınan (−)
+ * tutar (₺): alınan araç başına alış fiyatı, satılan araç başına alış fiyatının `BALANCE.vehicleRefund`
+ * payı. Otobüs ve feribotta araç satın alınmaz (0). Uçuş hattında fiyat uçak türünden gelir.
  */
-export function fleetChangeCost(mode: LineModeId, from: number, to: number): number {
-  if (!isRailMode(mode)) return 0;
-  const price = RAIL_VEHICLES[mode].price;
+export function fleetChangeCost(mode: LineModeId, from: number, to: number, aircraft?: AircraftId): number {
+  const price = vehiclePrice(mode, aircraft);
+  if (price <= 0) return 0;
   const d = to - from;
   return d >= 0 ? d * price : -Math.round(-d * price * BALANCE.vehicleRefund);
 }
@@ -159,6 +178,7 @@ export function vehiclesAt(plan: ScheduledPlan, hour: number): number {
  * saatlik bir sefer günü içindir; gündüz ve gece araçları çalıştıkları saat kadar öder.
  */
 export function lineDailyCost(plan: ScheduledPlan): number {
+  if (plan.line.mode === "air") return airDailyCost(plan);
   const daily = LINE_VEHICLES[plan.line.mode].dailyCost;
   const h = serviceHours(plan.line);
   const day = plan.vehicles * daily * (h.day / TRANSIT.referenceServiceHours);
@@ -275,6 +295,8 @@ export interface LinePlan {
   warnings: string[];
   /** Raylı hat bilgileri (diğerlerinde null). */
   rail: RailPlanInfo | null;
+  /** Uçuş hattı bilgileri (diğerlerinde null). */
+  air: AirPlanInfo | null;
 }
 
 /** Durağın adı (iletiler için): hattaki sırası ve yapı adı. */
@@ -313,6 +335,8 @@ export interface PlanContext {
    * çözülür; verilmezse boş havuzla başlanır.
    */
   depotUse?: Map<string, number>;
+  /** Uçuş hatları: havalimanı (kompleks kimliği) başına önceki hatların kullandığı park yeri. */
+  standUse?: Map<number, number>;
 }
 
 /**
@@ -325,8 +349,13 @@ export function planLine(line: TransitLine, ctx: PlanContext): LinePlan {
   const { world, net } = ctx;
   const vehicle = LINE_VEHICLES[line.mode];
   const order = serviceOrder(line);
-  const problems = stopListProblems(line);
-  const plan: LinePlan = { line, ok: false, problems, order, legs: [], cycle: 0, vehicles: 0, meters: 0, headway: line.headway, needed: 0, minHeadway: 0, warnings: [], rail: null };
+  const air = line.mode === "air";
+  const problems = air ? [] : stopListProblems(line);
+  const plan: LinePlan = { line, ok: false, problems, order, legs: [], cycle: 0, vehicles: 0, meters: 0, headway: line.headway, needed: 0, minHeadway: 0, warnings: [], rail: null, air: null };
+  if (air) {
+    planAirLine(line, ctx, plan, ctx.standUse ?? new Map());
+    return plan;
+  }
   if (isRailMode(line.mode)) {
     if (!problems.length) planRailLine(line, ctx, plan, ctx.depotUse ?? new Map());
     if (!plan.ok) plan.legs = [];
@@ -414,8 +443,9 @@ export function planLine(line: TransitLine, ctx: PlanContext): LinePlan {
   return plan;
 }
 
-/** Bu hat biçiminde seçilebilen sefer aralıkları (dk): hızlı trende seyrek seferler de var. */
+/** Bu hat biçiminde seçilebilen sefer aralıkları (dk): hızlı trende seyrek seferler de var; uçuşlar saatlerle. */
 export function headwayChoices(mode: LineModeId): readonly number[] {
+  if (mode === "air") return AIR.headways;
   return mode === "highSpeedRail" ? [...TRANSIT.headways, ...TRANSIT.longHeadways] : TRANSIT.headways;
 }
 
@@ -431,8 +461,19 @@ export function normalizeHeadway(v: number, mode: LineModeId): number {
 /** Raylı hat için satın alınabilecek en fazla araç. */
 export const MAX_LINE_VEHICLES = 40;
 
+/** Hat biçiminde satın alınabilecek en fazla araç (uçuş hattında uçak). */
+export function maxLineVehicles(mode: LineModeId): number {
+  return mode === "air" ? AIR.maxAircraft : isRailMode(mode) ? MAX_LINE_VEHICLES : 0;
+}
+
 /** Araç sayısını geçerli aralığa getirir (otobüs/feribotta her zaman 0). */
 export function normalizeVehicles(v: unknown, mode: LineModeId): number {
-  if (!isRailMode(mode)) return 0;
-  return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(MAX_LINE_VEHICLES, Math.round(v))) : 0;
+  const max = maxLineVehicles(mode);
+  if (max <= 0) return 0;
+  return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(max, Math.round(v))) : 0;
+}
+
+/** Gece seferi aralığı: uçuş hatlarında gece seferi yoktur (uçuş saatleri ilk ve son saatle seçilir). */
+export function lineNightHeadway(mode: LineModeId, v: unknown): number {
+  return mode === "air" ? 0 : normalizeNightHeadway(v);
 }

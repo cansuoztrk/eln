@@ -341,7 +341,7 @@ export const PROFILES: Record<"commuteOut" | "commuteBack" | "schoolOut" | "scho
 };
 
 /** Hat biçimleri (`catalog/transport.ts` → `LineModeId` ile aynı; denge dosyası kataloğu içe aktarmaz). */
-type LineModeKey = "bus" | "ferry" | "tram" | "metro" | "rail" | "highSpeedRail";
+type LineModeKey = "bus" | "ferry" | "tram" | "metro" | "rail" | "highSpeedRail" | "air";
 
 /** Toplu taşıma hatları (otobüs, feribot, raylı sistemler). */
 export const TRANSIT = {
@@ -349,7 +349,7 @@ export const TRANSIT = {
   headways: [5, 10, 15, 20, 30, 45, 60] as readonly number[],
   /** Seyrek seferli hatlar (hızlı tren) için ek aralıklar (dk). */
   longHeadways: [90, 120] as readonly number[],
-  defaultHeadway: { bus: 10, ferry: 20, tram: 10, metro: 5, rail: 15, highSpeedRail: 60 } as Record<LineModeKey, number>,
+  defaultHeadway: { bus: 10, ferry: 20, tram: 10, metro: 5, rail: 15, highSpeedRail: 60, air: 180 } as Record<LineModeKey, number>,
   /** Varsayılan sefer saatleri: ilk sefer ve gündüz seferlerinin bittiği saat (hat başına değişir). */
   serviceStartHour: 6,
   serviceEndHour: 23,
@@ -359,9 +359,12 @@ export const TRANSIT = {
   nightHeadways: [15, 20, 30, 45, 60] as readonly number[],
   /** Gece seferi açılınca önerilen aralık (dk). */
   defaultNightHeadway: 30,
-  /** Bilet ücreti (₺): varsayılan, en fazla ve adım. */
-  defaultFare: { bus: 1, ferry: 2, tram: 1, metro: 1.5, rail: 2, highSpeedRail: 6 } as Record<LineModeKey, number>,
-  maxFare: { bus: 5, ferry: 8, tram: 5, metro: 6, rail: 10, highSpeedRail: 30 } as Record<LineModeKey, number>,
+  /**
+   * Bilet ücreti (₺): varsayılan, en fazla ve adım. Uçuşta ücret 100 km başınadır; bilet =
+   * ücret × en az 1, uçuş uzaklığı ÷ 100 km (`airTicket`).
+   */
+  defaultFare: { bus: 1, ferry: 2, tram: 1, metro: 1.5, rail: 2, highSpeedRail: 6, air: 5 } as Record<LineModeKey, number>,
+  maxFare: { bus: 5, ferry: 8, tram: 5, metro: 6, rail: 10, highSpeedRail: 30, air: 15 } as Record<LineModeKey, number>,
   fareStep: 0.25,
   /** Yeni raylı hatta önerilen araç (oyuncu hat aracında değiştirir; satın alınır). */
   defaultRailVehicles: 2,
@@ -377,4 +380,53 @@ export const TRANSIT = {
   transferWalkMinutes: 6,
   /** Feribotun geçebildiği en sığ su (kare ortalama yüksekliği); kıyı yapılarının ön cephe kuralıyla aynı. */
   navigableDepth: -0.06,
+} as const;
+
+/**
+ * Uçuş hatları ve uçuş talebi (Aşama 4.6). Talep yalnızca nüfus modelinden gelir: konut sakinleri,
+ * otel misafirleri ve ofis/ticaret çalışanları günde belli bir olasılıkla uçar; havalimanına kara
+ * yolculuğu süresi, bilet ve sefer sıklığı talebi azaltır ya da artırır; koltuk ve terminal
+ * kapasitesi aşılmaz.
+ */
+export const AIR = {
+  /** Seçilebilen sefer aralıkları (dk) ve yeni hatta önerilen uçak sayısı. */
+  headways: [30, 45, 60, 90, 120, 180, 240, 360, 480] as readonly number[],
+  defaultAircraft: 1,
+  /** Bir hatta en fazla uçak. */
+  maxAircraft: 20,
+  /** Tarife adımı (dk): kalkışlar ve dönüş kalkışları bu adıma yuvarlanır. */
+  scheduleStep: 5,
+  /** Pist başına hizalanma (dk). */
+  lineUpMinutes: 1,
+  /**
+   * Kısa uçuşta tırmanış ve alçalma tam yapılmaz: ek süre = katalogdaki süre × uzaklık ÷ bu uzaklık
+   * (en az `minClimbShare` payı, en çok tamamı).
+   */
+  fullClimbKm: 400,
+  minClimbShare: 0.25,
+  /** Günlük uçma olasılığı (tek yön kalkış): konut sakini, otel misafiri, ofis ve ticaret çalışanı. */
+  tripsPerResident: 0.01,
+  tripsPerGuest: 0.25,
+  tripsPerJob: 0.01,
+  /** Ofis/ticaret çalışanlarının iş yolculuğunda havalimanına otomobille gitme payı. */
+  businessOwnShare: 0.5,
+  /** Havalimanına erişim: talep × e^(−β × kara süresi); daha uzaktaki havalimanı kullanılmaz (dk). */
+  accessBeta: 0.03,
+  accessMaxMinutes: 90,
+  /** Haritadaki bir havalimanının varış olarak ağırlığı: çevresindeki bu kadar kişi başına 1. */
+  peoplePerWeight: 10_000,
+  /** Bilet esnekliği: talep × (varsayılan ücret ÷ ücret)^e, en çok bu kat. */
+  fareElasticity: 1,
+  maxFareBoost: 2,
+  /** Sefer sıklığı: talep × (1 − e^(−günlük sefer ÷ ölçek)). */
+  frequencyScale: 1.5,
+  /** Haritadaki iki havalimanı arasında kara yolculuğuyla yarış (logit ölçeği, dk). */
+  groundTau: 15,
+  /** Yolcunun havalimanında geçirdiği süre (dk; bilet, güvenlik, biniş) — kara yolculuğu ile karşılaştırma için. */
+  processMinutes: 45,
+  /**
+   * Yolcuların kalkış saati tercihi (saat başına göreli ağırlık): bir hattın yolcuları seferlere
+   * kalkış saatlerinin bu ağırlıklarıyla dağılır.
+   */
+  departureProfile: [0.1, 0.05, 0.05, 0.05, 0.1, 0.3, 0.9, 1.3, 1.3, 1.1, 1, 1, 1, 1, 1, 1, 1.1, 1.3, 1.4, 1.3, 1.1, 0.8, 0.5, 0.2] as readonly number[],
 } as const;

@@ -14,6 +14,7 @@ export const MODE_ICON: Readonly<Record<LineModeId, IconName>> = {
   metro: "metro",
   rail: "train",
   highSpeedRail: "hsr",
+  air: "plane",
 };
 
 export interface StopWords {
@@ -34,6 +35,7 @@ export const STOP_WORDS: Readonly<Record<LineModeId, StopWords>> = {
   metro: { kind: "metro istasyonu ya da aktarma istasyonu", dat: "metro istasyonuna ya da aktarma istasyonuna", acc: "metro istasyonunu ya da aktarma istasyonunu", count: "istasyon" },
   rail: { kind: "tren istasyonu ya da şehirlerarası istasyon", dat: "tren istasyonuna ya da şehirlerarası istasyona", acc: "tren istasyonunu ya da şehirlerarası istasyonu", count: "istasyon" },
   highSpeedRail: { kind: "hızlı tren garı ya da şehirlerarası istasyon", dat: "hızlı tren garına ya da şehirlerarası istasyona", acc: "hızlı tren garını ya da şehirlerarası istasyonu", count: "istasyon" },
+  air: { kind: "bölgesel havalimanı ya da yolcu terminali", dat: "bölgesel havalimanına ya da yolcu terminaline", acc: "bölgesel havalimanını ya da yolcu terminalini", count: "havalimanı" },
 };
 
 /** Hat aracında durak seçilmeden önce gösterilen kısa açıklama. */
@@ -44,6 +46,7 @@ export const MODE_TIPS: Readonly<Record<LineModeId, string>> = {
   metro: "Metro tünellerdeki en hızlı yolu izler; istasyonların altından geçen tüneller birbirine bağlı olmalı. Hattın tünellerine bağlı bir metro deposu gerekir; trenler satın alınır.",
   rail: "Banliyö treni banliyö ve hızlı tren raylarındaki en hızlı yolu izler. Hattın raylarına bağlı bir tren deposu gerekir; trenler satın alınır.",
   highSpeedRail: "Hızlı tren hızlı tren ve banliyö raylarını kullanır; her rayda o rayın hız sınırına uyar. Uzun peron ve hattın raylarına bağlı bir tren deposu gerekir.",
+  air: "Uçuş hattı iki havalimanı arasında ya da bir havalimanından harita dışındaki bir şehre çalışır. Uçaklar satın alınır ve ana üssün apron park yerlerinde durur; pist uçağa yetecek uzunlukta olmalı.",
 };
 
 /** Hat türünün başlığı: "Tramvay hattı". */

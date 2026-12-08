@@ -7,7 +7,9 @@ import type { RoadGraph } from "../transport/RoadGraph";
 import { describeRoute, legsToRoot, reachToRoot, startTime, type CostModel, type Tree } from "../transport/routing";
 import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
-import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSPORT, TRIPS } from "./balance";
+import { airDemand, type AirOrigin } from "./airDemand";
+import type { AirLoad, AirSystem } from "./AirSystem";
+import { AIR, MODE_CHOICE, PROFILES, TRAFFIC, TRANSPORT, TRIPS } from "./balance";
 import type { CityState } from "./CityState";
 import { tripRoles } from "./profile";
 import type { ServiceCoverageSystem } from "./ServiceCoverageSystem";
@@ -30,7 +32,7 @@ export function categoryShares(cat: number, hour: number): [number, number] {
 }
 
 /** Kişi yolculuğu amaçları. */
-export const PURPOSES = ["commute", "school", "health", "shopping", "leisure", "tourism"] as const;
+export const PURPOSES = ["commute", "school", "health", "shopping", "leisure", "tourism", "air"] as const;
 export const PURPOSE_NAMES: Record<(typeof PURPOSES)[number], string> = {
   commute: "İşe gidiş",
   school: "Okul",
@@ -38,6 +40,7 @@ export const PURPOSE_NAMES: Record<(typeof PURPOSES)[number], string> = {
   shopping: "Alışveriş",
   leisure: "Eğlence ve gezi",
   tourism: "Turist gezisi",
+  air: "Havalimanı",
 };
 const P_COMMUTE = 0;
 const P_SCHOOL = 1;
@@ -45,10 +48,19 @@ const P_HEALTH = 2;
 const P_SHOPPING = 3;
 const P_LEISURE = 4;
 const P_TOURISM = 5;
+const P_AIR = 6;
 /** Amacın yol kategorisi ve toplu taşıma profil grubu (gidiş; dönüş +1). */
-const PURPOSE_CAT = [0, 1, 2, 2, 2, 2];
-const PURPOSE_GROUP = [0, 2, 4, 4, 4, 4];
-const PURPOSE_OCCUPANCY = [MODE_CHOICE.occupancy.commute, MODE_CHOICE.occupancy.school, MODE_CHOICE.occupancy.other, MODE_CHOICE.occupancy.other, MODE_CHOICE.occupancy.other, MODE_CHOICE.occupancy.other];
+const PURPOSE_CAT = [0, 1, 2, 2, 2, 2, 2];
+const PURPOSE_GROUP = [0, 2, 4, 4, 4, 4, 4];
+const PURPOSE_OCCUPANCY = [
+  MODE_CHOICE.occupancy.commute,
+  MODE_CHOICE.occupancy.school,
+  MODE_CHOICE.occupancy.other,
+  MODE_CHOICE.occupancy.other,
+  MODE_CHOICE.occupancy.other,
+  MODE_CHOICE.occupancy.other,
+  MODE_CHOICE.occupancy.other,
+];
 
 export type ModeKey = "walk" | "car" | "taxi" | "transit";
 export const MODE_KEYS: readonly ModeKey[] = ["walk", "car", "taxi", "transit"];
@@ -158,9 +170,11 @@ export interface Assignment {
    * yoksa null ve saatlik akım `bus`/`busMeters`'tan gelir.
    */
   busGroups: BusGroup[] | null;
-  /** Geçerli hatların günlük yolcu yükleri ve hatlar (aynı sırayla). */
+  /** Geçerli hatların günlük yolcu yükleri ve hatlar (aynı sırayla; uçuş hatları hariç). */
   loads: LineLoad[];
   plans: readonly LinePlan[];
+  /** Uçuşlar: seferlerin yolcuları (uçuş hattı yoksa null). */
+  air: AirLoad | null;
   summary: AssignmentSummary;
   /** Görsel araçlar için akımlar: kaynak yapı, kök yapı, kategori, günlük araç. */
   streamOrigin: Int32Array;
@@ -309,6 +323,8 @@ interface VisitKind {
 export class TrafficSystem {
   /** İsteğe bağlı süre ölçümü (yalnızca ölçüm koşuları; sonucu etkilemez). */
   timings: Timings | null = null;
+  /** Uçuşlar (talep buradan hesaplanır, seferlere `AirSystem` dağıtır); `Simulation` bağlar. */
+  air: AirSystem | null = null;
   /** Dial ağırlıkları önbelleği (ağaç → ağırlıklar) ve geçerli olduğu ağaç dönemi. */
   private readonly dialCache = new Map<Tree, DialWeights>();
   private dialBytes = 0;
@@ -865,6 +881,47 @@ export class TrafficSystem {
       reach.homes.forEach((id, i) => addVehicles(b.id, id, (trips * w[i]) / sum, 4));
     }
 
+    // ── 7. Havalimanına yolculuk: uçuş talebi nüfustan (konut sakini, otel misafiri, ofis ve ticaret
+    // çalışanı; bkz. airDemand). Yalnızca seferlerin taşıyabildiği yolcular (koltuk ve terminal
+    // kapasitesi) havalimanına gider ve döner; harita dışına ışınlanma yok, kara yolculuğu atanır.
+    let airLoad: AirLoad | null = null;
+    const airMarkets = this.air ? this.air.markets() : null;
+    if (this.air && airMarkets && airMarkets.lines.length) {
+      const origins: AirOrigin[] = [];
+      const from: Building[] = [];
+      for (const homeId of homeIds) {
+        const home = world.buildings.get(homeId);
+        const info = homeInfo.get(homeId)!;
+        if (!home || info.people <= 0) continue;
+        origins.push({ id: homeId, people: info.people, gen: info.people * AIR.tripsPerResident, own: info.ownShare });
+        from.push(home);
+      }
+      for (const b of lodgings) {
+        const guests = city.profileOf(b).visitors;
+        if (guests <= 0) continue;
+        origins.push({ id: b.id, people: guests, gen: guests * AIR.tripsPerGuest, own: 0 });
+        from.push(b);
+      }
+      for (const b of freightSources) {
+        const jt = city.profileOf(b).jobType;
+        if (jt !== "office" && jt !== "commerce") continue;
+        const e = city.sims.get(b.id)!.employees;
+        origins.push({ id: b.id, people: e, gen: e * AIR.tripsPerJob, own: AIR.businessOwnShare });
+        from.push(b);
+      }
+      const terminals = airMarkets.terminals;
+      const terminalSet = new Set(terminals);
+      const isTerminal = (id: number) => terminalSet.has(id);
+      const lists = this.roadReach(from, terminals, AIR.accessMaxMinutes, terminals.length);
+      const access = from.map((b) => candidates(b, lists.get(b.id), AIR.accessMaxMinutes, terminals.length, isTerminal));
+      const demand = airDemand(origins, access, airMarkets.lines, airMarkets.terminalComplex, this.transit.fares.air);
+      airLoad = this.air.allocate(demand.lineDemand);
+      for (const t of demand.trips) {
+        const r = airLoad.ratio.get(t.line) ?? 0;
+        addPersons(t.terminal, t.origin, t.persons * r, t.own * r, P_AIR);
+      }
+    }
+
     // ── Yükleme.
     T?.stop();
     T?.start("biçim seçimi ve yol ataması");
@@ -1032,6 +1089,7 @@ export class TrafficSystem {
       busGroups: custom ? [...groups.values()] : null,
       loads: loads.length === plans.length ? loads : plans.map((p) => emptyLoad(p.order.seq.length)),
       plans,
+      air: airLoad,
       summary,
       streamOrigin: Int32Array.from(sOrigin),
       streamRoot: Int32Array.from(sRoot),

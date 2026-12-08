@@ -276,20 +276,25 @@ export const MODES: Readonly<Record<ModeId, ModeDef>> = {
   metro: { id: "metro", name: "Metro", code: "M", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["metro_station", "metro_transfer"], color: "#c25bd6" },
   rail: { id: "rail", name: "Banliyö treni", code: "B", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["train_station", "intercity_station"], color: "#8d7ae0" },
   highSpeedRail: { id: "highSpeedRail", name: "Hızlı tren", code: "YHT", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["intercity_station", "hsr_station"], color: "#6a6fe0" },
-  air: { id: "air", name: "Hava yolu", code: "", kind: "line", infra: "air", available: false, emergency: false, stopBuildings: ["airport"], color: "#9ab8f0" },
+  air: { id: "air", name: "Hava yolu", code: "U", kind: "line", infra: "air", available: false, emergency: false, stopBuildings: ["airport", "air_terminal"], color: "#9ab8f0" },
   seaBus: { id: "seaBus", name: "Deniz otobüsü", code: "D", kind: "line", infra: "sea", available: false, emergency: false, stopBuildings: ["ferry_terminal"], color: "#3fa7b8" },
 };
 
-/** Tarifeli hat biçimleri (otobüs, feribot ve raylı sistemler). */
-export type LineModeId = "bus" | "ferry" | RailModeId;
+/** Tarifeli hat biçimleri (otobüs, feribot, raylı sistemler ve uçuş hatları). */
+export type LineModeId = "bus" | "ferry" | RailModeId | "air";
 /** Bütün hat biçimleri (kayıt ve ücret tablosu sırası). */
-export const ALL_LINE_MODES: readonly LineModeId[] = ["bus", "ferry", "tram", "metro", "rail", "highSpeedRail"];
+export const ALL_LINE_MODES: readonly LineModeId[] = ["bus", "ferry", "tram", "metro", "rail", "highSpeedRail", "air"];
 /** Şu an kurulabilen hat biçimleri (`MODES[m].available`). */
 export const LINE_MODES: readonly LineModeId[] = ALL_LINE_MODES.filter((m) => MODES[m].available);
 
 /** Raylı hat biçimi mi (raylı ağ, satın alınan araç, depo). */
 export function isRailMode(m: LineModeId): m is RailModeId {
   return m === "tram" || m === "metro" || m === "rail" || m === "highSpeedRail";
+}
+
+/** Araçları satın alınan hat biçimi mi (raylı hatlar ve uçuş hatları). */
+export function hasOwnedFleet(m: LineModeId): boolean {
+  return m === "air" || isRailMode(m);
 }
 
 // ───────────── Araç türleri ─────────────
@@ -328,4 +333,7 @@ export const LINE_VEHICLES: Readonly<Record<LineModeId, LineVehicleDef>> = {
   metro: railLineVehicle("metro"),
   rail: railLineVehicle("rail"),
   highSpeedRail: railLineVehicle("highSpeedRail"),
+  // Uçuş hatlarında koltuk, hız ve gider hattın uçak türünden gelir (`catalog/air.ts` → `AIRCRAFT`);
+  // bu kayıt yalnızca ortak ad içindir.
+  air: { mode: "air", name: "Uçak", capacity: 0, speedKmh: 0, dwellMinutes: 0, dailyCost: 0, pcu: 0, airDraft: 0 },
 };
