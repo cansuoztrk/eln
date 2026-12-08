@@ -182,6 +182,14 @@ export interface ServiceOrder {
   reversed: boolean[];
 }
 
+/**
+ * Hattın kısa kodu (araç tabelası ve etiketler): biçimin öneki ve hat kimliği, örneğin "M3".
+ * Varsayılan hat adındaki numarayla aynıdır ("Metro hattı 3"); hat silinse de değişmez.
+ */
+export function lineCode(line: Pick<TransitLine, "id" | "mode">): string {
+  return `${MODES[line.mode].code}${line.id}`;
+}
+
 /** Halka hat en az üç durak ister; iki duraklı hat her zaman gidiş-dönüştür. */
 export function isLoop(line: Pick<TransitLine, "loop" | "stops">): boolean {
   return line.loop && line.stops.length >= 3;

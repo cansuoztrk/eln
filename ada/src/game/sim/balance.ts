@@ -363,6 +363,8 @@ export const TRANSIT = {
   defaultFare: { bus: 1, ferry: 2, tram: 1, metro: 1.5, rail: 2, highSpeedRail: 6 } as Record<LineModeKey, number>,
   maxFare: { bus: 5, ferry: 8, tram: 5, metro: 6, rail: 10, highSpeedRail: 30 } as Record<LineModeKey, number>,
   fareStep: 0.25,
+  /** Yeni raylı hatta önerilen araç (oyuncu hat aracında değiştirir; satın alınır). */
+  defaultRailVehicles: 2,
   /** Bir hattaki en fazla durak ve en fazla hat sayısı. */
   maxStops: 24,
   maxLines: 40,

@@ -39,7 +39,7 @@ const HEAD = lin("#fff4d6");
 const TAIL = lin("#e0362c");
 
 /** Kutunun ön/arka yüzüne bir ışık ya da cam dörtgeni (yüzeyin hemen önünde). */
-function faceQuad(b: ModelBuilder, z: number, front: boolean, x0: number, x1: number, y0: number, y1: number, col: RGB, part: number): void {
+export function faceQuad(b: ModelBuilder, z: number, front: boolean, x0: number, x1: number, y0: number, y1: number, col: RGB, part: number): void {
   const e = front ? 0.0012 : -0.0012;
   const zz = z + e;
   if (front) b.quad([x0, y0, zz], [x1, y0, zz], [x1, y1, zz], [x0, y1, zz], col, part);
@@ -50,7 +50,7 @@ function faceQuad(b: ModelBuilder, z: number, front: boolean, x0: number, x1: nu
  * Yan yüze (x = ±) şerit: pencere ya da boya. `u` önden arkaya 0–1 (doluluk için): `front`
  * şeridin ön ucu, `len` boyu.
  */
-function sideStrip(b: ModelBuilder, x: number, z0: number, z1: number, y0: number, y1: number, col: RGB, part: number, len: number, front: number): void {
+export function sideStrip(b: ModelBuilder, x: number, z0: number, z1: number, y0: number, y1: number, col: RGB, part: number, len: number, front: number): void {
   const e = x < 0 ? -0.0012 : 0.0012;
   const xx = x + e;
   const u0 = (front - z1) / len;
@@ -80,7 +80,7 @@ function wheels(b: ModelBuilder, half: number, axles: number[], r: number, t: nu
 }
 
 /** Gövde altı gölgesi: aracı yola oturtur (araçlar gölge haritasına yazılmaz). */
-function footprint(b: ModelBuilder, w: number, l: number): void {
+export function footprint(b: ModelBuilder, w: number, l: number): void {
   b.flat(0, 0.003, 0, w * 1.08, l * 1.02, SHADOW);
 }
 

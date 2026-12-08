@@ -104,10 +104,14 @@ if (adaPart == 1.0) {
 }
 `;
 
-function vehicleMaterial(shared: SharedUniforms): THREE.MeshLambertMaterial {
+/**
+ * Araç malzemesi (yol araçları, otobüs, feribot, trenler). `info`: bilgi katmanı açıkken
+ * soluklaşır mı ("none": yer altı görünümünün üstünde çizilen metro trenleri).
+ */
+export function vehicleMaterial(shared: SharedUniforms, info: "dim" | "none" = "dim"): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.onBeforeCompile = (shader) => {
-    patchShared(shader, shared, { lockHaze: false, info: "dim" });
+    patchShared(shader, shared, { lockHaze: false, info });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${VERT_PARS}`)
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFacade = aFacade;\nvTint = aTint;\nvExtra = aExtra;");
@@ -116,11 +120,11 @@ function vehicleMaterial(shared: SharedUniforms): THREE.MeshLambertMaterial {
       .replace("#include <color_fragment>", `#include <color_fragment>\n${FRAG_COLOR}`)
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += adaEmit;");
   };
-  m.customProgramCacheKey = () => "ada-vehicle-1";
+  m.customProgramCacheKey = () => `ada-vehicle-1-${info}`;
   return m;
 }
 
-function beamMaterial(shared: SharedUniforms): THREE.ShaderMaterial {
+export function beamMaterial(shared: SharedUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { uNight: shared.uNight, uInfoOn: shared.uInfoOn },
     vertexShader: /* glsl */ `
@@ -144,13 +148,13 @@ function beamMaterial(shared: SharedUniforms): THREE.ShaderMaterial {
   });
 }
 
-interface KindMesh {
+export interface KindMesh {
   mesh: THREE.InstancedMesh;
   tint: THREE.InstancedBufferAttribute;
   extra: THREE.InstancedBufferAttribute;
 }
 
-function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, n: number): KindMesh {
+export function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, n: number): KindMesh {
   const tint = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
   const extra = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
   tint.setUsage(THREE.DynamicDrawUsage);

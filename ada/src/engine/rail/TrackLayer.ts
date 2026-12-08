@@ -23,6 +23,7 @@ const COL = {
   railTop: lin("#dfe3e8"),
   railSide: lin("#6a5e56"),
   groove: lin("#2b2d31"),
+  streetBed: lin("#7b7d80"),
   concrete: lin("#bcb8b0"),
   concreteDark: lin("#8f8b84"),
   pole: lin("#59616a"),
@@ -33,9 +34,24 @@ const COL = {
 /** Sokak tramvayında rayın ve oluğun asfalttan yüksekliği. */
 const STREET_RAIL = 0.006;
 const STREET_GROOVE = 0.004;
+const STREET_BED = 0.0025;
 
 const UP: V3 = [0, 1, 0];
 const DOWN: V3 = [0, -1, 0];
+
+/**
+ * Ray üstünün yüksekliği (trenler bunun üstünde gider): kare `i`'de girişi `from`, çıkışı `to`
+ * kapısında olan eğrinin t noktası (x, z). Çizimle aynı hesap: taban (arazi, yol ya da ray
+ * köprüsü tabliyesi), viyadük geçidi, sokakta yol yüzeyi, yatak ya da sokak rayı ve ray.
+ */
+export function railTopHeight(world: World, heights: TrackHeights, i: number, x: number, z: number, from: number, to: number, t: number): number {
+  const def = trackTypeDef(world.track[i]);
+  const street = !!def && def.road === "shared" && !!world.road[i];
+  const bridge = !!world.trackBridge[i];
+  const a = heights.portLift(i, from);
+  const b = heights.portLift(i, to);
+  return heights.base(i, x, z) + a + (b - a) * t + (street || bridge ? ROAD_LIFT : 0) + (street ? STREET_RAIL : RAIL_DIM.bedHeight) + RAIL_DIM.railHeight;
+}
 
 /** Normali `out` yönüne bakan dörtgen (köşe sırası gerekirse çevrilir). */
 function face(b: ModelBuilder, p0: V3, p1: V3, p2: V3, p3: V3, col: RGB, out: V3): void {
@@ -251,6 +267,18 @@ export class TrackLayer {
       }
       // Traversler (çimenli tramvay yatağında görünmez).
       if (!tram) this.sleepers(flat, i, c, liftA, liftB, tracks, H, hsr ? COL.sleeperDark : COL.sleeper);
+    }
+
+    // Sokakta her hattın iki rayı arası açık renk beton şerit: yol üstündeki tramvay hattı uzaktan seçilir.
+    if (look.street) {
+      const half = RAIL_DIM.gauge / 2 + RAIL_DIM.railWidth * 1.5;
+      for (const o of tracks) {
+        for (let k = 0; k + 1 < S.length; k++) {
+          const a = S[k];
+          const b = S[k + 1];
+          face(flat, this.at(a, o - half, a.y + STREET_BED), this.at(a, o + half, a.y + STREET_BED), this.at(b, o + half, b.y + STREET_BED), this.at(b, o - half, b.y + STREET_BED), COL.streetBed, UP);
+        }
+      }
     }
 
     // Raylar: her hatta iki ray. Sokakta asfalta gömülü (oluk + üst yüz).

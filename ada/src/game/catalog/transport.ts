@@ -253,6 +253,8 @@ export type InfraKind = "road" | "sea" | "rail" | "air";
 export interface ModeDef {
   id: ModeId;
   name: string;
+  /** Hat kodunun öneki (araç tabelası ve etiketlerde: "M3", "T5"); hat kimliğiyle birleşir. */
+  code: string;
   /** "foot": yürüme · "private": kendi aracı/taksi (yol ağı) · "line": tarifeli hat. */
   kind: "foot" | "private" | "line";
   infra: InfraKind;
@@ -265,17 +267,17 @@ export interface ModeDef {
 }
 
 export const MODES: Readonly<Record<ModeId, ModeDef>> = {
-  walk: { id: "walk", name: "Yürüme", kind: "foot", infra: "road", available: true, emergency: false, stopBuildings: [], color: "#8fd3a7" },
-  car: { id: "car", name: "Otomobil", kind: "private", infra: "road", available: true, emergency: true, stopBuildings: [], color: "#e8e2d4" },
-  taxi: { id: "taxi", name: "Taksi", kind: "private", infra: "road", available: true, emergency: false, stopBuildings: [], color: "#f4c84a" },
-  bus: { id: "bus", name: "Otobüs", kind: "line", infra: "road", available: true, emergency: false, stopBuildings: ["bus_stop"], color: "#4fb3e8" },
-  ferry: { id: "ferry", name: "Feribot", kind: "line", infra: "sea", available: true, emergency: false, stopBuildings: ["ferry_terminal"], color: "#5ad1c4" },
-  tram: { id: "tram", name: "Tramvay", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["tram_stop", "tram_station"], color: "#d46a9b" },
-  metro: { id: "metro", name: "Metro", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["metro_station", "metro_transfer"], color: "#c25bd6" },
-  rail: { id: "rail", name: "Banliyö treni", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["train_station", "intercity_station"], color: "#8d7ae0" },
-  highSpeedRail: { id: "highSpeedRail", name: "Hızlı tren", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["intercity_station", "hsr_station"], color: "#6a6fe0" },
-  air: { id: "air", name: "Hava yolu", kind: "line", infra: "air", available: false, emergency: false, stopBuildings: ["airport"], color: "#9ab8f0" },
-  seaBus: { id: "seaBus", name: "Deniz otobüsü", kind: "line", infra: "sea", available: false, emergency: false, stopBuildings: ["ferry_terminal"], color: "#3fa7b8" },
+  walk: { id: "walk", name: "Yürüme", code: "", kind: "foot", infra: "road", available: true, emergency: false, stopBuildings: [], color: "#8fd3a7" },
+  car: { id: "car", name: "Otomobil", code: "", kind: "private", infra: "road", available: true, emergency: true, stopBuildings: [], color: "#e8e2d4" },
+  taxi: { id: "taxi", name: "Taksi", code: "", kind: "private", infra: "road", available: true, emergency: false, stopBuildings: [], color: "#f4c84a" },
+  bus: { id: "bus", name: "Otobüs", code: "", kind: "line", infra: "road", available: true, emergency: false, stopBuildings: ["bus_stop"], color: "#4fb3e8" },
+  ferry: { id: "ferry", name: "Feribot", code: "F", kind: "line", infra: "sea", available: true, emergency: false, stopBuildings: ["ferry_terminal"], color: "#5ad1c4" },
+  tram: { id: "tram", name: "Tramvay", code: "T", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["tram_stop", "tram_station"], color: "#d46a9b" },
+  metro: { id: "metro", name: "Metro", code: "M", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["metro_station", "metro_transfer"], color: "#c25bd6" },
+  rail: { id: "rail", name: "Banliyö treni", code: "B", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["train_station", "intercity_station"], color: "#8d7ae0" },
+  highSpeedRail: { id: "highSpeedRail", name: "Hızlı tren", code: "YHT", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["intercity_station", "hsr_station"], color: "#6a6fe0" },
+  air: { id: "air", name: "Hava yolu", code: "", kind: "line", infra: "air", available: false, emergency: false, stopBuildings: ["airport"], color: "#9ab8f0" },
+  seaBus: { id: "seaBus", name: "Deniz otobüsü", code: "D", kind: "line", infra: "sea", available: false, emergency: false, stopBuildings: ["ferry_terminal"], color: "#3fa7b8" },
 };
 
 /** Tarifeli hat biçimleri (otobüs, feribot ve raylı sistemler). */

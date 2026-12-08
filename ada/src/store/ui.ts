@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { CategoryId, ServiceType } from "../game/catalog/buildings";
 import type { TrackTypeId } from "../game/catalog/rail";
-import { DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, type BridgeTypeId, type LineModeId, type RoadTypeId } from "../game/catalog/transport";
+import { DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, isRailMode, type BridgeTypeId, type LineModeId, type RoadTypeId } from "../game/catalog/transport";
 import type { Rotation } from "../game/core/math";
 import type { Transaction } from "../game/economy/economy";
 import type { TerrainOp } from "../game/rules/terrainTools";
@@ -33,6 +33,8 @@ export interface LineDraftState extends DraftStops {
   lastHour: number;
   nightHeadway: number;
   name: string;
+  /** Raylı hat: satın alınmış (düzenlemede alınacak ya da satılacak) araç; otobüs ve feribotta 0. */
+  vehicles: number;
   /** Düzenlenen hattın kimliği (yeni hatta null). */
   editing: number | null;
 }
@@ -48,6 +50,7 @@ export function emptyLineDraft(mode: LineModeId): LineDraftState {
     lastHour: TRANSIT.serviceEndHour,
     nightHeadway: 0,
     name: "",
+    vehicles: isRailMode(mode) ? TRANSIT.defaultRailVehicles : 0,
     editing: null,
     insert: null,
   };

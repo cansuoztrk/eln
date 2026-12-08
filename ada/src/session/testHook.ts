@@ -56,6 +56,8 @@ export interface AdaTestHook {
   transport(): Record<string, unknown> | null;
   /** Görsel araçlar: türlere göre sayı, otobüs ve feribot konumları (çizim yoksa null). */
   vehicles(): Record<string, unknown> | null;
+  /** Trenler: sayılar, biçim başına tren, örnek konumlar, çizilen vagon ve etiket. */
+  trains(): Record<string, unknown> | null;
   /** Ekrandaki gece payı (0 gündüz, 1 gece; yalnızca görünüm). */
   night(): number;
   /**
@@ -261,6 +263,9 @@ export function installTestHook(session: GameSession): void {
     },
     vehicles() {
       return (session.engine?.vehicleStats() as Record<string, unknown> | null | undefined) ?? null;
+    },
+    trains() {
+      return (session.engine?.trainStats() as Record<string, unknown> | null | undefined) ?? null;
     },
     night() {
       return session.engine?.nightAmount ?? 0;

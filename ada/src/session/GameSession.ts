@@ -882,6 +882,7 @@ export class GameSession {
         lastHour: line.lastHour,
         nightHeadway: line.nightHeadway,
         name: line.name,
+        vehicles: line.vehicles,
         editing: id,
         insert: null,
       },
@@ -1464,6 +1465,7 @@ function linePayload(d: LineDraftState) {
     firstHour: d.firstHour,
     lastHour: d.lastHour,
     nightHeadway: d.nightHeadway,
+    vehicles: d.vehicles,
   };
 }
 

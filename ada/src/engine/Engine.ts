@@ -20,6 +20,7 @@ import { DeckHeights } from "./roads/deck";
 import { RoadLayer } from "./roads/RoadLayer";
 import { TrackHeights } from "./rail/geometry";
 import { TrackLayer } from "./rail/TrackLayer";
+import { TrainLayer } from "./rail/TrainLayer";
 import { TunnelLayer } from "./rail/TunnelLayer";
 import { createSharedUniforms, type SharedUniforms } from "./shared";
 import { TerrainLayer } from "./terrain/TerrainLayer";
@@ -73,6 +74,8 @@ interface Layers {
   tunnels: TunnelLayer;
   /** Görsel araçlar: yol araçları, otobüsler, feribotlar. */
   vehicles: VehicleLayer;
+  /** Raylı hatların trenleri (metro yalnızca yer altı görünümünde). */
+  trains: TrainLayer;
   buildings: BuildingLayer;
   ghost: GhostBuilding;
   tiles: TileOverlay;
@@ -178,7 +181,10 @@ export class Engine {
       this.sun.shadow.map = null;
     }
     this.camera.reducedMotion = s.reducedMotion;
-    if (!s.vehicles) this.layers?.vehicles.clear();
+    if (!s.vehicles) {
+      this.layers?.vehicles.clear();
+      this.layers?.trains.clear();
+    }
     this.resize();
     this.shadowDirty = true;
   }
@@ -240,6 +246,7 @@ export class Engine {
       railBridges: new BridgeLayer(world, this.shared, railDeck),
       tunnels: new TunnelLayer(world, () => game.sim.transit.plans().values()),
       vehicles: new VehicleLayer(world, this.shared, deck),
+      trains: new TrainLayer(world, this.shared, railHeights),
       buildings: new BuildingLayer(world, this.shared),
       ghost: new GhostBuilding(world, this.shared),
       tiles: new TileOverlay(world, 5, deck),
@@ -259,6 +266,7 @@ export class Engine {
       layers.tracks.group,
       layers.railBridges.group,
       layers.vehicles.group,
+      layers.trains.group,
       layers.buildings.group,
       layers.tunnels.group,
       layers.ghost.mesh,
@@ -379,6 +387,7 @@ export class Engine {
         L.railBridges.group,
         L.tunnels.group,
         L.vehicles.group,
+        L.trains.group,
         L.buildings.group,
         L.ghost.mesh,
         L.tiles.mesh,
@@ -396,6 +405,7 @@ export class Engine {
       L.railBridges.dispose();
       L.tunnels.dispose();
       L.vehicles.dispose();
+      L.trains.dispose();
       L.buildings.dispose();
       L.ghost.dispose();
       L.tiles.dispose();
@@ -477,7 +487,9 @@ export class Engine {
     const L = this.layers;
     if (L && this.game && !this.menu && this.settings.vehicles) {
       const small = Math.min(this.camera.viewportWidth, this.camera.viewportHeight) < 600;
-      L.vehicles.update(this.game, dt, this.viewRect(), this.camera.viewSize, this.time, this.shared.uNight.value, small ? 280 : 700);
+      const view = this.viewRect();
+      L.vehicles.update(this.game, dt, view, this.camera.viewSize, this.time, this.shared.uNight.value, small ? 280 : 700);
+      L.trains.update(this.game, dt, view, this.camera.viewSize, this.shared.uNight.value, this.game.sim.traffic.peek());
     }
     if (L) {
       if (L.buildings.flush()) this.shadowDirty = true;
@@ -527,6 +539,11 @@ export class Engine {
   /** Görsel araçların durumu (test kancası ve ölçüm). */
   vehicleStats(): ReturnType<VehicleLayer["stats"]> | null {
     return this.layers?.vehicles.stats() ?? null;
+  }
+
+  /** Trenlerin durumu (test kancası ve ölçüm). */
+  trainStats(): ReturnType<TrainLayer["stats"]> | null {
+    return this.layers?.trains.stats() ?? null;
   }
 
   /** Gölge kamerasını görünen alana oturtur; titremeyi önlemek için doku hücresine hizalar. */
@@ -694,6 +711,7 @@ export class Engine {
     // Yer altı görünümü: tüneller yalnızca bu katmanda çizilir; katman her yenilendiğinde (hat,
     // ray ya da yapı değişince) yeniden kurulur.
     L.tunnels.setVisible(data?.id === "underground");
+    L.trains.setUnderground(data?.id === "underground");
     if (!data) {
       this.infoTarget = 0;
       return;

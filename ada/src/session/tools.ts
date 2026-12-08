@@ -598,7 +598,7 @@ export class TrackTool extends BaseTool {
     this.engine.setToolTiles([{ x, z, color: problem ? BAD : OK, alpha: 0.45 }]);
     const lines = problem
       ? [problem]
-      : ["Basılı tutup sürükle: önce düz, sonra çapraz kısım çizilir.", `${formatMoney(def.costPerTile)}/kare · bakım ${formatMoney(def.upkeepPerTile)}/ay`];
+      : ["Basılı tutup sürükle: ray düz ve 45° çapraz kısımlarla çizilir; uçtaki raya bağlanabilen sıra seçilir.", `${formatMoney(def.costPerTile)}/kare · bakım ${formatMoney(def.upkeepPerTile)}/ay`];
     hint(p, { title: def.name, lines, cost: null, tone: problem ? "error" : "info" });
   }
 
