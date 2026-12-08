@@ -404,14 +404,17 @@ export function trainLengthM(v: RailVehicleDef): number {
   return v.cars * v.carLengthM;
 }
 
+/** Ray ağında ilerleyen bir aracın rota ve hız profili için gereken değerleri (tren ya da taksideki uçak). */
+export type TrackMover = Pick<RailVehicleDef, "tracks" | "maxSpeedKmh" | "accel" | "decel">;
+
 /** Bu araç bu ray türünde gidebilir mi (veri odaklı uyum). */
-export function vehicleFits(v: RailVehicleDef, trackType: number): boolean {
+export function vehicleFits(v: Pick<TrackMover, "tracks">, trackType: number): boolean {
   const d = trackTypeDef(trackType);
   return !!d && v.tracks.includes(d.key);
 }
 
 /** Aracın bu rayda (ve dönüşte) çıkabildiği en yüksek hız (km/sa); giremiyorsa 0. */
-export function vehicleLimitKmh(v: RailVehicleDef, trackType: number, turn: number): number {
+export function vehicleLimitKmh(v: TrackMover, trackType: number, turn: number): number {
   const d = trackTypeDef(trackType);
   if (!d || !v.tracks.includes(d.key)) return 0;
   return Math.min(v.maxSpeedKmh, curveLimitKmh(d, turn));

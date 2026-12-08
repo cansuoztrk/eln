@@ -9,6 +9,7 @@
  * su deposu m³, bakım ₺/ay, hizmet alanı kare yarıçapı, hizmet kapasitesi kişi.
  */
 
+import type { AirFacilityDef } from "./air";
 import type { RailModeId, TrackFamily } from "./rail";
 import type { ModeId } from "./transport";
 
@@ -140,6 +141,8 @@ export interface BuildingDef {
   station?: StationDef;
   depot?: DepotDef;
   entrance?: EntranceDef;
+  /** Havalimanı yapısı (terminal, park yeri, kule ya da hazır bölgesel havalimanı). */
+  air?: AirFacilityDef;
   /** Bu ulaşım biçimi açılmadan yapı kurulamaz (inşa menüsünde görünmez). */
   requiresMode?: ModeId;
 }
@@ -503,15 +506,16 @@ export const BUILDINGS: readonly BuildingDef[] = [
   }),
   def({
     id: "airport",
-    name: "Havalimanı",
+    name: "Bölgesel havalimanı",
     category: "air",
-    description: "Pist, kavisli terminal, kontrol kulesi ve apron. Geniş düz alan ister.",
+    description: "Hazır küçük havalimanı: 800 m pist, iki park yeri, terminal ve kule. Yalnızca pervaneli uçaklar kalkabilir. Geniş düz alan ister.",
     size: [8, 5],
     cost: 900_000,
     upkeep: 12_000,
-    stats: { jobs: 380, visitors: 6_000, power: -900, water: -50 },
+    stats: { jobs: 380, power: -900, water: -50 },
     pollution: { radius: 14, amount: 0.4 },
     maxFlatten: 1.6,
+    air: { kind: "regional", runwayM: 800, stands: 2, passengersPerHour: 500, movementsPerHour: 12 },
   }),
 
   // ───────────── TRAMVAY ─────────────
@@ -632,6 +636,48 @@ export const BUILDINGS: readonly BuildingDef[] = [
     maxFlatten: 1.4,
     station: { modes: ["highSpeedRail"], platform: "back", transferMinutes: 3, capacityPerHour: 12_000 },
     requiresMode: "highSpeedRail",
+  }),
+
+  // ───────────── HAVALİMANI ─────────────
+  def({
+    id: "air_terminal",
+    name: "Yolcu terminali",
+    category: "air",
+    description:
+      "Cam cepheli terminal binası. Ön cephesi yola, arka cephesi (hava tarafı) park yerlerine ya da taksi yoluna bakmalı; arkasına bitişik park yerleri köprülü kapı olur.",
+    size: [4, 2],
+    cost: 420_000,
+    upkeep: 6_000,
+    stats: { jobs: 160, power: -600, water: -30 },
+    maxFlatten: 1.2,
+    air: { kind: "terminal", passengersPerHour: 1_200 },
+    requiresMode: "air",
+  }),
+  def({
+    id: "aircraft_stand",
+    name: "Apron park yeri",
+    category: "air",
+    description: "Bir uçaklık beton park yeri. Ön cephesindeki taksi yoluna bağlanır; uçaklar geceyi burada geçirir.",
+    size: [2, 2],
+    cost: 60_000,
+    upkeep: 500,
+    stats: {},
+    maxFlatten: 0.8,
+    air: { kind: "stand" },
+    requiresMode: "air",
+  }),
+  def({
+    id: "atc_tower",
+    name: "Kontrol kulesi",
+    category: "air",
+    description: "Pistleri yöneten kule. En yakın pist karesine en çok 12 kare uzakta olmalı; pistler saatte 30 kalkış ve iniş kaldırır.",
+    size: [1, 1],
+    cost: 150_000,
+    upkeep: 2_500,
+    stats: { jobs: 24, power: -80, water: -2 },
+    maxFlatten: 0.6,
+    air: { kind: "tower", movementsPerHour: 30, range: 12 },
+    requiresMode: "air",
   }),
 
   // ───────────── SOSYAL ─────────────

@@ -12,6 +12,7 @@ import {
   vehicleFits,
   type RailVehicleDef,
   type TrackFamily,
+  type TrackMover,
   type TrackLevel,
   type TrackTypeDef,
 } from "../catalog/rail";
@@ -52,7 +53,7 @@ function neighbour(world: World, i: number, d: number): number {
  * değilse 0. Dönüş açısı; trenin geldiği kare, bulunduğu kare ve gideceği karenin türlerine göre
  * denetlenir (farklı türlerin buluştuğu kavşakta büyük izin geçer, hız sınırı küçük olandır).
  */
-export function moveLimitKmh(world: World, level: TrackLevel, v: RailVehicleDef, i: number, h: number, e: number): number {
+export function moveLimitKmh(world: World, level: TrackLevel, v: TrackMover, i: number, h: number, e: number): number {
   if (!world.trackLinked(level, i, e)) return 0;
   const j = neighbour(world, i, e);
   const here = typeDefAt(world, level, i);
@@ -70,7 +71,7 @@ export function moveLimitKmh(world: World, level: TrackLevel, v: RailVehicleDef,
 }
 
 /** İki kare arasındaki kesimin hız sınırı (km/sa): iki karenin ray sınırı ve aracın sınırı. */
-function segmentLimitKmh(world: World, level: TrackLevel, v: RailVehicleDef, i: number, j: number): number {
+function segmentLimitKmh(world: World, level: TrackLevel, v: TrackMover, i: number, j: number): number {
   const a = typeDefAt(world, level, i);
   const b = typeDefAt(world, level, j);
   return Math.min(v.maxSpeedKmh, a?.maxSpeedKmh ?? 0, b?.maxSpeedKmh ?? 0);
@@ -143,7 +144,7 @@ export function profileLimitKmh(p: SpeedProfile): number {
  * Durum dizisi boyunca hız profili. Tren ilk durumda durur, son durumda durur; aradaki her
  * karede viraj sınırı, her kesimde ray ve araç sınırı geçerlidir.
  */
-export function speedProfile(world: World, level: TrackLevel, veh: RailVehicleDef, states: readonly number[]): SpeedProfile {
+export function speedProfile(world: World, level: TrackLevel, veh: TrackMover, states: readonly number[]): SpeedProfile {
   const m = Math.max(0, states.length - 1);
   const len = new Float64Array(m);
   const vmax = new Float64Array(m);
@@ -407,7 +408,7 @@ export class RailNetwork {
    * kare geçme süresidir; gerçek süre seçilen yol için `speedProfile` ile hesaplanır.
    * Dönüş: ulaşılan her hedef durum için maliyet, kaynak ve yol.
    */
-  search(level: TrackLevel, veh: RailVehicleDef, sources: ReadonlyMap<number, number>, targets: ReadonlySet<number>): Map<number, ReachedState> {
+  search(level: TrackLevel, veh: TrackMover, sources: ReadonlyMap<number, number>, targets: ReadonlySet<number>): Map<number, ReachedState> {
     const world = this.world;
     const N = world.width * world.height * 8;
     this.ensure(N);

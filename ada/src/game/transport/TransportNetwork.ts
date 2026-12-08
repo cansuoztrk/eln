@@ -3,6 +3,7 @@ import { MODE_CHOICE } from "../sim/balance";
 import { MinHeap } from "../core/heap";
 import type { Building, World } from "../world/world";
 import { chooseAccess, type AccessPoint } from "./access";
+import { resolveAirports, type AirportComplex } from "./airports";
 import { RailNetwork } from "./RailNetwork";
 import { RoadGraph } from "./RoadGraph";
 import type { Timings } from "../core/timings";
@@ -46,6 +47,8 @@ export class TransportNetwork {
 
   /** Raylı ağ (Aşama 4): ray katmanları üzerinde yönlü rota, peron ve depo. */
   readonly rail: RailNetwork;
+  /** Havalimanı kompleksleri (yapılar ya da ray ağı değişince yeniden çözülür). */
+  private airCache: { railVersion: number; list: AirportComplex[] } | null = null;
 
   constructor(private readonly world: World) {
     this.rail = new RailNetwork(world);
@@ -87,6 +90,15 @@ export class TransportNetwork {
   onBuildingsChanged(removed?: number): void {
     if (removed !== undefined) this.accessCache.delete(removed);
     this.indexCache = null;
+    this.airCache = null;
+  }
+
+  /** Havalimanı kompleksleri (kimlik sırasıyla; dünyanın saf işlevi, önbellekli). */
+  airports(): readonly AirportComplex[] {
+    if (this.airCache && this.airCache.railVersion === this.rail.version) return this.airCache.list;
+    const list = resolveAirports(this.world, this.rail);
+    this.airCache = { railVersion: this.rail.version, list };
+    return list;
   }
 
   // ───────────── Süre modelleri ─────────────

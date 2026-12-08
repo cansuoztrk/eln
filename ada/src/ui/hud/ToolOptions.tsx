@@ -168,7 +168,7 @@ function TrackOptions() {
       <p className="muted small">
         {remove
           ? `Sürükleyerek güzergâhı kaldır; bedelin yarısı iade edilir. ${def.level === 1 ? "Yalnızca metro tünelleri kaldırılır." : "Köprüye değen kaldırma bütün açıklığı kaldırır."}`
-          : `Mevcut raya değen uçlar ona bağlanır; aynı ailedeki bir rayın üstünden sürüklersen türü değişir.${touch ? "" : " Shift ile geçici olarak kaldırma moduna geçilir."}`}
+          : `Mevcut raya değen uçlar ona bağlanır; aynı ailedeki bir rayın boyunca sürüklersen türü değişir, kesişme ve kavşakta mevcut ray türünü korur.${touch ? "" : " Shift ile geçici olarak kaldırma moduna geçilir."}`}
       </p>
       {cat && (
         <button type="button" className="btn btn-ghost" onClick={() => session.openCategory(category)} data-testid="track-category">

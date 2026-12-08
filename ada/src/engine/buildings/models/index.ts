@@ -3,6 +3,7 @@ import type { Rotation } from "../../../game/core/math";
 import { Rng } from "../../../game/core/rng";
 import { SEA_LEVEL, type World } from "../../../game/world/world";
 import { ModelBuilder, type ModelFn } from "../kit";
+import * as air from "./air";
 import * as commercial from "./commercial";
 import * as energy from "./energy";
 import * as publicModels from "./public";
@@ -54,6 +55,10 @@ export const MODELS: Readonly<Record<string, ModelFn>> = {
   intercity_station: rail.intercity_station,
   hsr_station: rail.hsr_station,
   rail_depot: rail.rail_depot,
+
+  air_terminal: air.air_terminal,
+  aircraft_stand: air.aircraft_stand,
+  atc_tower: air.atc_tower,
 
   park: social.park,
   beach: social.beach,

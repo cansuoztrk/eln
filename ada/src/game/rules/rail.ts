@@ -355,7 +355,10 @@ export function planTrack(world: World, path: TileXZ[], typeId: TrackTypeId, mon
         bad(`Burada başka türde bir ray var (${trackTypeDef(cur)?.name ?? "ray"}).`);
         continue;
       }
-      tile.kind = cur === typeId ? "existing" : "change";
+      // Aynı ailede başka tür: ray boyunca sürüklenirse türü değişir; güzergâh bu kareye yeni bir yönden
+      // giriyor ya da çıkıyorsa (kavşak, kesişme, kola bağlanma) kare türünü korur, yalnızca bağlanır.
+      // Böylece pistin ortasına bağlanan taksi yolu pisti bölmez.
+      tile.kind = cur === typeId || links & ~layer.link[i] ? "existing" : "change";
     }
     if (level === 1) continue;
     const alongDirs = [din, dout].filter((d) => d >= 0);

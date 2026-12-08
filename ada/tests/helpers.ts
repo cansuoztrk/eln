@@ -222,3 +222,38 @@ export function railCorridor(opts: { perHome?: number } = {}): ReturnType<typeof
   }
   return { ...base, tramWest, tramEast, metroWest, metroEast };
 }
+
+/**
+ * Havalimanı alanı (Aşama 4.6; testte hava yolu biçimi açık olmalı): 20 karelik pist (z = 40, x 8–27;
+ * 2.000 m), pistin iki yerinden güneye inen taksi yolları (x = 10 ve x = 25, z 41–44) ve aralarındaki
+ * taksi yolu (z = 44). Taksi yolunun güneyinde önleri kuzeye bakan iki park yeri (12..15, 45..46),
+ * arkalarına bitişik terminal (12..15, 47..48; ön cephesi güneydeki yola), terminalin yanında iki rüzgâr
+ * türbini (16, 47..48), su pompası (17..18, 47..48) ve kule (16, 46): yapılar elektriği ve suyu birbirine
+ * taşır. Yol: z = 49 (x 8–30), x = 30 (z 11–48) ve kuzeyde ana yol z = 10 (x 5–40).
+ */
+export function airField(): { g: Game; terminal: Building; stands: Building[]; tower: Building } {
+  const g = flatGame({ size: 64, money: 200_000_000, unlimited: true });
+  const T = TRACK_BY_KEY;
+  const track = (type: number, ax: number, az: number, bx: number, bz: number) => {
+    const r = g.buildTrack(ax, az, bx, bz, type as never);
+    if (!r.ok) throw new Error(`ray ${ax},${az} → ${bx},${bz}: ${r.message}`);
+  };
+  track(T.runway.id, 8, 40, 27, 40);
+  track(T.taxiway.id, 10, 40, 10, 44);
+  track(T.taxiway.id, 10, 44, 25, 44);
+  track(T.taxiway.id, 25, 44, 25, 40);
+  const stands = [place(g, "aircraft_stand", 12, 45, 2), place(g, "aircraft_stand", 14, 45, 2)];
+  const terminal = place(g, "air_terminal", 12, 47, 0);
+  place(g, "wind_turbine", 16, 47);
+  place(g, "wind_turbine", 16, 48);
+  place(g, "water_pump", 17, 47);
+  const tower = place(g, "atc_tower", 16, 46);
+  road(g, 5, 10, 40, 10);
+  road(g, 30, 11, 30, 48);
+  road(g, 8, 49, 30, 49);
+  g.sim.refresh();
+  for (const b of [terminal, tower]) {
+    if (!g.sim.city.sims.get(b.id)?.active) throw new Error(`${b.defId} #${b.id} çalışmıyor`);
+  }
+  return { g, terminal, stands, tower };
+}
