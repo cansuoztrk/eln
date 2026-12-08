@@ -126,6 +126,7 @@ function RoadOptions() {
 function TrackOptions() {
   const type = useUI((s) => s.trackType);
   const remove = useUI((s) => s.trackRemove);
+  const touch = useUI((s) => s.touchUI);
   const def = TRACK_TYPES[type];
   const category = TRACK_FAMILY_CATEGORY[def.family];
   const family = availableTracksInCategory(category);
@@ -160,14 +161,14 @@ function TrackOptions() {
             })}
           </div>
           <p className="muted small">
-            {def.description} {def.level === 1 ? "" : TRACK_ROAD_TEXT[def.road]} {def.maxTurn === 0 ? "Dönemez." : `Bir karede en çok ${def.maxTurn * 45}° döner.`} Bakım kare başına {formatMoney(def.upkeepPerTile)}/ay.
+            {def.description} {def.level === 1 ? "" : `${TRACK_ROAD_TEXT[def.road]} ${def.bridges ? "Suyu ray köprüsüyle geçer." : "Suya kurulamaz."}`} {def.maxTurn === 0 ? "Dönemez." : `Bir karede en çok ${def.maxTurn * 45}° döner.`} Bakım kare başına {formatMoney(def.upkeepPerTile)}/ay.
           </p>
         </>
       )}
       <p className="muted small">
         {remove
           ? `Sürükleyerek güzergâhı kaldır; bedelin yarısı iade edilir. ${def.level === 1 ? "Yalnızca metro tünelleri kaldırılır." : "Köprüye değen kaldırma bütün açıklığı kaldırır."}`
-          : "Mevcut raya değen uçlar ona bağlanır; aynı ailedeki bir rayın üstünden sürüklersen türü değişir. Shift ile geçici olarak kaldırma moduna geçilir."}
+          : `Mevcut raya değen uçlar ona bağlanır; aynı ailedeki bir rayın üstünden sürüklersen türü değişir.${touch ? "" : " Shift ile geçici olarak kaldırma moduna geçilir."}`}
       </p>
       {cat && (
         <button type="button" className="btn btn-ghost" onClick={() => session.openCategory(category)} data-testid="track-category">

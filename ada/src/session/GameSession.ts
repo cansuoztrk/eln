@@ -1337,6 +1337,12 @@ export class GameSession {
         useUI.setState({ category: null });
         return;
       }
+      if (ui.selectedLineId !== null || ui.selectedRoadTile !== null) {
+        // Hat ya da yol ayrıntısı açıkken Esc önce onu kapatır (menüye geçmez).
+        if (ui.selectedLineId !== null) this.selectLine(null);
+        if (ui.selectedRoadTile !== null) this.selectRoad(null);
+        return;
+      }
       if (ui.selectedBuildingId || ui.selectedRegionId !== null) {
         this.selectBuilding(null);
         this.selectRegion(null);
