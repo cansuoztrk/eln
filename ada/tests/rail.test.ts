@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { isBuildingAvailable } from "../src/game/catalog/availability";
 import { getBuildingDef } from "../src/game/catalog/buildings";
-import { RAIL_MODES, RAIL_VEHICLES, TRACK_BY_KEY, VIADUCT_COST_PER_TILE, stepMeters, trainLengthM, vehicleFits } from "../src/game/catalog/rail";
+import { RAIL_MODES, RAIL_VEHICLES, STOP_SPACING_RATIO, TRACK_BY_KEY, VIADUCT_COST_PER_TILE, stepMeters, trainLengthM, vehicleFits } from "../src/game/catalog/rail";
 import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, MODES, bridgeTypeOf } from "../src/game/catalog/transport";
 import type { Game } from "../src/game/game";
 import { applyTrack, planTrack, trackPath } from "../src/game/rules/rail";
-import { railState, segmentSeconds, speedProfile, stateTile, stationOf, stationPlatforms } from "../src/game/transport/RailNetwork";
+import { profileLimitKmh, profilePeakKmh, railState, segmentSeconds, speedProfile, stateTile, stationOf, stationPlatforms } from "../src/game/transport/RailNetwork";
 import type { Building } from "../src/game/world/world";
 import { channel, flatGame, line, place, road, utilities } from "./helpers";
 
@@ -315,6 +315,34 @@ describe("istasyon, depo ve raylı hat planı", () => {
     expect(g.sim.finance.rates(30).trackUpkeep).toBeGreaterThan(0);
   });
 
+  it("durak aralığı: yakın istasyonlar arasında tren hızlanamaz; eşik aracın ivme, fren ve hızından doğar", () => {
+    const { g, a, b } = commuterTown();
+    const c = place(g, "train_station", 12, 11);
+    g.sim.refresh();
+    const veh = RAIL_VEHICLES.rail;
+    const limit = Math.min(veh.maxSpeedKmh, T.commuter.maxSpeedKmh);
+    // 2,2 km: tren sınırına çıkar, uyarı yok.
+    const far = g.createLine({ mode: "rail", stops: [a.id, b.id], loop: false, vehicles: 1 });
+    expect(far.ok, far.message).toBe(true);
+    const p1 = g.sim.transit.plans().get(far.line!.id)!;
+    expect(profilePeakKmh(p1.legs[0].rail!.profile)).toBeCloseTo(limit, 9);
+    expect(profileLimitKmh(p1.legs[0].rail!.profile)).toBeCloseTo(limit, 9);
+    expect(p1.warnings.join(" ")).not.toMatch(/İstasyonlar yakın/);
+    // 400 m (peron ortaları x = 9 ve 13): duruştan duruşa üçgen profil, tepe √(2ab·d/(a+b)).
+    const near = g.createLine({ mode: "rail", stops: [a.id, c.id, b.id], loop: false, vehicles: 1 });
+    expect(near.ok, near.message).toBe(true);
+    const p2 = g.sim.transit.plans().get(near.line!.id)!;
+    expect(p2.ok).toBe(true);
+    expect(p2.legs[0].meters).toBe(400);
+    const peak = profilePeakKmh(p2.legs[0].rail!.profile);
+    expect(peak).toBeCloseTo(Math.sqrt((2 * veh.accel * veh.decel * 400) / (veh.accel + veh.decel)) * 3.6, 6);
+    expect(peak).toBeLessThan(STOP_SPACING_RATIO * limit);
+    expect(p2.warnings.join(" ")).toMatch(new RegExp(`İstasyonlar yakın: .+ arasında banliyö treni en çok ${Math.round(peak)} km/sa hıza çıkabiliyor \\(sınır ${Math.round(limit)} km/sa\\)`));
+    // İkinci bacak (1,8 km) sınıra çıkar; dönüş bacakları sayılmaz: tek bacak uyarısı.
+    expect(profilePeakKmh(p2.legs[1].rail!.profile)).toBeCloseTo(limit, 9);
+    expect(p2.warnings.join(" ")).not.toMatch(/bacakta/);
+  });
+
   it("araç sayısı aralığı belirler; fazla araç depoda bekler, satılır; hat kalkınca araçlar satılır", () => {
     const { g, a, b } = commuterTown();
     const veh = RAIL_VEHICLES.rail;
@@ -350,7 +378,9 @@ describe("istasyon, depo ve raylı hat planı", () => {
     expect(g.createLine({ mode: "rail", stops: [a.id, b.id], loop: false, vehicles: 2 }).ok).toBe(true);
     const tooMany = g.createLine({ mode: "rail", stops: [b.id, a.id], loop: false, vehicles: cap - 1 });
     expect(tooMany.ok).toBe(false);
-    expect(tooMany.message).toBe(`Depolarda yalnızca ${cap - 2} araçlık yer var: önce depo kur ya da araç sayısını azalt.`);
+    expect(tooMany.message).toBe(`Depolarda bu hat için yalnızca ${cap - 2} araçlık yer var: önce depo kur ya da araç sayısını azalt.`);
+    // Kalan yer, hattın kendi araç sayısından bağımsızdır (arayüz bunu gösterir).
+    expect(g.previewLine({ mode: "rail", stops: [b.id, a.id], loop: false, vehicles: 1 }).rail?.room).toBe(cap - 2);
     expect(g.createLine({ mode: "rail", stops: [b.id, a.id], loop: false, vehicles: cap - 2 }).ok).toBe(true);
   });
 
@@ -358,6 +388,9 @@ describe("istasyon, depo ve raylı hat planı", () => {
     const noDepot = commuterTown({ depot: false });
     const p1 = noDepot.g.previewLine({ mode: "rail", stops: [noDepot.a.id, noDepot.b.id], loop: false, vehicles: 1 });
     expect(p1.ok).toBe(false);
+    // Güzergâh çözüldüyse gereken araç depo olmadan da bilinir (oyuncu ne alacağını görür).
+    expect(p1.needed).toBeGreaterThan(0);
+    expect(p1.rail?.room).toBe(0);
     expect(p1.problems).toContain("Hattın raylarına bağlı, çalışan bir tren deposu yok.");
 
     const { g, a, b } = commuterTown();

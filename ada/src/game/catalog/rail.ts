@@ -376,6 +376,14 @@ export const RAIL_VEHICLES: Readonly<Record<RailModeId, RailVehicleDef>> = {
   },
 };
 
+/**
+ * Durak aralığı: bir bacakta tren, o bacağın ray ve araç sınırının bu oranına bile çıkamıyorsa
+ * istasyonlar o araç için fazla yakındır (hat uyarısı). Eşik uzaklığı aracın ivme, fren ve hız
+ * değerlerinden doğar; kendi rayında, durup kalkan bir tren için yaklaşık tramvayda 110 m, metroda
+ * 170 m, banliyöde 640 m, hızlı trende 4 km.
+ */
+export const STOP_SPACING_RATIO = 0.6;
+
 /** Ray ailesi → bu ailede çalışan ray araçları. */
 export function railModesOfFamily(family: TrackFamily): RailModeId[] {
   return RAIL_MODES.filter((m) => RAIL_VEHICLES[m].tracks.some((k) => TRACK_BY_KEY[k].family === family));

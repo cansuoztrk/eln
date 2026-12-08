@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { getBuildingDef } from "../../game/catalog/buildings";
+import { MODES } from "../../game/catalog/transport";
 import { formatMoney, formatMoneyShort, formatNumber } from "../../game/economy/economy";
 import { dateParts, formatDateShort, formatMonth, MONTH_SHORT } from "../../game/sim/calendar";
 import { SERVICE_NAMES } from "../../game/sim/ServiceCoverageSystem";
@@ -688,7 +689,11 @@ function TransportTab({ sim, range }: { sim: SimSnapshot; range: Range }) {
                   <tr key={p.line.id}>
                     <td>
                       {p.line.name}
-                      <span className="muted small"> · {p.line.mode === "bus" ? "otobüs" : "feribot"}{p.ok ? "" : " · çalışmıyor"}</span>
+                      <span className="muted small">
+                        {" "}
+                        · {MODES[p.line.mode].name.toLocaleLowerCase("tr")}
+                        {p.ok ? "" : " · çalışmıyor"}
+                      </span>
                     </td>
                     <td>{day ? formatNumber(Math.round(day.carried)) : "—"}</td>
                     <td>{day ? formatMoney(Math.round(day.revenue)) : "—"}</td>

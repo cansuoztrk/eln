@@ -1011,6 +1011,62 @@ button.stat:hover {
   color: var(--minus);
 }
 
+/* Hat türü seçimi: altı tür üç sütunda (dar telefonda da taşmaz). */
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.mode-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 50px;
+  padding: 4px 2px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font: 600 11.5px var(--font);
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+
+.mode-grid button.on {
+  color: var(--text);
+  border-color: var(--accent);
+  background: rgba(111, 240, 184, 0.14);
+}
+
+.mode-grid button:disabled:not(.on) {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.fleet-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.fleet-fields .kv {
+  align-self: stretch;
+}
+
+.problems.warn {
+  background: rgba(255, 179, 71, 0.1);
+  border-color: rgba(255, 179, 71, 0.32);
+}
+
+.problems.warn li svg {
+  color: var(--warn);
+}
+
 .op-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1204,6 +1260,13 @@ ul.facts li.fact-action {
   text-align: left;
   color: var(--muted);
   font-weight: 500;
+}
+
+/* Hat kodu (T1, M2 …): listede adın önünde. */
+.line-code {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
 }
 
 .line-list {
@@ -3132,6 +3195,18 @@ ul.todo li::before {
 
   .sheet-stack > * {
     pointer-events: auto;
+  }
+
+  /* Araç paneli ya da yapı menüsü açıkken alttaki yer onlarındır: ayrıntı paneli (seçim korunur)
+     araç kapanınca geri gelir; uzun araç paneli sağ üstteki kamera düğmelerinin üstüne biner
+     (Kapat düğmesi örtülmesin). */
+  .hud:has(.tool-panel) .details,
+  .hud:has(.build-menu) .details {
+    display: none;
+  }
+
+  .left-dock {
+    z-index: 1;
   }
 
   .details {

@@ -1,6 +1,7 @@
 import { getBuildingDef } from "../catalog/buildings";
 import { RAIL_VEHICLES } from "../catalog/rail";
 import { isRailMode, LINE_VEHICLES, MODES, type LineModeId } from "../catalog/transport";
+import { BALANCE } from "../economy/balance";
 import { TRANSIT } from "../sim/balance";
 import type { World } from "../world/world";
 import type { SpeedProfile } from "./RailNetwork";
@@ -132,6 +133,18 @@ export function planRunsPerDay(plan: ScheduledPlan): number {
 export function lineEnergyCost(plan: ScheduledPlan): number {
   if (!isRailMode(plan.line.mode) || !plan.meters) return 0;
   return planRunsPerDay(plan) * (plan.meters / 1000) * RAIL_VEHICLES[plan.line.mode].energyPerKm;
+}
+
+/**
+ * Raylı hattın araç sayısı `from`'dan `to`'ya değişince ödenen (+) ya da geri alınan (−) tutar (₺):
+ * alınan araç başına alış fiyatı, satılan araç başına alış fiyatının `BALANCE.vehicleRefund` payı.
+ * Otobüs ve feribotta araç satın alınmaz (0).
+ */
+export function fleetChangeCost(mode: LineModeId, from: number, to: number): number {
+  if (!isRailMode(mode)) return 0;
+  const price = RAIL_VEHICLES[mode].price;
+  const d = to - from;
+  return d >= 0 ? d * price : -Math.round(-d * price * BALANCE.vehicleRefund);
 }
 
 /** Saatte çalışan araç sayısı (sefer yoksa 0). */

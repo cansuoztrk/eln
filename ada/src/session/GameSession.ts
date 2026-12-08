@@ -1013,6 +1013,22 @@ export class GameSession {
     if (!res.ok) this.report(res, null);
   }
 
+  /** Raylı hattın araç sayısını değiştirir (fark kadar alınır ya da satılır). */
+  setLineVehicles(id: number, vehicles: number): boolean {
+    if (!this.game) return false;
+    const res = this.game.updateLine(id, { vehicles });
+    this.report(res, null);
+    return res.ok;
+  }
+
+  /** Raylı hat başka bir araç sayısıyla nasıl çalışırdı (depo yeri, aralık; kayda dokunmaz). */
+  previewLineVehicles(id: number, vehicles: number): LinePlan | null {
+    const game = this.game;
+    const line = game?.sim.transit.lineOf(id);
+    if (!game || !line) return null;
+    return game.previewLine({ ...line, vehicles }, id);
+  }
+
   renameLine(id: number, name: string): void {
     if (!this.game) return;
     const res = this.game.updateLine(id, { name });

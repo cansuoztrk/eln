@@ -11,6 +11,7 @@ import { roadTileProblem } from "../game/rules/roads";
 import { trackPlanMeters, trackPlanUpkeep, trackTileProblem } from "../game/rules/rail";
 import { TRACK_TYPES } from "../game/catalog/rail";
 import { formatKm } from "../ui/format";
+import { modeLineTitle, STOP_WORDS } from "../ui/modes";
 import { BRIDGE_TYPES, roadTypeDef, TILE_METERS } from "../game/catalog/transport";
 import { isStopFor, LINE_COLORS, type LinePlan } from "../game/transport/lines";
 import { NETWORK_NAMES, type NetworkKind } from "../game/sim/networks";
@@ -813,13 +814,14 @@ export class LineTool extends BaseTool {
     }
     const r = this.host.pick(p, true);
     const world = this.game.world;
-    const kind = d.mode === "bus" ? "otobüs durağı" : "feribot terminali";
+    const words = STOP_WORDS[d.mode];
     if (r.buildingId) {
       const b = world.buildings.get(r.buildingId)!;
       const def = getBuildingDef(b.defId);
-      if (!isStopFor(d.mode, b.defId)) {
+      const problem = this.game.stopProblem(d.mode, b.id);
+      if (problem) {
         this.setHover(0);
-        hint(p, { title: def.name, lines: [`Bu yapı ${kind} değil.`], cost: null, tone: "error" });
+        hint(p, { title: def.name, lines: [problem], cost: null, tone: "error" });
         return;
       }
       this.setHover(b.id);
@@ -857,13 +859,13 @@ export class LineTool extends BaseTool {
       return;
     }
     hint(p, {
-      title: d.mode === "bus" ? "Otobüs hattı" : "Feribot hattı",
+      title: modeLineTitle(d.mode),
       lines: [
         d.insert
-          ? `Araya eklenecek ${kind}na tıkla · Esc eklemeyi geri alır.`
+          ? `Araya eklenecek ${words.dat} tıkla · Esc eklemeyi geri alır.`
           : d.stops.length
-            ? `Sıradaki ${kind}na tıkla · Esc son adımı geri alır.`
-            : `İlk ${kind}na tıkla.`,
+            ? `Sıradaki ${words.dat} tıkla · Esc son adımı geri alır.`
+            : `İlk ${words.dat} tıkla.`,
       ],
       cost: null,
       tone: "info",

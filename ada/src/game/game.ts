@@ -9,11 +9,12 @@ import { applyPlacement, checkPlacement, removeBuilding, type PlacementCheck } f
 import { applyRoad, applyRoadRemoval, planRoad, planRoadRemoval, roadPath, type RoadPlan, type RoadRemovalPlan } from "./rules/roads";
 import { applyBridge, planBridge, type BridgePlan } from "./rules/bridges";
 import { BRIDGE_TYPES, DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, isRailMode, LINE_VEHICLES, MODES, roadTypeDef, type BridgeTypeId, type LineModeId, type RoadTypeId } from "./catalog/transport";
-import { RAIL_VEHICLES, trackTypeDef, type TrackLevel, type TrackTypeId } from "./catalog/rail";
+import { trackTypeDef, type TrackLevel, type TrackTypeId } from "./catalog/rail";
 import { applyTrack, applyTrackRemoval, planTrack, planTrackRemoval, preferredTrackPath, trackPath, type TrackPlan, type TrackRemovalPlan } from "./rules/rail";
 import { removalCuts } from "./transport/connectivity";
 import {
   DEFAULT_SCHEDULE,
+  fleetChangeCost,
   isStopFor,
   LINE_COLORS,
   normalizeHeadway,
@@ -518,16 +519,11 @@ export class Game {
     return `${MODES[mode].name} hattına yalnızca şu yapılar durak olabilir: ${names.join(", ")}.`;
   }
 
-  /** Raylı hat aracının alış fiyatı (₺). */
-  vehiclePrice(mode: LineModeId): number {
-    return isRailMode(mode) ? RAIL_VEHICLES[mode].price : 0;
-  }
-
   /** Araç satın alınacaksa depoda yeri olmalı (yer yoksa tren çalışamaz; para boşa gider). */
-  private fleetProblem(plan: LinePlan, vehicles: number): string | null {
-    if (!isRailMode(plan.line.mode) || !plan.ok) return null;
-    const fleet = plan.fleet ?? 0;
-    return vehicles > fleet ? `Depolarda yalnızca ${fleet} araçlık yer var: önce depo kur ya da araç sayısını azalt.` : null;
+  fleetProblem(plan: LinePlan, vehicles: number): string | null {
+    if (!isRailMode(plan.line.mode) || !plan.rail) return null;
+    const room = plan.rail.room;
+    return vehicles > room ? `Depolarda bu hat için yalnızca ${room} araçlık yer var: önce depo kur ya da araç sayısını azalt.` : null;
   }
 
   createLine(d: LineDraft): ActionResult & { line?: TransitLine } {
@@ -544,7 +540,7 @@ export class Game {
     const fleet = this.fleetProblem(plan, draft.vehicles);
     if (fleet) return { ok: false, message: fleet };
     const v = LINE_VEHICLES[draft.mode];
-    const price = draft.vehicles * this.vehiclePrice(draft.mode);
+    const price = fleetChangeCost(draft.mode, 0, draft.vehicles);
     if (price > 0 && !this.spend(price, `${draft.name}: ${draft.vehicles} ${v.name.toLocaleLowerCase("tr")}`, "vehicles")) return { ok: false, message: "Bütçe yetersiz." };
     const { id: _id, ...fields } = draft;
     const line = transit.addLine(fields);
@@ -600,12 +596,8 @@ export class Game {
     // Araç alımı ya da satışı (raylı hat): fark kadar ödenir ya da kısmen iade edilir.
     const delta = draft.vehicles - cur.vehicles;
     const vname = LINE_VEHICLES[cur.mode].name.toLocaleLowerCase("tr");
-    const unit = this.vehiclePrice(cur.mode);
-    let cost = 0;
-    if (delta > 0) {
-      cost = delta * unit;
-      if (!this.spend(cost, `${draft.name}: ${delta} ${vname} alındı`, "vehicles")) return { ok: false, message: "Bütçe yetersiz." };
-    }
+    let cost = fleetChangeCost(cur.mode, cur.vehicles, draft.vehicles);
+    if (delta > 0 && !this.spend(cost, `${draft.name}: ${delta} ${vname} alındı`, "vehicles")) return { ok: false, message: "Bütçe yetersiz." };
     transit.updateLine(id, {
       name: draft.name,
       stops: draft.stops,
@@ -617,11 +609,8 @@ export class Game {
       nightHeadway: draft.nightHeadway,
       vehicles: draft.vehicles,
     });
-    if (delta < 0) {
-      const back = Math.round(-delta * unit * BALANCE.vehicleRefund);
-      this.refund(back, `${draft.name}: ${-delta} ${vname} satıldı`, "vehicles");
-      cost = -back;
-    }
+    if (delta < 0) this.refund(-cost, `${draft.name}: ${-delta} ${vname} satıldı`, "vehicles");
+    else if (delta === 0) cost = 0;
     this.sim.onLinesChanged();
     this.events.emit("lines", transit.version);
     this.touch();
@@ -635,7 +624,7 @@ export class Game {
     const line = transit.lineOf(id);
     if (!line || !transit.removeLine(id)) return { ok: false, message: "Hat bulunamadı." };
     // Raylı hattın araçları satılır (alış fiyatının bir kısmı iade).
-    const back = Math.round(line.vehicles * this.vehiclePrice(line.mode) * BALANCE.vehicleRefund);
+    const back = -fleetChangeCost(line.mode, line.vehicles, 0);
     if (back > 0) this.refund(back, `${line.name}: ${line.vehicles} ${LINE_VEHICLES[line.mode].name.toLocaleLowerCase("tr")} satıldı`, "vehicles");
     this.sim.onLinesChanged();
     this.events.emit("lines", transit.version);

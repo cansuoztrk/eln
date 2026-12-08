@@ -120,6 +120,25 @@ export function segmentDistanceAt(u: number, w: number, vm: number, a: number, b
   return Math.min(d, d1 + d2 + vp * tau - 0.5 * b * tau * tau);
 }
 
+/** Profilde trenin ulaştığı en yüksek hız (km/sa): her kesimde hızlanma ve fren payıyla varılabilen tepe. */
+export function profilePeakKmh(p: SpeedProfile): number {
+  let peak = 0;
+  for (let k = 0; k < p.len.length; k++) {
+    const u = p.v[k];
+    const w = p.v[k + 1];
+    const vp = Math.min(p.vmax[k], Math.sqrt((2 * p.accel * p.decel * p.len[k] + p.decel * u * u + p.accel * w * w) / (p.accel + p.decel)));
+    if (vp > peak) peak = vp;
+  }
+  return peak * 3.6;
+}
+
+/** Profilin izin verdiği en yüksek hız (km/sa): kesimlerdeki ray, viraj ve araç sınırlarının en büyüğü. */
+export function profileLimitKmh(p: SpeedProfile): number {
+  let m = 0;
+  for (let k = 0; k < p.vmax.length; k++) if (p.vmax[k] > m) m = p.vmax[k];
+  return m * 3.6;
+}
+
 /**
  * Durum dizisi boyunca hız profili. Tren ilk durumda durur, son durumda durur; aradaki her
  * karede viraj sınırı, her kesimde ray ve araç sınırı geçerlidir.

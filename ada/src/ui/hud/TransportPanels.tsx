@@ -1,17 +1,22 @@
 import { useState } from "react";
 import { getBuildingDef } from "../../game/catalog/buildings";
-import { BRIDGE_TYPES, LINE_VEHICLES, roadTypeDef, TILE_METERS, type LineModeId } from "../../game/catalog/transport";
-import { formatMoney, formatNumber } from "../../game/economy/economy";
+import { RAIL_VEHICLES, type RailModeId } from "../../game/catalog/rail";
+import { BRIDGE_TYPES, isRailMode, LINE_MODES, LINE_VEHICLES, MODES, roadTypeDef, TILE_METERS, type LineModeId } from "../../game/catalog/transport";
+import { formatFare, formatMoney, formatNumber } from "../../game/economy/economy";
 import { bridgeSpanAt } from "../../game/rules/bridges";
 import { TRANSIT } from "../../game/sim/balance";
 import { LEVEL_NAMES, MODE_KEYS, MODE_NAMES, type TrafficLevel } from "../../game/sim/TrafficSystem";
 import { TRAFFIC_COLORS } from "../../game/sim/transportLayers";
-import { isLoop, LINE_COLORS, lineDailyCost, nightVehicles, runsPerDay, serviceHours, type LinePlan } from "../../game/transport/lines";
+import { fleetChangeCost, headwayChoices, isLoop, isStopFor, LINE_COLORS, lineCode, lineDailyCost, MAX_LINE_VEHICLES, nightVehicles, planHeadwayAt, planRunsPerDay, serviceHours, type LinePlan } from "../../game/transport/lines";
 import type { Game } from "../../game/game";
+import { entranceTarget, stationName } from "../../game/transport/stations";
+import { profilePeakKmh } from "../../game/transport/RailNetwork";
 import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { formatKm, formatMinutes } from "../format";
+import { MODE_ICON, modeLineTitle, STOP_WORDS } from "../modes";
+import { FleetStepper, fleetPriceText } from "./LineFleet";
 import { Meter, pct, Row } from "./Panels";
 import { ScheduleFields, scheduleSummary } from "./ScheduleFields";
 import { useRevealMap } from "./sheet";
@@ -287,7 +292,175 @@ export function RoadDetails({ tile }: { tile: number }) {
 
 function stopName(game: Game, id: number): string {
   const b = game.world.buildings.get(id);
-  return b ? getBuildingDef(b.defId).name : "Durak";
+  return b ? stationName(game.world, b) : "Durak";
+}
+
+/**
+ * Durak, istasyon, metro girişi ya da depo seçilince yapı ayrıntısına eklenen bölüm: uğrayan
+ * hatlar, istasyonun kapasitesi ve dünkü yoğunluğu, girişin bağlandığı istasyon, depo yeri.
+ * Hepsi hat çözümünden ve son tamamlanan günün kayıtlarından okunur.
+ */
+export function StopInfo({ id }: { id: number }) {
+  useUI((s) => s.sim?.version);
+  useUI((s) => s.worldRevision);
+  const game = session.game;
+  const b = game?.world.buildings.get(id);
+  if (!game || !b) return null;
+  const world = game.world;
+  const def = getBuildingDef(b.defId);
+  const transit = game.sim.transit;
+  const modes = LINE_MODES.filter((m) => isStopFor(m, b.defId));
+  const st = def.station ?? null;
+  const entrance = def.entrance ?? null;
+  const depot = def.depot ?? null;
+  if (!modes.length && !entrance && !depot) return null;
+  const plans = [...transit.plans().values()];
+  if (entrance) {
+    const target = entranceTarget(world, b);
+    return (
+      <>
+        <h4>Giriş</h4>
+        <ul className="facts" data-testid="entrance-info">
+          <Fact label="Bağlı istasyon" value={target ? stationName(world, target.station) : `yok: ${entrance.range} kare içinde istasyon yok`} tone={target ? undefined : "warn"} />
+          <Fact label="Girişten perona" value={formatMinutes(entrance.walkMinutes)} />
+        </ul>
+        <p className="muted small">Giriş, bağlandığı istasyonun yürüme alanını kendi çevresine genişletir.</p>
+      </>
+    );
+  }
+  if (depot) {
+    const using = plans.filter((p) => p.rail?.depots.includes(id));
+    const capOf = (d: number) => {
+      const o = world.buildings.get(d);
+      return o ? (getBuildingDef(o.defId).depot?.capacity ?? 0) : 0;
+    };
+    const total = using[0]?.rail?.depots.reduce((sum, d) => sum + capOf(d), 0) ?? depot.capacity;
+    const used = using.reduce((sum, p) => sum + (p.rail?.stabled ?? 0) * (isRailMode(p.line.mode) ? RAIL_VEHICLES[p.line.mode].depotSlots : 1), 0);
+    return (
+      <>
+        <h4>Depo</h4>
+        <ul className="facts" data-testid="depot-info">
+          <Fact label="Bu deponun yeri" value={`${depot.capacity} araç`} />
+          <Fact label="Bağlı ray ağındaki bütün depolar" value={`${used} / ${total} yer dolu`} tone={used >= total && total > 0 ? "warn" : undefined} testId="depot-used" />
+        </ul>
+        {using.length > 0 ? (
+          <div className="chips">
+            {using.map((p) => (
+              <LineChip key={p.line.id} plan={p} />
+            ))}
+          </div>
+        ) : (
+          <p className="muted small">Bu depoyu kullanan hat yok. Hat, raylarına bağlı çalışan bir depo ister.</p>
+        )}
+      </>
+    );
+  }
+  const serving = plans.filter((p) => p.line.stops.includes(id));
+  const day = transit.stationDay.get(id);
+  const crowd = transit.stationCrowding.get(id) ?? 0;
+  const entrances = st ? transit.entrancesOf(id) : [];
+  return (
+    <>
+      <h4>{st ? "İstasyon" : "Durak"}</h4>
+      {st && (
+        <ul className="facts" data-testid="station-info">
+          <Fact label="Ad" value={stationName(world, b)} />
+          <Fact label="Saatlik kapasite" value={`${formatNumber(st.capacityPerHour)} yolcu (biniş + iniş)`} />
+          {st.transferMinutes > 0 && <Fact label="Hat değiştirme" value={formatMinutes(st.transferMinutes)} />}
+          {entrances.length > 0 && <Fact label="Bağlı giriş" value={`${entrances.length}`} />}
+          {day ? (
+            <>
+              <Fact label="Dün biniş + iniş" value={formatNumber(Math.round(day.flow))} testId="station-flow" />
+              {day.flow >= 0.5 && (
+                <Fact label="En yoğun saat" value={`${String(day.hour).padStart(2, "0")}.00 · kapasitenin ${pct(day.ratio)}`} tone={day.ratio > 1 ? "warn" : undefined} testId="station-peak" />
+              )}
+            </>
+          ) : (
+            <Fact label="Yoğunluk" value="ilk gün sonunda hesaplanır" />
+          )}
+          {crowd > 0 && <Fact label="Kalabalık" value={`+${formatNumber(crowd, 1)} dk algılanan süre`} tone="warn" testId="station-crowding" />}
+        </ul>
+      )}
+      {serving.length > 0 ? (
+        <div className="chips" data-testid="stop-lines">
+          {serving.map((p) => (
+            <LineChip key={p.line.id} plan={p} />
+          ))}
+        </div>
+      ) : (
+        <p className="muted small">Buradan geçen hat yok.</p>
+      )}
+      <div className="row wrap">
+        {modes.map((m) => (
+          <button
+            key={m}
+            type="button"
+            className="btn btn-ghost small"
+            onClick={() => {
+              session.startLine(m);
+              session.addLineStop(id);
+            }}
+            data-testid={`stop-new-line-${m}`}
+          >
+            <Icon name={MODE_ICON[m]} size={16} /> Buradan {MODES[m].name.toLocaleLowerCase("tr")} hattı
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Raylı hattın araçları: alınacak ya da satılacak sayı seçilir, bedeli görülür, onaylanınca
+ * hatta yazılır. Depo yeri, diğer hatların araçları düşülerek hattın o sayıyla çözümünden gelir.
+ */
+function FleetEditor({ id, plan }: { id: number; plan: LinePlan }) {
+  const line = plan.line;
+  const mode = line.mode as RailModeId;
+  const owned = line.vehicles;
+  const [want, setWant] = useState(owned);
+  const money = useUI((s) => s.money);
+  const unlimited = useUI((s) => s.unlimited);
+  const changed = want !== owned;
+  const draft = changed ? session.previewLineVehicles(id, want) : null;
+  const cost = fleetChangeCost(mode, owned, want);
+  const buying = want > owned;
+  const block = buying && draft ? (draft.ok ? session.game?.fleetProblem(draft, want) : draft.problems[0]) : null;
+  const short = cost > 0 && !unlimited && cost > money;
+  const room = (draft ?? plan).rail?.room;
+  return (
+    <div className="fleet-fields" data-testid="line-fleet">
+      <FleetStepper mode={mode} value={want} onChange={setWant} testPrefix="fleet" />
+      <button type="button" className="btn btn-ghost small" disabled={!plan.needed || plan.needed === want} onClick={() => setWant(Math.min(MAX_LINE_VEHICLES, plan.needed))} data-testid="fleet-vehicles-needed">
+        Sefer aralığı için gereken kadar{plan.needed ? ` (${plan.needed})` : ""}
+      </button>
+      <p className="muted small">
+        {fleetPriceText(mode)}
+        {room !== undefined ? ` Depolarda bu hat için ${room} araçlık yer var.` : ""}
+      </p>
+      {changed && (
+        <>
+          {(block || short) && (
+            <ul className="problems" data-testid="fleet-problems">
+              {[block, short ? "Bütçe yetersiz." : null].filter(Boolean).map((p) => (
+                <li key={p}>
+                  <Icon name="alert" size={14} /> {p}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="row wrap">
+            <button type="button" className="btn btn-primary" disabled={!!block || short} onClick={() => session.setLineVehicles(id, want)} data-testid="fleet-apply">
+              {buying ? `${want - owned} araç al (−${formatMoney(cost)})` : `${owned - want} araç sat (+${formatMoney(-cost)})`}
+            </button>
+            <button type="button" className="btn" onClick={() => setWant(owned)}>
+              Vazgeç
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function LineDetails({ id }: { id: number }) {
@@ -301,28 +474,36 @@ export function LineDetails({ id }: { id: number }) {
   const line = plan.line;
   const mode = line.mode;
   const v = LINE_VEHICLES[mode];
+  const rail = isRailMode(mode);
+  const words = STOP_WORDS[mode];
   const day = transit.lastDay.get(id) ?? null;
   const crowd = transit.crowding.get(id) ?? 0;
   const fare = transit.fares[mode];
-  const runs = runsPerDay(line);
-  const hourly = (60 / line.headway) * v.capacity;
+  // Etkin aralık: raylı hatta araç sayısı ya da tek hatlı kesim aralığı uzatabilir (otobüste hattın aralığı).
+  const headway = plan.ok ? plan.headway : line.headway;
+  const runs = planRunsPerDay(plan);
+  const hourly = (60 / headway) * v.capacity;
   const night = serviceHours(line).night > 0;
   const nightCount = nightVehicles(plan);
+  const nightHeadway = night ? planHeadwayAt(plan, line.lastHour % 24) : 0;
   const ferry = mode === "ferry";
   const loop = isLoop(line);
   const stopNo = new Map(line.stops.map((s, k) => [s, k + 1]));
   const forward = plan.legs.filter((_, k) => !plan.order.reversed[k]);
   const profit = day ? day.revenue - day.cost : 0;
+  const code = MODES[mode].code ? lineCode(line) : null;
+  const refund = -fleetChangeCost(mode, line.vehicles, 0);
   return (
     <>
       <header className="panel-head" data-testid="line-details">
         <div>
           <div className="eyebrow">
-            <span className="type-swatch inline" style={{ background: lineColor(plan) }} aria-hidden="true" /> {ferry ? "Feribot hattı" : "Otobüs hattı"}
+            <span className="type-swatch inline" style={{ background: lineColor(plan) }} aria-hidden="true" /> {code && <strong data-testid="line-code">{code} · </strong>}
+            {modeLineTitle(mode)}
           </div>
           <h3 data-testid="details-title">{line.name}</h3>
           <span className="level">
-            {line.stops.length} {ferry ? "terminal" : "durak"} · {loop ? "halka" : "gidiş-dönüş"}
+            {line.stops.length} {words.count} · {loop ? "halka" : "gidiş-dönüş"}
           </span>
         </div>
         <button type="button" className="icon-btn" onClick={() => session.selectLine(null)} aria-label="Kapat" title="Kapat (Esc)">
@@ -342,39 +523,64 @@ export function LineDetails({ id }: { id: number }) {
           ))}
         </ul>
       )}
+      {plan.ok && plan.warnings.length > 0 && (
+        <ul className="problems warn" data-testid="line-warnings">
+          {plan.warnings.map((p) => (
+            <li key={p}>
+              <Icon name="alert" size={15} /> {p}
+            </li>
+          ))}
+        </ul>
+      )}
       <ul className="facts" data-testid="line-facts">
-        {ferry && <Fact label="Terminaller" value={line.stops.map((s) => stopName(game, s)).join(loop ? " → " : " ↔ ")} />}
+        {(ferry || rail) && <Fact label={ferry ? "Terminaller" : "İstasyonlar"} value={line.stops.map((s) => stopName(game, s)).join(loop ? " → " : " ↔ ")} />}
         <Fact label="Hat uzunluğu (bir tur)" value={formatKm(plan.meters)} />
         <Fact label="Bir tur" value={formatMinutes(plan.cycle)} testId="line-cycle" />
-        <Fact label="Araç" value={`${plan.vehicles} ${v.name.toLocaleLowerCase("tr")}${night ? ` · gece ${nightCount}` : ""}`} testId="line-vehicles" />
+        <Fact
+          label="Araç"
+          value={
+            rail
+              ? `${plan.vehicles} çalışıyor · ${line.vehicles} satın alınmış${night ? ` · gece ${nightCount}` : ""}`
+              : `${plan.vehicles} ${v.name.toLocaleLowerCase("tr")}${night ? ` · gece ${nightCount}` : ""}`
+          }
+          testId="line-vehicles"
+        />
+        {rail && plan.ok && <Fact label="Etkin sefer aralığı" value={`${formatNumber(Math.round(headway * 10) / 10, 1)} dk`} tone={headway > line.headway ? "warn" : undefined} testId="line-headway" />}
         <Fact label="Günlük sefer" value={formatNumber(runs, 1)} testId="line-runs" />
         <Fact label="Kapasite" value={`${v.capacity} yolcu/araç · saatte ${formatNumber(hourly)} yolcu`} />
-        {night && <Fact label="Gece kapasitesi" value={`saatte ${formatNumber((60 / line.nightHeadway) * v.capacity)} yolcu`} testId="line-night-capacity" />}
-        <Fact label={ferry ? "Ortalama bekleme" : "Durakta ortalama bekleme"} value={formatMinutes(line.headway / 2)} />
+        {night && nightHeadway > 0 && <Fact label="Gece kapasitesi" value={`saatte ${formatNumber((60 / nightHeadway) * v.capacity)} yolcu`} testId="line-night-capacity" />}
+        <Fact label={ferry ? "Ortalama bekleme" : rail ? "Peronda ortalama bekleme" : "Durakta ortalama bekleme"} value={formatMinutes(headway / 2)} />
         {crowd > 0 && <Fact label="Kalabalık" value={`+${formatNumber(crowd, 1)} dk algılanan süre (araçlar dolu)`} tone="warn" />}
-        <Fact label="Bilet" value={formatMoney(fare)} />
+        <Fact label="Bilet" value={formatFare(fare)} />
       </ul>
       <h4>Sefer aralığı</h4>
       <div className="chips choose" role="group" aria-label="Sefer aralığı">
-        {TRANSIT.headways.map((h) => (
+        {headwayChoices(mode).map((h) => (
           <button key={h} type="button" className={`chip${line.headway === h ? " on" : ""}`} aria-pressed={line.headway === h} onClick={() => session.setLineHeadway(id, h)} data-testid={`line-headway-${h}`}>
             {h} dk
           </button>
         ))}
       </div>
+      {plan.minHeadway > 0 && <p className="muted small">Tek hatlı kesim yüzünden bu hatta sefer aralığı en az {plan.minHeadway} dk.</p>}
       <ScheduleFields value={line} onChange={(patch) => session.setLineSchedule(id, patch)} testPrefix="line" />
+      {rail && (
+        <>
+          <h4>Araçlar</h4>
+          <FleetEditor key={line.vehicles} id={id} plan={plan} />
+        </>
+      )}
       {plan.ok && forward.length > 0 && (
         <details className="fold">
           <summary>
-            <span className="muted small">{ferry ? "Yolculuk süreleri" : "Duraklar arası"}</span>
+            <span className="muted small">{ferry || rail ? "Yolculuk süreleri" : "Duraklar arası"}</span>
             <strong>{forward.length} bacak</strong>
           </summary>
           <ul className="facts legs fold-body" data-testid="line-legs">
             {forward.map((leg, k) => (
               <Fact
                 key={k}
-                label={`${stopNo.get(leg.from) ?? "?"} → ${stopNo.get(leg.to) ?? "?"}${ferry ? ` · ${stopName(game, leg.from)} → ${stopName(game, leg.to)}` : ""}`}
-                value={`${formatMinutes(leg.minutes)} · ${formatKm(leg.meters)}`}
+                label={`${stopNo.get(leg.from) ?? "?"} → ${stopNo.get(leg.to) ?? "?"}${ferry || rail ? ` · ${stopName(game, leg.from)} → ${stopName(game, leg.to)}` : ""}`}
+                value={`${formatMinutes(leg.minutes)} · ${formatKm(leg.meters)}${leg.rail ? ` · en çok ${Math.round(profilePeakKmh(leg.rail.profile))} km/sa` : ""}`}
               />
             ))}
           </ul>
@@ -409,7 +615,7 @@ export function LineDetails({ id }: { id: number }) {
         {confirm ? (
           <>
             <button type="button" className="btn btn-danger" onClick={() => session.deleteLine(id)} data-testid="line-delete-confirm">
-              <Icon name="trash" /> Evet, sil
+              <Icon name="trash" /> {refund > 0 ? `Evet, sil (araçlar satılır: +${formatMoney(refund)})` : "Evet, sil"}
             </button>
             <button type="button" className="btn" onClick={() => setConfirm(false)}>
               Vazgeç
@@ -465,12 +671,12 @@ function FareControl({ mode }: { mode: LineModeId }) {
   const max = TRANSIT.maxFare[mode];
   return (
     <div className="kv fare">
-      <span className="kv-label">{mode === "bus" ? "Otobüs bileti" : "Feribot bileti"}</span>
+      <span className="kv-label">{MODES[mode].name} bileti</span>
       <span className="stepper">
         <button type="button" className="icon-btn small" aria-label="Bileti düşür" disabled={fare <= 0} onClick={() => set(fare - TRANSIT.fareStep)} data-testid={`fare-${mode}-down`}>
           −
         </button>
-        <strong data-testid={`fare-${mode}`}>{formatMoney(fare)}</strong>
+        <strong data-testid={`fare-${mode}`}>{formatFare(fare)}</strong>
         <button type="button" className="icon-btn small" aria-label="Bileti artır" disabled={fare >= max} onClick={() => set(fare + TRANSIT.fareStep)} data-testid={`fare-${mode}-up`}>
           +
         </button>
@@ -540,7 +746,7 @@ export function TransportPanel() {
       <section>
         <h4>Hatlar</h4>
         {plans.length === 0 ? (
-          <p className="muted small">Henüz hat yok. Otobüs durakları ya da feribot terminalleri kur, sonra Hat aracıyla sırayla seç.</p>
+          <p className="muted small">Henüz hat yok. Durak, terminal ya da istasyon kur; sonra aşağıdan hat türünü seçip duraklarını haritada sırayla işaretle.</p>
         ) : (
           <ul className="line-list" data-testid="line-list">
             {plans.map((p) => {
@@ -557,8 +763,11 @@ export function TransportPanel() {
                     data-testid={`line-row-${p.line.id}`}
                   >
                     <span className="dot" style={{ background: lineColor(p) }} aria-hidden="true" />
-                    <Icon name={p.line.mode === "bus" ? "bus" : "ferry"} size={16} />
-                    <span className="grow">{p.line.name}</span>
+                    <Icon name={MODE_ICON[p.line.mode]} size={16} />
+                    <span className="grow">
+                      {MODES[p.line.mode].code && <strong className="line-code">{lineCode(p.line)} </strong>}
+                      {p.line.name}
+                    </span>
                     <span className={p.ok ? "muted small" : "minus small"}>{p.ok ? (day ? `${formatNumber(Math.round(day.carried))} yolcu/gün` : "ilk gün bekleniyor") : "çalışmıyor"}</span>
                   </button>
                 </li>
@@ -568,18 +777,24 @@ export function TransportPanel() {
         )}
       </section>
       <section>
+        <h4>Yeni hat</h4>
+        <div className="mode-grid" role="group" aria-label="Yeni hat türü">
+          {LINE_MODES.map((m) => (
+            <button key={m} type="button" onClick={() => session.startLine(m)} data-testid={`new-${m}-line`}>
+              <Icon name={MODE_ICON[m]} size={18} />
+              <span>{MODES[m].name}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+      <section>
         <h4>Bilet ücretleri</h4>
-        <FareControl mode="bus" />
-        <FareControl mode="ferry" />
+        {LINE_MODES.map((m) => (
+          <FareControl key={m} mode={m} />
+        ))}
         <small className="muted">Bilet geliri taşınan yolcudan gün sonunda kasaya girer. Pahalı bilet bazı yolcuları otomobile ya da yürümeye yöneltir.</small>
       </section>
       <div className="pp-actions">
-        <button type="button" className="btn" onClick={() => session.startLine("bus")} data-testid="new-bus-line">
-          <Icon name="bus" size={18} /> Otobüs hattı
-        </button>
-        <button type="button" className="btn" onClick={() => session.startLine("ferry")} data-testid="new-ferry-line">
-          <Icon name="ferry" size={18} /> Feribot hattı
-        </button>
         <button type="button" className="btn" onClick={() => session.openStats("transport")}>
           <Icon name="chart" size={18} /> Ayrıntılar
         </button>

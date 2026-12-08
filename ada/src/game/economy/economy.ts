@@ -138,6 +138,11 @@ export function formatMoney(value: number): string {
   return `${moneyFmt.format(Math.round(value))} ₺`;
 }
 
+/** Bilet ücreti: çeyrek lira adımlarıyla (1,25 ₺); tam liralar küsuratsız (2 ₺). */
+export function formatFare(value: number): string {
+  return `${new Intl.NumberFormat("tr-TR", { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 }).format(value)} ₺`;
+}
+
 export function formatNumber(value: number, digits = 0): string {
   return new Intl.NumberFormat("tr-TR", { maximumFractionDigits: digits }).format(value);
 }

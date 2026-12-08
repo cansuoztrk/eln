@@ -233,6 +233,11 @@ export class TransitSystem implements TransitAccess {
     return this.plans().get(id) ?? null;
   }
 
+  /** İstasyona bağlı çalışan metro girişleri (kimlik sırasıyla; durak ağının kullandığıyla aynı). */
+  entrancesOf(stationId: number): Building[] {
+    return entranceLinks(this.city.world, this.isActive).get(stationId) ?? [];
+  }
+
   lineOf(id: number): TransitLine | null {
     return this.lines.find((l) => l.id === id) ?? null;
   }

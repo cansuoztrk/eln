@@ -1,12 +1,15 @@
 import { getBuildingDef } from "../catalog/buildings";
-import { axisDirs, oppositeDir, RAIL_VEHICLES, railFamilyOf, railLevelOf, trackTypeDef, trainLengthM, type RailModeId } from "../catalog/rail";
-import type { Building } from "../world/world";
+import { axisDirs, oppositeDir, RAIL_VEHICLES, railFamilyOf, railLevelOf, STOP_SPACING_RATIO, trackTypeDef, trainLengthM, type RailModeId } from "../catalog/rail";
+import type { Building, World } from "../world/world";
 import type { LinePlan, PlanContext, TransitLine } from "./lines";
 import { isLoop, stopLabel } from "./lines";
+import { stationName } from "./stations";
 import {
   depotOf,
   depotTiles,
   platformFits,
+  profileLimitKmh,
+  profilePeakKmh,
   railState,
   speedProfile,
   stateHeading,
@@ -26,6 +29,8 @@ export interface RailPlanInfo {
   depots: number[];
   /** Depoda yer bulunan araç (satın alınanlardan). */
   stabled: number;
+  /** Bu hattın araçları için depolarda kalan yer (araç; önceki hatların kullandığı yer düşülür). */
+  room: number;
   /** Tek hatlı kesimlerin bir turdaki toplam uzunluğu (m). */
   singleTrackMeters: number;
 }
@@ -182,6 +187,8 @@ export function planRailLine(line: TransitLine, ctx: PlanContext, plan: LinePlan
   plan.cycle = plan.legs.reduce((m, l) => m + l.minutes + veh.dwellMinutes, 0);
   // Tek hatta iki yönlü işletme: bir tren kesimi geçmeden karşıdan gelen giremez.
   plan.minHeadway = loop || worstSingleMinutes <= 0 ? 0 : Math.ceil(2 * worstSingleMinutes + 0.5);
+  // Hedef aralık için gereken araç: depo ve filo denetimlerinden önce (oyuncu ne alacağını görür).
+  plan.needed = Math.max(1, Math.ceil(plan.cycle / Math.max(1, line.headway) - 1e-9));
 
   // Depo: hattın raylarına bağlı, çalışan, aynı aileden depolar; yer havuzu bileşen başına.
   const comp = rail.components(level);
@@ -199,8 +206,9 @@ export function planRailLine(line: TransitLine, ctx: PlanContext, plan: LinePlan
   const key = poolKey(level, c);
   const used = depotUse.get(key) ?? 0;
   const freeSlots = Math.max(0, capacity - used);
-  const stabled = Math.min(line.vehicles, Math.floor(freeSlots / veh.depotSlots));
-  plan.rail = { level, stopStates: best.deps, depots: depots.map((b) => b.id), stabled, singleTrackMeters: singleMeters };
+  const room = Math.floor(freeSlots / veh.depotSlots);
+  const stabled = Math.min(line.vehicles, room);
+  plan.rail = { level, stopStates: best.deps, depots: depots.map((b) => b.id), stabled, room, singleTrackMeters: singleMeters };
   const depotName = getDepotName(family);
   if (!depots.length) {
     problems.push(`Hattın raylarına bağlı, çalışan bir ${depotName} yok.`);
@@ -215,16 +223,51 @@ export function planRailLine(line: TransitLine, ctx: PlanContext, plan: LinePlan
     return;
   }
   depotUse.set(key, used + stabled * veh.depotSlots);
-  const needed = Math.max(1, Math.ceil(plan.cycle / Math.max(1, line.headway) - 1e-9));
+  const needed = plan.needed;
   const operating = Math.min(stabled, needed);
-  plan.needed = needed;
   plan.vehicles = operating;
   plan.fleet = stabled;
   plan.headway = Math.max(line.headway, plan.cycle / operating, plan.minHeadway);
-  if (stabled < line.vehicles) plan.warnings.push(`Depoda ${stabled} araçlık yer var; ${line.vehicles - stabled} araç çalışamıyor.`);
+  if (stabled < line.vehicles) plan.warnings.push(idleVehiclesWarning(stabled, line.vehicles));
   if (operating < needed) plan.warnings.push(`${needed} araç gerekiyor, ${operating} araç çalışıyor: sefer aralığı uzadı.`);
   if (plan.minHeadway > line.headway) plan.warnings.push(`Tek hatlı kesim yüzünden sefer aralığı en az ${plan.minHeadway} dk.`);
+  const spacing = stopSpacingWarning(plan, world, veh.name);
+  if (spacing) plan.warnings.push(spacing);
   plan.ok = true;
+}
+
+/**
+ * Durak aralığı uyarısı: gidiş yönündeki bacaklardan, trenin sınırın `STOP_SPACING_RATIO`'suna bile
+ * çıkamadığı (istasyonlar arası hızlanıp yeniden durmaya yetmeyen) olanlar. Hız gerçek profilden gelir.
+ */
+function stopSpacingWarning(plan: LinePlan, world: World, vehicleName: string): string | null {
+  let count = 0;
+  let w: { from: number; to: number; peak: number; limit: number } | null = null;
+  for (let k = 0; k < plan.legs.length; k++) {
+    const leg = plan.legs[k];
+    if (plan.order.reversed[k] || !leg.rail) continue;
+    const limit = profileLimitKmh(leg.rail.profile);
+    const peak = profilePeakKmh(leg.rail.profile);
+    if (limit <= 0 || peak >= STOP_SPACING_RATIO * limit) continue;
+    count++;
+    if (!w || peak / limit < w.peak / w.limit) w = { from: leg.from, to: leg.to, peak, limit };
+  }
+  if (!w) return null;
+  const name = (id: number) => {
+    const b = world.buildings.get(id);
+    return b ? stationName(world, b) : "?";
+  };
+  const what = vehicleName.toLocaleLowerCase("tr");
+  const where = `${name(w.from)} → ${name(w.to)}`;
+  const speed = `en çok ${Math.round(w.peak)} km/sa hıza çıkabiliyor (sınır ${Math.round(w.limit)} km/sa)`;
+  return count > 1
+    ? `İstasyonlar yakın: ${count} bacakta ${what} hızlanamadan fren yapıyor; en yavaşı ${where}, ${speed}.`
+    : `İstasyonlar yakın: ${where} arasında ${what} ${speed}.`;
+}
+
+/** Depoda yer bulamayan araçların uyarısı (arayüz, araç alımını engelleyen iletiyle yinelenmesin diye bunu tanır). */
+export function idleVehiclesWarning(stabled: number, vehicles: number): string {
+  return `Depoda ${stabled} araçlık yer var; ${vehicles - stabled} araç çalışamıyor.`;
 }
 
 function getDepotName(family: string): string {

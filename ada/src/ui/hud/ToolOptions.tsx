@@ -2,9 +2,10 @@ import { Fragment } from "react";
 import { availableTracksInCategory, TRACK_FAMILY_CATEGORY } from "../../game/catalog/availability";
 import { CATEGORIES, getBuildingDef } from "../../game/catalog/buildings";
 import { TRACK_TYPES } from "../../game/catalog/rail";
-import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, LINE_MODES, LINE_VEHICLES, MODES, ROAD_TYPE_ORDER, ROAD_TYPES, roadCapacity } from "../../game/catalog/transport";
-import { TRANSIT } from "../../game/sim/balance";
-import { LINE_COLORS, lineDailyCost } from "../../game/transport/lines";
+import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, isRailMode, LINE_MODES, LINE_VEHICLES, MODES, ROAD_TYPE_ORDER, ROAD_TYPES, roadCapacity } from "../../game/catalog/transport";
+import { fleetChangeCost, headwayChoices, isStopFor, LINE_COLORS, lineDailyCost, MAX_LINE_VEHICLES } from "../../game/transport/lines";
+import { idleVehiclesWarning } from "../../game/transport/railLines";
+import { stationName } from "../../game/transport/stations";
 import { formatKm, formatMinutes, TRACK_ROAD_TEXT } from "../format";
 import { formatMoney, formatNumber } from "../../game/economy/economy";
 import { networkTileCost } from "../../game/rules/networks";
@@ -15,6 +16,8 @@ import { session } from "../../session/GameSession";
 import { TERRAIN_OP_LABEL } from "../../session/tools";
 import { useUI, type RoadMode, type ToolId } from "../../store/ui";
 import { Icon } from "../common/icons";
+import { MODE_ICON, MODE_TIPS, STOP_WORDS } from "../modes";
+import { FleetStepper, fleetPriceText } from "./LineFleet";
 import { ScheduleFields } from "./ScheduleFields";
 
 const DIR_NAMES = ["güneye", "doğuya", "kuzeye", "batıya"];
@@ -180,28 +183,42 @@ function LineOptions() {
   // Taslağın çözümü dünyaya ve çalışan yapılara bağlıdır.
   useUI((s) => s.worldRevision);
   useUI((s) => s.sim?.version);
+  const money = useUI((s) => s.money);
+  const unlimited = useUI((s) => s.unlimited);
   const game = session.game;
   if (!d || !game) return null;
   const plan = session.linePreview();
-  const v = LINE_VEHICLES[d.mode];
-  const kind = d.mode === "bus" ? "otobüs durağı" : "feribot terminali";
+  const mode = d.mode;
+  const v = LINE_VEHICLES[mode];
+  const words = STOP_WORDS[mode];
   const transit = game.sim.transit;
-  const color = LINE_COLORS[(d.editing !== null ? (transit.lineOf(d.editing)?.color ?? 0) : transit.nextLineId - 1) % LINE_COLORS.length];
+  const cur = d.editing !== null ? transit.lineOf(d.editing) : null;
+  const color = LINE_COLORS[(d.editing !== null ? (cur?.color ?? 0) : transit.nextLineId - 1) % LINE_COLORS.length];
   const nameOf = (id: number) => {
     const b = game.world.buildings.get(id);
-    return b ? getBuildingDef(b.defId).name : "Yıkılmış durak";
+    return b ? stationName(game.world, b) : "Yıkılmış durak";
   };
-  const placeholder = d.editing !== null ? (transit.lineOf(d.editing)?.name ?? "") : `${MODES[d.mode].name} hattı ${transit.nextLineId}`;
-  const capacity = (60 / d.headway) * v.capacity;
+  const placeholder = d.editing !== null ? (cur?.name ?? "") : `${MODES[mode].name} hattı ${transit.nextLineId}`;
+  // Raylı hat: araçlar satın alınır; bedel taslağın sayısıyla düzenlenen hattın sayısı arasındaki farktır.
+  const rail = isRailMode(mode);
+  const owned = cur?.vehicles ?? 0;
+  const fleetCost = rail ? fleetChangeCost(mode, owned, d.vehicles) : 0;
+  const fleetBlock = rail && plan?.ok && d.vehicles > owned ? game.fleetProblem(plan, d.vehicles) : null;
+  const short = fleetCost > 0 && !unlimited && fleetCost > money;
+  const headway = plan?.ok ? plan.headway : d.headway;
+  const capacity = (60 / headway) * v.capacity;
+  const noStopBuildings = !d.stops.length && ![...game.world.buildings.values()].some((b) => isStopFor(mode, b.defId));
+  const stopCategory = getBuildingDef(MODES[mode].stopBuildings[0]).category;
+  const vname = v.name.toLocaleLowerCase("tr");
   return (
     <div className="tool-options">
-      <div className="segmented" role="group" aria-label="Hat türü">
+      <div className="mode-grid" role="group" aria-label="Hat türü">
         {LINE_MODES.map((m) => {
-          const locked = d.editing !== null || (d.stops.length > 0 && m !== d.mode);
+          const locked = d.editing !== null || (d.stops.length > 0 && m !== mode);
           return (
-            <button key={m} type="button" className={d.mode === m ? "on" : ""} aria-pressed={d.mode === m} disabled={locked} onClick={() => session.startLine(m)} data-testid={`line-mode-${m}`}>
-              <Icon name={m === "bus" ? "bus" : "ferry"} size={18} />
-              {MODES[m].name}
+            <button key={m} type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m} disabled={locked} onClick={() => m !== mode && session.startLine(m)} data-testid={`line-mode-${m}`}>
+              <Icon name={MODE_ICON[m]} size={18} />
+              <span>{MODES[m].name}</span>
             </button>
           );
         })}
@@ -213,7 +230,7 @@ function LineOptions() {
       {d.stops.length ? (
         <ol className="stop-list" aria-label="Duraklar">
           {d.stops.map((id, k) => {
-            const via = d.mode === "ferry" ? (d.waypoints[k]?.length ?? 0) : 0;
+            const via = mode === "ferry" ? (d.waypoints[k]?.length ?? 0) : 0;
             // Araya ekleme: iki durağın arasına (halkada son ile ilk durağın arasına da).
             const between = k < d.stops.length - 1 || (d.loop && d.stops.length >= 3);
             const here = d.insert?.at === k + 1;
@@ -249,7 +266,7 @@ function LineOptions() {
                     <span className="stop-num" aria-hidden="true">
                       +
                     </span>
-                    <span className="grow">Araya eklenecek {kind}nı haritada seç.</span>
+                    <span className="grow">Araya eklenecek {words.acc} haritada seç.</span>
                     <button type="button" className="btn btn-ghost small" onClick={() => session.endLineInsert()}>
                       Bitti
                     </button>
@@ -260,7 +277,19 @@ function LineOptions() {
           })}
         </ol>
       ) : (
-        <p className="muted small">Haritada sırayla {kind}na tıkla. {d.mode === "ferry" ? "İki terminal arasında denize tıklarsan feribot oradan geçer (kıyıyı dolaşmak ya da köprünün altından geçmek için)." : "Otobüs duraklar arasında yol ağındaki en hızlı güzergâhı kullanır."}</p>
+        <>
+          <p className="muted small" data-testid="line-tip">
+            Haritada sırayla {words.dat} tıkla. {MODE_TIPS[mode]}
+          </p>
+          {noStopBuildings && (
+            <p className="muted small" data-testid="line-no-stops">
+              Haritada henüz {words.kind} yok.{" "}
+              <button type="button" className="link-btn" onClick={() => session.openCategory(stopCategory)}>
+                Kurmak için yapılara bak
+              </button>
+            </p>
+          )}
+        </>
       )}
       <div className="segmented" role="group" aria-label="Hat düzeni">
         <button type="button" className={!d.loop ? "on" : ""} aria-pressed={!d.loop} onClick={() => session.updateLineDraft({ loop: false })}>
@@ -273,14 +302,32 @@ function LineOptions() {
       <div>
         <span className="muted small">Sefer aralığı</span>
         <div className="chips choose" role="group" aria-label="Sefer aralığı">
-          {TRANSIT.headways.map((h) => (
-            <button key={h} type="button" className={`chip${d.headway === h ? " on" : ""}`} aria-pressed={d.headway === h} onClick={() => session.updateLineDraft({ headway: h })}>
+          {headwayChoices(mode).map((h) => (
+            <button key={h} type="button" className={`chip${d.headway === h ? " on" : ""}`} aria-pressed={d.headway === h} onClick={() => session.updateLineDraft({ headway: h })} data-testid={`draft-headway-${h}`}>
               {h} dk
             </button>
           ))}
         </div>
       </div>
       <ScheduleFields value={d} onChange={(patch) => session.updateLineDraft(patch)} testPrefix="draft" />
+      {rail && (
+        <div className="fleet-fields">
+          <FleetStepper mode={mode} value={d.vehicles} onChange={(n) => session.updateLineDraft({ vehicles: n })} testPrefix="draft" />
+          <button
+            type="button"
+            className="btn btn-ghost small"
+            disabled={!plan?.needed || plan.needed === d.vehicles}
+            onClick={() => plan?.needed && session.updateLineDraft({ vehicles: Math.min(MAX_LINE_VEHICLES, plan.needed) })}
+            data-testid="draft-vehicles-needed"
+          >
+            Sefer aralığı için gereken kadar{plan?.needed ? ` (${plan.needed})` : ""}
+          </button>
+          <p className="muted small">
+            {fleetPriceText(mode)}
+            {plan?.rail ? ` Depolarda bu hat için ${plan.rail.room} araçlık yer var.` : ""}
+          </p>
+        </div>
+      )}
       {plan?.ok ? (
         <ul className="stat-lines" data-testid="line-preview">
           <li>
@@ -289,12 +336,27 @@ function LineOptions() {
               {formatMinutes(plan.cycle)} · {formatKm(plan.meters)}
             </strong>
           </li>
-          <li>
-            <span>Gereken araç</span>
-            <strong>
-              {plan.vehicles} {v.name.toLocaleLowerCase("tr")}
-            </strong>
-          </li>
+          {rail ? (
+            <>
+              <li>
+                <span>Çalışan araç</span>
+                <strong data-testid="line-preview-operating">
+                  {plan.vehicles} / gereken {plan.needed}
+                </strong>
+              </li>
+              <li>
+                <span>Etkin sefer aralığı</span>
+                <strong data-testid="line-preview-headway">{formatNumber(Math.round(plan.headway * 10) / 10, 1)} dk</strong>
+              </li>
+            </>
+          ) : (
+            <li>
+              <span>Gereken araç</span>
+              <strong>
+                {plan.vehicles} {vname}
+              </strong>
+            </li>
+          )}
           <li>
             <span>Kapasite</span>
             <strong>saatte {formatNumber(capacity)} yolcu</strong>
@@ -303,6 +365,17 @@ function LineOptions() {
             <span>İşletme gideri</span>
             <strong>{formatMoney(Math.round(lineDailyCost(plan)))}/gün</strong>
           </li>
+          {fleetCost !== 0 && (
+            <li>
+              <span>
+                {Math.abs(d.vehicles - owned)} araç {fleetCost > 0 ? "alınacak" : "satılacak"}
+              </span>
+              <strong className={fleetCost > 0 ? "minus" : "plus"} data-testid="line-preview-fleet-cost">
+                {fleetCost > 0 ? "−" : "+"}
+                {formatMoney(Math.abs(fleetCost))}
+              </strong>
+            </li>
+          )}
         </ul>
       ) : (
         plan &&
@@ -317,8 +390,23 @@ function LineOptions() {
           </ul>
         )
       )}
+      {plan?.ok && (plan.warnings.length > 0 || fleetBlock || short) && (
+        <ul className="problems warn" data-testid="line-warnings">
+          {[
+            ...(fleetBlock ? [fleetBlock] : []),
+            ...(short ? ["Bütçe yetersiz: araçları almaya para yetmiyor."] : []),
+            // Araç alımı engellendiyse "depoda yer yok" uyarısı aynı şeyi yineler.
+            ...plan.warnings.filter((w) => !fleetBlock || w !== idleVehiclesWarning(plan.fleet ?? 0, d.vehicles)),
+          ].map((p) => (
+            <li key={p}>
+              <Icon name="alert" size={14} />
+              {p}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="row wrap">
-        <button type="button" className="btn btn-primary" disabled={!plan?.ok} onClick={() => session.commitLine()} data-testid="line-commit">
+        <button type="button" className="btn btn-primary" disabled={!plan?.ok || !!fleetBlock || short} onClick={() => session.commitLine()} data-testid="line-commit">
           <Icon name="check" />
           {d.editing !== null ? "Kaydet" : "Hattı kur"}
         </button>

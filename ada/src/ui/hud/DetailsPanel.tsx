@@ -15,7 +15,7 @@ import { PLACEMENT_LABEL } from "./BuildMenu";
 import { kw, m3, pct } from "./Panels";
 import { useThumbnail } from "./thumbnails";
 import { SheetCollapse, useRevealMap } from "./sheet";
-import { LineDetails, RoadDetails } from "./TransportPanels";
+import { LineDetails, RoadDetails, StopInfo } from "./TransportPanels";
 
 const FACING = ["Güney", "Doğu", "Kuzey", "Batı"];
 
@@ -249,6 +249,7 @@ function BuildingDetails({ id }: { id: number }) {
           </ul>
         </>
       )}
+      <StopInfo id={b.id} />
       <BuildingStatus id={b.id} />
 
       <h4>Yükseltme</h4>
