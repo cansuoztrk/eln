@@ -17,6 +17,7 @@ import { TERRAIN_OP_LABEL } from "../../session/tools";
 import { useUI, type RoadMode, type ToolId } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { MODE_ICON, MODE_TIPS, STOP_WORDS } from "../modes";
+import { AirLineFields } from "./AirLineOptions";
 import { FleetStepper, fleetPriceText } from "./LineFleet";
 import { ScheduleFields } from "./ScheduleFields";
 
@@ -211,8 +212,8 @@ function LineOptions() {
   const noStopBuildings = !d.stops.length && ![...game.world.buildings.values()].some((b) => isStopFor(mode, b.defId));
   const stopCategory = getBuildingDef(MODES[mode].stopBuildings[0]).category;
   const vname = v.name.toLocaleLowerCase("tr");
-  return (
-    <div className="tool-options">
+  const head = (
+    <>
       <div className="mode-grid" role="group" aria-label="Hat türü">
         {LINE_MODES.map((m) => {
           const locked = d.editing !== null || (d.stops.length > 0 && m !== mode);
@@ -228,6 +229,20 @@ function LineOptions() {
         <span className="muted small">Hat adı</span>
         <input type="text" value={d.name} placeholder={placeholder} maxLength={40} onChange={(e) => session.updateLineDraft({ name: e.target.value })} data-testid="line-name" />
       </label>
+    </>
+  );
+  // Uçuş hattının alanları ayrıdır: uçak türü, ana üs ve varış (haritadaki havalimanı ya da harita dışı şehir).
+  if (mode === "air") {
+    return (
+      <div className="tool-options">
+        {head}
+        <AirLineFields d={d} plan={plan} color={color} />
+      </div>
+    );
+  }
+  return (
+    <div className="tool-options">
+      {head}
       {d.stops.length ? (
         <ol className="stop-list" aria-label="Duraklar">
           {d.stops.map((id, k) => {
@@ -604,7 +619,8 @@ export function ToolOptions() {
   // panel açık kalırsa çubuğun altında kalıp ekranı kapatır.
   const touchPending = useUI((s) => s.touchUI && s.tool === "build" && s.pending !== null);
   const trackLevel = useUI((s) => TRACK_TYPES[s.trackType].level);
-  const title = tool === "track" && trackLevel === 1 ? "Metro tüneli" : TOOL_TITLES[tool];
+  const airLine = useUI((s) => s.lineDraft?.mode === "air");
+  const title = tool === "track" && trackLevel === 1 ? "Metro tüneli" : tool === "line" && airLine ? "Uçuş hattı" : TOOL_TITLES[tool];
   if (category || !title || touchPending) return null;
   return (
     <section className="panel tool-panel" aria-label={`${title} seçenekleri`}>

@@ -93,11 +93,15 @@ const TOOL_TIPS: Record<ToolId, string> = {
   track: "Basılı tutup sürükle: ray döşe · Shift: kaldır · Sağ tık: bitir",
 };
 
+/** Uçuş hattı taslağında hat aracının ipucu (duraklar yerine havalimanları, ara nokta yok). */
+const AIR_LINE_TIP = "Havalimanına tıkla: önce ana üs, sonra varış · Esc/sağ tık: son adımı geri al";
+
 export function StatusLine() {
   const tool = useUI((s) => s.tool);
   const touch = useUI((s) => s.touchUI);
+  const air = useUI((s) => s.lineDraft?.mode === "air");
   if (touch) return null;
-  return <div className="status-line">{TOOL_TIPS[tool]}</div>;
+  return <div className="status-line">{tool === "line" && air ? AIR_LINE_TIP : TOOL_TIPS[tool]}</div>;
 }
 
 export function Busy() {

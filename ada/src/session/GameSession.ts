@@ -4,7 +4,8 @@ import { isTrackAvailable, VISIBLE_CATEGORIES } from "../game/catalog/availabili
 import { trackTypeDef, type TrackTypeId } from "../game/catalog/rail";
 import type { BridgeTypeId, LineModeId, RoadTypeId } from "../game/catalog/transport";
 import { LINE_COLORS, type LinePlan } from "../game/transport/lines";
-import { addDraftStop, addDraftWaypoint, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
+import { addDraftStop, addDraftWaypoint, airStopProblem, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
+import type { AircraftId } from "../game/catalog/air";
 import type { OverlayTile } from "../engine/overlays/TileOverlay";
 import { DIFFICULTIES, type DifficultyId } from "../game/economy/balance";
 import { Economy, formatMoney } from "../game/economy/economy";
@@ -883,6 +884,8 @@ export class GameSession {
         nightHeadway: line.nightHeadway,
         name: line.name,
         vehicles: line.vehicles,
+        aircraft: line.aircraft ?? null,
+        virtual: line.virtual ?? null,
         editing: id,
         insert: null,
       },
@@ -912,12 +915,22 @@ export class GameSession {
   addLineStop(id: number): ActionResult {
     const d = useUI.getState().lineDraft;
     if (!d || !this.game) return { ok: false, message: "Önce hat aracını aç." };
-    const problem = this.game.stopProblem(d.mode, id);
+    const problem = this.game.stopProblem(d.mode, id) ?? (d.mode === "air" ? airStopProblem(d, id) : null);
     if (problem) return { ok: false, message: problem };
     const step = addDraftStop(d, id);
     if (!step.ok) return step;
     this.updateLineDraft(step.patch);
     return { ok: true, message: step.message };
+  }
+
+  /**
+   * Uçuş hattı taslağının varışı: harita dışındaki bir şehir (hat yalnızca ana üsten kalkar; seçili
+   * ikinci havalimanı çıkar) ya da null (varış haritadaki ikinci havalimanı).
+   */
+  setAirDestination(virtual: string | null): void {
+    const d = useUI.getState().lineDraft;
+    if (!d || d.mode !== "air") return;
+    this.updateLineDraft(virtual !== null ? { virtual, stops: d.stops.slice(0, 1), waypoints: [], insert: null } : { virtual: null });
   }
 
   /** Feribot taslağında son duraktan sonraki bacağa ara deniz noktası ekler. */
@@ -1029,6 +1042,22 @@ export class GameSession {
     return game.previewLine({ ...line, vehicles }, id);
   }
 
+  /** Uçuş hattının uçak türünü değiştirir: eski uçaklar satılır, aynı sayıda yeni türden alınır. */
+  setLineAircraft(id: number, aircraft: AircraftId): boolean {
+    if (!this.game) return false;
+    const res = this.game.updateLine(id, { aircraft });
+    this.report(res, null);
+    return res.ok;
+  }
+
+  /** Uçuş hattı başka bir uçak türüyle nasıl çalışırdı (pist, menzil, süreler; kayda dokunmaz). */
+  previewLineAircraft(id: number, aircraft: AircraftId): LinePlan | null {
+    const game = this.game;
+    const line = game?.sim.transit.lineOf(id);
+    if (!game || !line) return null;
+    return game.previewLine({ ...line, aircraft }, id);
+  }
+
   renameLine(id: number, name: string): void {
     if (!this.game) return;
     const res = this.game.updateLine(id, { name });
@@ -1070,8 +1099,16 @@ export class GameSession {
   /** Seçili hattın güzergâhını haritada göstermek için kamerayı ortasına götürür. */
   focusLine(id: number): void {
     const plan = this.game?.sim.transit.planOf(id);
-    const W = this.game?.world.width ?? 1;
+    const world = this.game?.world;
+    const W = world?.width ?? 1;
     const tiles = plan ? plan.legs.flatMap((l) => l.tiles) : [];
+    // Uçuş hattının kara güzergâhı yok: kamera havalimanlarını kapsar.
+    if (plan?.line.mode === "air" && world) {
+      for (const sid of plan.line.stops) {
+        const b = world.buildings.get(sid);
+        if (b) tiles.push(world.idx(b.x, b.z), world.idx(b.x + b.w - 1, b.z + b.d - 1));
+      }
+    }
     if (!tiles.length || !this.engine) return;
     let x0 = Infinity;
     let x1 = -Infinity;
@@ -1488,6 +1525,7 @@ function linePayload(d: LineDraftState) {
     lastHour: d.lastHour,
     nightHeadway: d.nightHeadway,
     vehicles: d.vehicles,
+    ...(d.mode === "air" ? { aircraft: d.aircraft ?? undefined, virtual: d.virtual } : {}),
   };
 }
 

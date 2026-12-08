@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { getBuildingDef } from "../../game/catalog/buildings";
-import { RAIL_VEHICLES, type RailModeId } from "../../game/catalog/rail";
+import { RAIL_VEHICLES } from "../../game/catalog/rail";
 import { BRIDGE_TYPES, isRailMode, LINE_MODES, LINE_VEHICLES, MODES, roadTypeDef, TILE_METERS, type LineModeId } from "../../game/catalog/transport";
 import { formatFare, formatMoney, formatNumber } from "../../game/economy/economy";
 import { bridgeSpanAt } from "../../game/rules/bridges";
 import { TRANSIT } from "../../game/sim/balance";
 import { LEVEL_NAMES, MODE_KEYS, MODE_NAMES, type TrafficLevel } from "../../game/sim/TrafficSystem";
 import { TRAFFIC_COLORS } from "../../game/sim/transportLayers";
-import { fleetChangeCost, headwayChoices, isLoop, isStopFor, LINE_COLORS, lineCode, lineDailyCost, MAX_LINE_VEHICLES, nightVehicles, planHeadwayAt, planRunsPerDay, serviceHours, type LinePlan } from "../../game/transport/lines";
+import { fleetChangeCost, headwayChoices, isLoop, isStopFor, LINE_COLORS, lineCode, lineDailyCost, nightVehicles, planHeadwayAt, planRunsPerDay, serviceHours, type LinePlan } from "../../game/transport/lines";
 import type { Game } from "../../game/game";
 import { entranceTarget, stationName } from "../../game/transport/stations";
 import { profilePeakKmh } from "../../game/transport/RailNetwork";
@@ -16,7 +16,8 @@ import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { formatKm, formatMinutes } from "../format";
 import { MODE_ICON, modeLineTitle, STOP_WORDS } from "../modes";
-import { FleetStepper, fleetPriceText } from "./LineFleet";
+import { AirLineDetails, AirportInfo } from "./AirPanels";
+import { FleetEditor } from "./LineFleet";
 import { Meter, pct, Row } from "./Panels";
 import { ScheduleFields, scheduleSummary } from "./ScheduleFields";
 import { useRevealMap } from "./sheet";
@@ -308,6 +309,8 @@ export function StopInfo({ id }: { id: number }) {
   if (!game || !b) return null;
   const world = game.world;
   const def = getBuildingDef(b.defId);
+  // Havalimanı yapıları (hazır havalimanı, terminal, park yeri, kule): kompleksin bilgisi ve uçuş panosu.
+  if (def.air) return <AirportInfo id={id} />;
   const transit = game.sim.transit;
   const modes = LINE_MODES.filter((m) => isStopFor(m, b.defId));
   const st = def.station ?? null;
@@ -410,59 +413,6 @@ export function StopInfo({ id }: { id: number }) {
   );
 }
 
-/**
- * Raylı hattın araçları: alınacak ya da satılacak sayı seçilir, bedeli görülür, onaylanınca
- * hatta yazılır. Depo yeri, diğer hatların araçları düşülerek hattın o sayıyla çözümünden gelir.
- */
-function FleetEditor({ id, plan }: { id: number; plan: LinePlan }) {
-  const line = plan.line;
-  const mode = line.mode as RailModeId;
-  const owned = line.vehicles;
-  const [want, setWant] = useState(owned);
-  const money = useUI((s) => s.money);
-  const unlimited = useUI((s) => s.unlimited);
-  const changed = want !== owned;
-  const draft = changed ? session.previewLineVehicles(id, want) : null;
-  const cost = fleetChangeCost(mode, owned, want);
-  const buying = want > owned;
-  const block = buying && draft ? (draft.ok ? session.game?.fleetProblem(draft, want) : draft.problems[0]) : null;
-  const short = cost > 0 && !unlimited && cost > money;
-  const room = (draft ?? plan).rail?.room;
-  return (
-    <div className="fleet-fields" data-testid="line-fleet">
-      <FleetStepper mode={mode} value={want} onChange={setWant} testPrefix="fleet" />
-      <button type="button" className="btn btn-ghost small" disabled={!plan.needed || plan.needed === want} onClick={() => setWant(Math.min(MAX_LINE_VEHICLES, plan.needed))} data-testid="fleet-vehicles-needed">
-        Sefer aralığı için gereken kadar{plan.needed ? ` (${plan.needed})` : ""}
-      </button>
-      <p className="muted small">
-        {fleetPriceText(mode)}
-        {room !== undefined ? ` Depolarda bu hat için ${room} araçlık yer var.` : ""}
-      </p>
-      {changed && (
-        <>
-          {(block || short) && (
-            <ul className="problems" data-testid="fleet-problems">
-              {[block, short ? "Bütçe yetersiz." : null].filter(Boolean).map((p) => (
-                <li key={p}>
-                  <Icon name="alert" size={14} /> {p}
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="row wrap">
-            <button type="button" className="btn btn-primary" disabled={!!block || short} onClick={() => session.setLineVehicles(id, want)} data-testid="fleet-apply">
-              {buying ? `${want - owned} araç al (−${formatMoney(cost)})` : `${owned - want} araç sat (+${formatMoney(-cost)})`}
-            </button>
-            <button type="button" className="btn" onClick={() => setWant(owned)}>
-              Vazgeç
-            </button>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
 export function LineDetails({ id }: { id: number }) {
   useUI((s) => s.sim?.version);
   useUI((s) => s.worldRevision);
@@ -470,6 +420,8 @@ export function LineDetails({ id }: { id: number }) {
   const game = session.game;
   const plan = game?.sim.transit.planOf(id);
   if (!game || !plan) return null;
+  // Uçuş hattının ayrıntısı ayrıdır: uçak türü, uçuş süreleri, bugünkü uçuşlar.
+  if (plan.line.mode === "air") return <AirLineDetails id={id} />;
   const transit = game.sim.transit;
   const line = plan.line;
   const mode = line.mode;
@@ -671,7 +623,9 @@ function FareControl({ mode }: { mode: LineModeId }) {
   const max = TRANSIT.maxFare[mode];
   return (
     <div className="kv fare">
-      <span className="kv-label">{MODES[mode].name} bileti</span>
+      <span className="kv-label">
+        {MODES[mode].name} bileti{mode === "air" && <small className="muted"> · 100 km başına</small>}
+      </span>
       <span className="stepper">
         <button type="button" className="icon-btn small" aria-label="Bileti düşür" disabled={fare <= 0} onClick={() => set(fare - TRANSIT.fareStep)} data-testid={`fare-${mode}-down`}>
           −
@@ -792,7 +746,10 @@ export function TransportPanel() {
         {LINE_MODES.map((m) => (
           <FareControl key={m} mode={m} />
         ))}
-        <small className="muted">Bilet geliri taşınan yolcudan gün sonunda kasaya girer. Pahalı bilet bazı yolcuları otomobile ya da yürümeye yöneltir.</small>
+        <small className="muted">
+          Bilet geliri taşınan yolcudan gün sonunda kasaya girer. Pahalı bilet bazı yolcuları otomobile ya da yürümeye yöneltir.
+          {LINE_MODES.includes("air") && " Uçuş bileti 100 km başınadır (en az 100 km sayılır); pahalı bilet uçmak isteyen yolcuyu azaltır."}
+        </small>
       </section>
       <div className="pp-actions">
         <button type="button" className="btn" onClick={() => session.openStats("transport")}>

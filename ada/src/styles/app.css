@@ -1047,6 +1047,140 @@ button.stat:hover {
   cursor: default;
 }
 
+/* Uçuş hattında varışın yeri: "Varış" etiketi ve iki seçenek aynı satırda. */
+.air-dest {
+  align-items: center;
+  gap: 10px;
+}
+
+/* Uçak türü seçimi: ad ve kısa özet alt alta. */
+.aircraft-list {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.aircraft-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font: 600 12.5px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.aircraft-list button small {
+  font-weight: 500;
+  font-size: 11px;
+}
+
+.aircraft-list button.on {
+  color: var(--text);
+  border-color: var(--accent);
+  background: rgba(111, 240, 184, 0.14);
+}
+
+.aircraft-list button:disabled:not(.on) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Uçuş panosu ve hattın uçuş listesi: dar panelde sabit genişlikte sütunlar; yer adı sarılır, ek
+   bilgi (gerçekleşen saat, ertesi gün, harita dışı) hücrenin alt satırında küçük yazılır. */
+.board-head {
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
+.board-head h4 {
+  margin: 0;
+}
+
+.board-wrap {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.fold-body.board-wrap {
+  border: 0;
+  background: none;
+  padding: 0 4px 8px;
+}
+
+.board {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.board th,
+.board td {
+  padding: 5px 4px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.board thead th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.board tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.board td small {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.board .board-place {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Sütun genişlikleri başlık satırından alınır (table-layout: fixed); piksel, çünkü başlık yazısı
+   hücre yazısından küçük. */
+.board .c-time {
+  width: 46px;
+}
+
+.board .c-no {
+  width: 50px;
+}
+
+.board .c-status {
+  width: 74px;
+}
+
+.board .c-pax {
+  width: 58px;
+  text-align: right;
+}
+
+.board td.warn,
+ul.facts li strong.warn {
+  color: var(--warn);
+}
+
 .fleet-fields {
   display: flex;
   flex-direction: column;

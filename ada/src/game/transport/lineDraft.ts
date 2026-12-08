@@ -111,3 +111,15 @@ export function settleDraft<T extends DraftStops>(next: T): T {
   if (ins && (ins.at < 1 || ins.at > maxInsertAt(next))) next.insert = null;
   return next;
 }
+
+/**
+ * Uçuş hattı taslağı: ilk seçilen havalimanı ana üstür (uçaklar orada park eder), ikincisi varış.
+ * Harita dışındaki bir şehre giden hat (`virtual`) tek havalimanından kalkar. Eklenebilirse null.
+ */
+export function airStopProblem(d: Pick<DraftStops, "stops"> & { virtual: string | null }, id: number): string | null {
+  const k = d.stops.indexOf(id);
+  if (k >= 0) return k === 0 ? "Bu havalimanı zaten hattın ana üssü." : "Bu havalimanı zaten hattın varışı.";
+  if (d.virtual !== null && d.stops.length >= 1) return "Hat harita dışındaki bir şehre uçuyor: haritadaki bir havalimanına uçmak için önce varışı “Haritadaki havalimanı” yap.";
+  if (d.stops.length >= 2) return "Hattın iki ucu da seçili: değiştirmek istediğin havalimanını önce listeden çıkar.";
+  return null;
+}

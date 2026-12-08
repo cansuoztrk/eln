@@ -14,6 +14,7 @@ import { formatKm } from "../ui/format";
 import { modeLineTitle, STOP_WORDS } from "../ui/modes";
 import { BRIDGE_TYPES, roadTypeDef, TILE_METERS } from "../game/catalog/transport";
 import { isStopFor, LINE_COLORS, type LinePlan } from "../game/transport/lines";
+import { airStopProblem } from "../game/transport/lineDraft";
 import { NETWORK_NAMES, type NetworkKind } from "../game/sim/networks";
 import type { BrushInput, TerrainOp } from "../game/rules/terrainTools";
 import { BIOME_NAMES } from "../game/world/terrain";
@@ -824,6 +825,19 @@ export class LineTool extends BaseTool {
         hint(p, { title: def.name, lines: [problem], cost: null, tone: "error" });
         return;
       }
+      if (d.mode === "air") {
+        // Uçuş hattı: ilk havalimanı ana üs, ikincisi varış (harita dışı varışta tek havalimanı).
+        const air = airStopProblem(d, b.id);
+        const chosen = d.stops.includes(b.id);
+        this.setHover(air ? 0 : b.id);
+        hint(p, {
+          title: def.name,
+          lines: [air ?? (d.stops.length ? "Tıkla: varış havalimanı olarak ekle." : "Tıkla: ana üs olarak seç (hattın uçakları burada park eder).")],
+          cost: null,
+          tone: air ? (chosen ? "info" : "warn") : "ok",
+        });
+        return;
+      }
       this.setHover(b.id);
       const n = d.stops.length;
       if (d.insert) {
@@ -855,6 +869,22 @@ export class LineTool extends BaseTool {
         lines: [!d.stops.length ? "Önce ilk feribot terminalini seç." : ok ? "Tıkla: feribot bir sonraki terminale giderken buradan geçer." : "Feribot buradan geçemez (sığ su ya da alçak köprü)."],
         cost: null,
         tone: d.stops.length && ok ? "ok" : "warn",
+      });
+      return;
+    }
+    if (d.mode === "air") {
+      const n = d.stops.length;
+      hint(p, {
+        title: modeLineTitle(d.mode),
+        lines: [
+          n === 0
+            ? "Ana üs olacak havalimanına ya da yolcu terminaline tıkla."
+            : n === 1 && d.virtual === null
+              ? "Varış havalimanına tıkla ya da panelden harita dışı bir şehir seç · Esc son adımı geri alır."
+              : "Hattın uçları seçili · Esc son adımı geri alır.",
+        ],
+        cost: null,
+        tone: "info",
       });
       return;
     }

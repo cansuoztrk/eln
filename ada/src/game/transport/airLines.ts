@@ -20,7 +20,7 @@ import { railState, speedProfile, type RailNetwork } from "./RailNetwork";
  */
 
 /** Uçuş hattının uçlarının adları (iletiler). */
-const END_LABEL = ["Kalkış havalimanı", "Varış havalimanı"] as const;
+const END_LABEL = ["Ana üs", "Varış havalimanı"] as const;
 
 /** Hattın bir ucu: oyuncunun havalimanı. */
 export interface AirEnd {
@@ -290,7 +290,7 @@ export function planAirLine(line: TransitLine, ctx: PlanContext, plan: LinePlan,
     for (const p of complexStatus(world, cx, ctx.isActive).problems) problems.push(`${label}: ${lowerFirst(p)}`);
     if (!net.access(b)) problems.push(`${label} yola bağlı değil: yolcular terminale ulaşamaz.`);
     if (!runwayFits(a, cx.longestRunwayM)) {
-      problems.push(`${label}: ${a.name.toLocaleLowerCase("tr")} için en az ${a.minRunwayM} m pist gerekir (en uzun pist ${Math.round(cx.longestRunwayM)} m).`);
+      problems.push(`${label}: ${a.name.toLocaleLowerCase("tr")} için en az ${a.minRunwayM.toLocaleString("tr-TR")} m pist gerekir (en uzun pist ${Math.round(cx.longestRunwayM).toLocaleString("tr-TR")} m).`);
     }
     ends.push({ cx, b });
   });

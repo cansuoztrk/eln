@@ -122,7 +122,7 @@ describe("uçuş hattı çözümü", () => {
     const { g, terminal } = airField();
     const wide = g.previewLine(anakent(terminal, { aircraft: "widebody" }));
     expect(wide.ok).toBe(false);
-    expect(wide.problems.join(" ")).toContain(`en az ${AIRCRAFT.widebody.minRunwayM} m pist`);
+    expect(wide.problems.join(" ")).toContain(`en az ${AIRCRAFT.widebody.minRunwayM.toLocaleString("tr-TR")} m pist`);
     const far = g.previewLine(anakent(terminal, { virtual: "uzakdogu" }));
     expect(far.ok).toBe(false);
     expect(far.problems.join(" ")).toContain("menzilinin dışında");
@@ -145,7 +145,7 @@ describe("uçuş hattı çözümü", () => {
     expect(g.sim.city.sims.get(tower.id)?.active).toBe(false);
     const plan = g.sim.transit.planOf(r.line!.id)!;
     expect(plan.ok).toBe(false);
-    expect(plan.problems.join(" ")).toContain("Kalkış havalimanı: kontrol kulesi çalışmıyor");
+    expect(plan.problems.join(" ")).toContain("Ana üs: kontrol kulesi çalışmıyor");
     expect(g.sim.air.day().flights).toEqual([]);
   });
 
@@ -164,7 +164,7 @@ describe("uçuş hattı çözümü", () => {
     expect(a.blockOut).toBeCloseTo(a.home.taxiOutMinutes + AIR.lineUpMinutes + 2 * a.rollMinutes + a.airMinutes + AIRPORT.regionalTaxiMinutes, 9);
     const jet = g.previewLine({ mode: "air", stops: [terminal.id, port.id], loop: false, aircraft: "narrowbody", vehicles: 1, headway: 120 });
     expect(jet.ok).toBe(false);
-    expect(jet.problems.join(" ")).toContain(`Varış havalimanı: dar gövdeli jet için en az ${AIRCRAFT.narrowbody.minRunwayM} m pist`);
+    expect(jet.problems.join(" ")).toContain(`Varış havalimanı: dar gövdeli jet için en az ${AIRCRAFT.narrowbody.minRunwayM.toLocaleString("tr-TR")} m pist`);
     const same = g.previewLine({ mode: "air", stops: [terminal.id, terminal.id], loop: false, aircraft: "turboprop", vehicles: 1, headway: 120 });
     expect(same.problems.join(" ")).toContain("aynı havalimanında");
   });

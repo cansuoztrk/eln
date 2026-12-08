@@ -55,6 +55,7 @@ export class InputController {
     canvas.addEventListener("pointerup", this.onUp);
     canvas.addEventListener("pointercancel", this.onCancel);
     canvas.addEventListener("pointerleave", this.onLeave);
+    canvas.addEventListener("touchend", this.onTouchEnd, { passive: false });
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
     canvas.addEventListener("contextmenu", this.onContext);
     window.addEventListener("keydown", this.onKeyMod);
@@ -69,6 +70,7 @@ export class InputController {
     c.removeEventListener("pointerup", this.onUp);
     c.removeEventListener("pointercancel", this.onCancel);
     c.removeEventListener("pointerleave", this.onLeave);
+    c.removeEventListener("touchend", this.onTouchEnd);
     c.removeEventListener("wheel", this.onWheel);
     c.removeEventListener("contextmenu", this.onContext);
     window.removeEventListener("keydown", this.onKeyMod);
@@ -266,6 +268,16 @@ export class InputController {
 
   private onCancel = (e: PointerEvent): void => {
     this.finish(e, true);
+  };
+
+  /**
+   * Dokunmatikte tarayıcı, parmak kalkınca aynı noktaya uyumluluk için fare olayları ve bir `click`
+   * daha üretir. Harita dokunuşu işaretçi olaylarıyla zaten işler (`finish`); dokunuş bir panel açtıysa
+   * (telefonda ayrıntı paneli alttan açılır) bu "hayalet tıklama" panelin o noktaya gelen düğmesine
+   * (örneğin tutamacına) düşer ve paneli hemen küçültürdü. Uyumluluk olayları bu yüzden iptal edilir.
+   */
+  private onTouchEnd = (e: TouchEvent): void => {
+    if (e.cancelable) e.preventDefault();
   };
 
   private onLeave = (e: PointerEvent): void => {

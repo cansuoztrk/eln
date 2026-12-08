@@ -276,7 +276,7 @@ export const MODES: Readonly<Record<ModeId, ModeDef>> = {
   metro: { id: "metro", name: "Metro", code: "M", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["metro_station", "metro_transfer"], color: "#c25bd6" },
   rail: { id: "rail", name: "Banliyö treni", code: "B", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["train_station", "intercity_station"], color: "#8d7ae0" },
   highSpeedRail: { id: "highSpeedRail", name: "Hızlı tren", code: "YHT", kind: "line", infra: "rail", available: true, emergency: false, stopBuildings: ["intercity_station", "hsr_station"], color: "#6a6fe0" },
-  air: { id: "air", name: "Hava yolu", code: "U", kind: "line", infra: "air", available: false, emergency: false, stopBuildings: ["airport", "air_terminal"], color: "#9ab8f0" },
+  air: { id: "air", name: "Hava yolu", code: "U", kind: "line", infra: "air", available: true, emergency: false, stopBuildings: ["airport", "air_terminal"], color: "#9ab8f0" },
   seaBus: { id: "seaBus", name: "Deniz otobüsü", code: "D", kind: "line", infra: "sea", available: false, emergency: false, stopBuildings: ["ferry_terminal"], color: "#3fa7b8" },
 };
 

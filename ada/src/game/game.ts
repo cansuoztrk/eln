@@ -18,6 +18,7 @@ import {
   fleetChangeCost,
   isStopFor,
   LINE_COLORS,
+  lineFleetCost,
   normalizeHeadway,
   lineNightHeadway,
   normalizeServiceHours,
@@ -629,7 +630,7 @@ export class Game {
     const vname = fleetName(cur.mode, cur.aircraft);
     if (typeChange) {
       const newName = fleetName("air", draft.aircraft);
-      const cost = fleetChangeCost("air", 0, draft.vehicles, draft.aircraft) + fleetChangeCost("air", cur.vehicles, 0, cur.aircraft);
+      const cost = lineFleetCost("air", cur, draft);
       const label = `${draft.name}: ${cur.vehicles} ${vname} satıldı, ${draft.vehicles} ${newName} alındı`;
       if (cost > 0 && !this.spend(cost, label, "vehicles")) return { ok: false, message: "Bütçe yetersiz." };
       transit.updateLine(id, { name: draft.name, stops: draft.stops, headway: draft.headway, firstHour: draft.firstHour, lastHour: draft.lastHour, vehicles: draft.vehicles, aircraft: draft.aircraft, virtual: draft.virtual });

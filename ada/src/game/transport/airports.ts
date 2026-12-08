@@ -235,6 +235,22 @@ export function complexStatus(world: World, cx: AirportComplex, isActive: (id: n
   return { passengersPerHour: pax, movementsPerHour: moves, stands: cx.stands.length, contactStands: cx.stands.filter((s) => s.contact).length, problems };
 }
 
+/**
+ * Havalimanının okunur adı: bulunduğu bölgenin adı ve "Havalimanı"; aynı bölgede birden fazla havalimanı
+ * varsa kimlik sırasıyla numaralanır ("Kuzeyada Havalimanı 2").
+ */
+export function airportName(world: World, list: readonly AirportComplex[], cx: AirportComplex): string {
+  const regionOf = (c: AirportComplex) => {
+    const b = world.buildings.get(c.id);
+    return b ? world.regionAt(b.x, b.z) : undefined;
+  };
+  const region = regionOf(cx);
+  if (!region) return "Havalimanı";
+  let n = 1;
+  for (const o of list) if (o.id < cx.id && regionOf(o)?.id === region.id) n++;
+  return n > 1 ? `${region.name} Havalimanı ${n}` : `${region.name} Havalimanı`;
+}
+
 /** Bir yapının bağlı olduğu kompleks (terminal, park yeri, kule ya da hazır havalimanı); yoksa null. */
 export function complexOfBuilding(list: readonly AirportComplex[], id: number): AirportComplex | null {
   for (const cx of list) {

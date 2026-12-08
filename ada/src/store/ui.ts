@@ -1,11 +1,12 @@
 import { create } from "zustand";
+import type { AircraftId } from "../game/catalog/air";
 import type { CategoryId, ServiceType } from "../game/catalog/buildings";
 import type { TrackTypeId } from "../game/catalog/rail";
 import { DEFAULT_BRIDGE_TYPE, DEFAULT_ROAD_TYPE, isRailMode, type BridgeTypeId, type LineModeId, type RoadTypeId } from "../game/catalog/transport";
 import type { Rotation } from "../game/core/math";
 import type { Transaction } from "../game/economy/economy";
 import type { TerrainOp } from "../game/rules/terrainTools";
-import { TRANSIT } from "../game/sim/balance";
+import { AIR, TRANSIT } from "../game/sim/balance";
 import type { NetworkKind } from "../game/sim/networks";
 import type { InfoLayerId, LegendItem } from "../game/sim/overlays";
 import type { CityTotals, DaySample, MonthAccount, MonthReport } from "../game/sim/state";
@@ -33,8 +34,12 @@ export interface LineDraftState extends DraftStops {
   lastHour: number;
   nightHeadway: number;
   name: string;
-  /** Raylı hat: satın alınmış (düzenlemede alınacak ya da satılacak) araç; otobüs ve feribotta 0. */
+  /** Raylı ve uçuş hattı: satın alınmış (düzenlemede alınacak ya da satılacak) araç; otobüs ve feribotta 0. */
   vehicles: number;
+  /** Uçuş hattı: uçak türü (diğer hatlarda null). */
+  aircraft: AircraftId | null;
+  /** Uçuş hattı: harita dışındaki varış (null: varış haritadaki ikinci havalimanı). */
+  virtual: string | null;
   /** Düzenlenen hattın kimliği (yeni hatta null). */
   editing: number | null;
 }
@@ -50,7 +55,9 @@ export function emptyLineDraft(mode: LineModeId): LineDraftState {
     lastHour: TRANSIT.serviceEndHour,
     nightHeadway: 0,
     name: "",
-    vehicles: isRailMode(mode) ? TRANSIT.defaultRailVehicles : 0,
+    vehicles: isRailMode(mode) ? TRANSIT.defaultRailVehicles : mode === "air" ? AIR.defaultAircraft : 0,
+    aircraft: mode === "air" ? "turboprop" : null,
+    virtual: null,
     editing: null,
     insert: null,
   };

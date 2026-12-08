@@ -166,6 +166,15 @@ export function fleetChangeCost(mode: LineModeId, from: number, to: number, airc
   return d >= 0 ? d * price : -Math.round(-d * price * BALANCE.vehicleRefund);
 }
 
+/**
+ * Hattın filosunu değiştirmenin bedeli (₺; eksi: iade). Uçuş hattında uçak türü değişirse eski uçakların
+ * hepsi satılır, yeni türden istenen sayı alınır; değilse yalnızca fark alınır ya da satılır.
+ */
+export function lineFleetCost(mode: LineModeId, from: { vehicles: number; aircraft?: AircraftId }, to: { vehicles: number; aircraft?: AircraftId }): number {
+  if (mode === "air" && to.aircraft !== from.aircraft) return fleetChangeCost(mode, 0, to.vehicles, to.aircraft) + fleetChangeCost(mode, from.vehicles, 0, from.aircraft);
+  return fleetChangeCost(mode, from.vehicles, to.vehicles, from.aircraft);
+}
+
 /** Saatte çalışan araç sayısı (sefer yoksa 0). */
 export function vehiclesAt(plan: ScheduledPlan, hour: number): number {
   const l = plan.line;

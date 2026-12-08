@@ -8,10 +8,14 @@ export function hourLabel(h: number): string {
   return `${String(h).padStart(2, "0")}.00`;
 }
 
-/** Sefer düzeninin kısa özeti: "06.00–23.00 · gece 30 dk" ya da "… · gece seferi yok". */
-export function scheduleSummary(s: Schedule): string {
+/**
+ * Sefer düzeninin kısa özeti: "06.00–23.00 · gece 30 dk" ya da "… · gece seferi yok". Uçuş hattında
+ * (`air`) gece seferi yoktur; saatler ana üsten kalkışların aralığıdır: "06.00–23.00 arası".
+ */
+export function scheduleSummary(s: Schedule, air = false): string {
   const h = serviceHours({ ...s, headway: 1 });
   const day = h.day >= 24 ? "Gün boyu" : `${hourLabel(s.firstHour)}–${hourLabel(s.lastHour)}`;
+  if (air) return h.day >= 24 ? day : `${day} arası`;
   if (h.day >= 24) return day;
   return `${day} · ${s.nightHeadway > 0 ? `gece ${s.nightHeadway} dk'da bir` : "gece seferi yok"}`;
 }
@@ -20,20 +24,21 @@ const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
 /**
  * Sefer saatleri ve gece seferi. Hat aracında ve hat panelinde aynı alanlar kullanılır; kapalı
- * hâlde yalnızca özet görünür (panel kalabalığı).
+ * hâlde yalnızca özet görünür (panel kalabalığı). Uçuş hattında (`air`) saatler ana üsten
+ * kalkışların aralığıdır ve gece seferi seçilmez.
  */
-export function ScheduleFields({ value, onChange, testPrefix }: { value: Schedule; onChange: (patch: Partial<Schedule>) => void; testPrefix: string }) {
+export function ScheduleFields({ value, onChange, testPrefix, air = false }: { value: Schedule; onChange: (patch: Partial<Schedule>) => void; testPrefix: string; air?: boolean }) {
   const allDay = value.lastHour - value.firstHour >= 24;
   return (
     <details className="fold" data-testid={`${testPrefix}-schedule`}>
       <summary>
-        <span className="muted small">Sefer saatleri</span>
-        <strong data-testid={`${testPrefix}-schedule-summary`}>{scheduleSummary(value)}</strong>
+        <span className="muted small">{air ? "Kalkış saatleri" : "Sefer saatleri"}</span>
+        <strong data-testid={`${testPrefix}-schedule-summary`}>{scheduleSummary(value, air)}</strong>
       </summary>
       <div className="fold-body">
         <div className="row schedule-hours">
           <label className="field compact">
-            <span>İlk sefer</span>
+            <span>{air ? "İlk kalkış" : "İlk sefer"}</span>
             <select
               value={value.firstHour}
               onChange={(e) => {
@@ -50,7 +55,7 @@ export function ScheduleFields({ value, onChange, testPrefix }: { value: Schedul
             </select>
           </label>
           <label className="field compact">
-            <span>Gündüz seferleri biter</span>
+            <span>{air ? "Kalkışlar biter" : "Gündüz seferleri biter"}</span>
             <select value={value.lastHour} onChange={(e) => onChange({ lastHour: Number(e.target.value) })} data-testid={`${testPrefix}-last`}>
               {HOURS.map((h) => h + 1)
                 .filter((h) => h > value.firstHour)
@@ -62,7 +67,8 @@ export function ScheduleFields({ value, onChange, testPrefix }: { value: Schedul
             </select>
           </label>
         </div>
-        {!allDay && (
+        {air && <p className="muted small">Ana üsten kalkışlar bu saatler arasındadır; dönüş uçuşları tarifeye göre daha geç kalkıp inebilir.</p>}
+        {!allDay && !air && (
           <>
             <span className="muted small">Gece seferi (son seferden ilk sefere kadar)</span>
             <div className="chips choose" role="group" aria-label="Gece seferi">
