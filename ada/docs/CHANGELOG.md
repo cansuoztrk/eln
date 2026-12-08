@@ -1,5 +1,26 @@
 # ADA — Sürüm notları
 
+## 0.4.0 — Aşama 4: Raylı sistemler, metro, tren ve havacılık (geliştiriliyor)
+
+Bu bölüm aşama bitince tamamlanır. Şimdilik yalnızca simülasyonun sonucunu bilerek değiştiren
+kararlar burada.
+
+### Değişenler
+
+- **Yolcu tercih profilleri (4.7):** her yolculuk amacı üç profile bölünür ("Zamanı değerli",
+  "Tutumlu", "Rahatına düşkün"; paylar `balance.ts` → `TRAVELERS`). Her profil beklemeyi,
+  yürümeyi, aktarmayı, kalabalığı, konforu, güvenilirliği ve ücreti (kendi zaman değeriyle)
+  farklı tartar. Ulaşım biçimini ve hat güzergâhını kendi genelleştirilmiş maliyetine göre seçer;
+  herkes en hızlı yolu seçmez. Araba gideri ve taksi ücreti artık ₺ olarak hesaplanıp profilin
+  zaman değerine bölünür (önceden sabit bir dakika karşılığıydı).
+- Bu yüzden `tests/fixtures/determinism.json` bilerek yeniden üretildi (2026-12-08). Test
+  kentlerinde nüfus, iş ve mutluluk değişmedi. Değişenler: ulaşım biçimi dağılımı, hat yükleri,
+  ücret geliri ve kayıt. Örneğin otobüslü test kentinde 3. gün toplu taşıma 78,7 → 68,6,
+  araba 2.386 → 2.415 yolculuk.
+- Günlük hat geçmişi: raylı hatların yolcuları önceden feribot sütununa yazılıyordu. Artık her
+  ulaşım biçiminin kendi sütunu var (tramvay, metro, banliyö, hızlı tren, uçuş yolcusu); günün
+  aktarma sayısı da yazılır.
+
 ## 0.3.0 — Aşama 3: Ulaşım, trafik ve bağlantılı şehirler (2026-12-03)
 
 Ayrıntılar: [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md) · kayıt biçimi: [`SAVE_FORMAT.md`](SAVE_FORMAT.md)

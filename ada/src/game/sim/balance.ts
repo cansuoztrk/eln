@@ -277,25 +277,71 @@ export const MODE_CHOICE = {
   taxiOccupancy: 1.3,
   /** Park etme ve araca ulaşma (dk). */
   parkingMinutes: 2,
-  /** Otomobil işletme gideri karşılığı (dk/km). */
-  carMinutesPerKm: 0.9,
   /**
-   * Taksi: bekleme (dk) ve ücretin dakika karşılığı (açılış + km başı). Zaman değeriyle ₺'ye
-   * çevrildiğinde açılış ≈ 1,8 ₺, km ≈ 1,2 ₺: 3 km'lik yol otobüs biletinin ~5 katı.
+   * Otomobilin km başına işletme gideri (₺). Para tutarları yolcunun zaman değeriyle (₺/dk, tercih
+   * profili) dakikaya çevrilir: dengeli yolcu (0,15 ₺/dk) için 0,9 dk/km.
    */
+  carCostPerKm: 0.135,
+  /** Taksi: bekleme (dk), açılış ücreti ve km başı ücret (₺): 3 km'lik yol otobüs biletinin ~5 katı. */
   taxiWaitMinutes: 5,
-  taxiFareMinutes: 12,
-  taxiMinutesPerKm: 8,
-  /** Bilet ücretinin dakika karşılığı: ücret (₺) ÷ bu değer. */
-  valueOfTimePerMinute: 0.15,
-  /** Toplu taşımada binme ve aktarma cezası (dk). */
+  taxiOpenFare: 1.8,
+  taxiFarePerKm: 1.2,
+  /** Toplu taşımada binme ve aktarma cezası (dk; aktarmayı profilin aktarma ağırlığı büyütür). */
   boardingPenalty: 2,
   transferPenalty: 5,
+  /**
+   * Hat türünün konforu: yolculuk dakikası bu çarpanla algılanır (1 nötr). Profilin konfor ağırlığı
+   * farkı büyütür ya da küçültür: algılanan = dakika × (1 + (çarpan − 1) × ağırlık).
+   */
+  rideComfort: { bus: 1.1, ferry: 0.9, tram: 1, metro: 1, rail: 0.95, highSpeedRail: 0.85, air: 1 } as Record<LineModeKey, number>,
+  /**
+   * Güvenilirlik: yolculuk dakikası başına beklenen gecikme payı (dk; profilin güvenilirlik ağırlığıyla
+   * çarpılır). Karma trafikteki otobüs en az güvenilir, kendi yolundaki metro en güvenilir olanıdır.
+   */
+  rideReliability: { bus: 0.12, ferry: 0.08, tram: 0.05, metro: 0.02, rail: 0.04, highSpeedRail: 0.03, air: 0 } as Record<LineModeKey, number>,
   /** En uzun yürüme ve toplu taşıma yolculuğu (dk). */
   maxWalkMinutes: 50,
   maxTransitMinutes: 120,
   /** Kapasitesi aşılan hatta bekleme artar: aşım oranı × bu değer kadar dakika. */
   crowdingMinutes: 15,
+} as const;
+
+/** Yolcu tercih profili (Aşama 4.7): yolculuğun bileşenlerine verilen ağırlıklar. */
+export interface TravelerProfile {
+  id: "hurried" | "thrifty" | "comfort";
+  name: string;
+  /** Zaman değeri (₺/dk): bilet, taksi ücreti ve otomobil gideri bu değerle dakikaya çevrilir. */
+  valueOfTime: number;
+  /** Bekleme, yürüme (durağa, aktarmada ve yaya yolculukta), aktarma cezası ve kalabalık ağırlıkları. */
+  wait: number;
+  walk: number;
+  transfer: number;
+  crowd: number;
+  /** Hat türü konforunun (`MODE_CHOICE.rideComfort`) ve güvenilirliğinin ağırlığı. */
+  comfort: number;
+  reliability: number;
+}
+
+/**
+ * Yolcu tercihleri (Aşama 4.7). Herkes en hızlı yolu seçmez: zamanı değerli olan pahalı ama hızlı
+ * seçeneğe, tutumlu olan ucuz ve yavaş seçeneğe, rahatına düşkün olan aktarmasız, kalabalık olmayan ve
+ * konforlu seçeneğe yönelir. Her yolculuk amacının yolcuları profillere `shares` oranında bölünür; her
+ * profil toplu taşımada kendi en iyi yolunu ve kendi ulaşım biçimini seçer.
+ */
+export const TRAVELERS = {
+  profiles: [
+    { id: "hurried", name: "Zamanı değerli", valueOfTime: 0.3, wait: 1.5, walk: 1.2, transfer: 1, crowd: 1, comfort: 0.5, reliability: 1.5 },
+    { id: "thrifty", name: "Tutumlu", valueOfTime: 0.08, wait: 1, walk: 0.9, transfer: 0.8, crowd: 0.6, comfort: 0.5, reliability: 0.6 },
+    { id: "comfort", name: "Rahatına düşkün", valueOfTime: 0.15, wait: 1.3, walk: 1.5, transfer: 2.2, crowd: 2, comfort: 1.5, reliability: 1 },
+  ] as readonly TravelerProfile[],
+  /** Amaç grubuna göre profil payları (sıra `profiles` ile aynı; toplamı 1). */
+  shares: {
+    commute: [0.4, 0.4, 0.2],
+    school: [0.15, 0.65, 0.2],
+    other: [0.25, 0.45, 0.3],
+    tourism: [0.3, 0.2, 0.5],
+    air: [0.45, 0.15, 0.4],
+  } as Record<"commute" | "school" | "other" | "tourism" | "air", readonly number[]>,
 } as const;
 
 /** Trafik: BPR süre formülü ve yoğunluk düzeyleri. */

@@ -10,9 +10,12 @@ import { ferryStrait } from "./helpers";
  * bütçe, hane–iş eşleşmeleri, trafik hacimleri, hat yükleri ve kayıt verisi bit düzeyinde
  * `fixtures/determinism.json`'daki değerlerle aynı çıkmalı.
  *
- * Fixture, performans iyileştirmelerinden ÖNCEKİ koddan üretildi (2026-12-07, Aşama 3 sonu).
- * Bir iyileştirme bu testi bozuyorsa sonucu değiştiriyor demektir: iyileştirme düzeltilir,
- * fixture değil. Fixture yalnızca simülasyon kuralları bilerek değiştirildiğinde yeniden üretilir
+ * Fixture ilk kez Aşama 3 sonunun kodundan, performans iyileştirmelerinden önce üretildi
+ * (2026-12-07). 2026-12-08'de (Aşama 4.7) bilerek yeniden üretildi: yolcular artık üç tercih
+ * profiline ayrılıyor ve bu, ulaşım biçimi ile güzergâh seçimini değiştiriyor (nüfus, iş ve
+ * mutluluk aynı kaldı; değişen trafik, hat yükleri, ücret geliri ve kayıt). Bir iyileştirme bu
+ * testi bozuyorsa sonucu değiştiriyor demektir: iyileştirme düzeltilir, fixture değil. Fixture
+ * yalnızca simülasyon kuralları bilerek değiştirildiğinde yeniden üretilir
  * (`npx vitest run tests/determinism.test.ts --mode fingerprint` yeni değerleri yazdırır) ve
  * nedeni CHANGELOG'a yazılır.
  */

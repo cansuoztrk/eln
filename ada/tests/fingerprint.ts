@@ -51,9 +51,10 @@ class Fnv {
 const hashText = (s: string): string => new Fnv().text(s).hex();
 
 /**
- * Aşama 4'te kayda eklenen alanlar varsayılan değerlerindeyken parmak izine girmez: fixture Aşama 3
- * kodundan üretildi ve varsayılan ayarlarla oynanan bir kentin sonucunun (kayıt dahil) aynen
- * korunduğunu denetler. Varsayılandan farklı bir değer parmak izini değiştirir.
+ * Aşama 4'te kayda eklenen alanlar varsayılan değerlerindeyken parmak izine girmez: fixture'ın
+ * senaryoları ray ve havalimanı kullanmaz, kaydın o kısmı Aşama 3 biçiminde kalır. Böylece kayda
+ * varsayılan değerli yeni bir alan eklemek fixture'ı yeniden üretmeyi gerektirmez; varsayılandan
+ * farklı bir değer parmak izini değiştirir.
  */
 function phase3View(transit: TransitSaveState): TransitSaveState {
   const fares: Record<string, number> = { ...transit.fares };

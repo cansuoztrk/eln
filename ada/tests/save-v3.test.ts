@@ -184,7 +184,9 @@ describe("kayıt sürümü 3", () => {
     const bus = LINE_VEHICLES.bus as { capacity: number };
     const saved = [lane.laneCapacity, bus.capacity];
     lane.laneCapacity = 40;
-    bus.capacity = 3;
+    // Aşama 4.7: tercih profilleriyle (tutumlu yolcu pahalı bileti daha çok tartar) 3 kişilik
+    // otobüs en yoğun saatte dolmuyordu; kalabalığın kayda girdiğini sınamak için 2 kişilik.
+    bus.capacity = 2;
     try {
       roundTrip();
     } finally {

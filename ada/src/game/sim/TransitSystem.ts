@@ -22,7 +22,7 @@ import { SeaGrid } from "../transport/sea";
 import { entranceLinks, entranceOf, stationCapacityOf, transferMinutesAt } from "../transport/stations";
 import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
-import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSIT, TRANSPORT } from "./balance";
+import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSIT, TRANSPORT, TRAVELERS } from "./balance";
 import type { CityState } from "./CityState";
 import { emptyDaily, type TransitDaily } from "./EconomySystem";
 import { FARE_KEY, OPERATING_KEY } from "./state";
@@ -97,7 +97,14 @@ export interface HourLoad {
   legLoad: Float64Array;
 }
 
-/** Duraklar ağı: yürüme alanları ve durak→durak en iyi yolculuklar (önbellek). */
+/**
+ * Öncül kodu (durak → durak yolculuğun son adımı): −1 yol yok; −(w + 2) w durağından yürüyerek
+ * aktarma; ≥ 0 bir hattan iniş: `platform × LINK_STEPS + bacak sayısı` (binilen platform, inilen
+ * platformdan bacak sayısı kadar geridedir). Bir hatta en çok 2 × `TRANSIT.maxStops` platform vardır.
+ */
+const LINK_STEPS = 4096;
+
+/** Duraklar ağı: yürüme alanları, durak→durak en iyi yolculuklar (profil başına) ve aktarma merkezleri (önbellek). */
 interface StopNet {
   stops: number[];
   index: Map<number, number>;
@@ -109,24 +116,86 @@ interface StopNet {
   platBase: number[];
   S: number;
   N: number;
-  /** Genelleştirilmiş maliyet (dk; bekleme, biniş cezası, bilet, kalabalık dahil). */
-  cost: Float32Array;
-  /** Gerçek süre (dk; bekleme + yolculuk + aktarma yürüyüşü). */
-  time: Float32Array;
-  pred: Int32Array[];
-  /** Platform → (hat dizini, servis sırası konumu). */
+  /**
+   * Profil başına (`TRAVELERS.profiles` sırasıyla) genelleştirilmiş maliyet (dk; profilin ağırlıklarıyla
+   * bekleme, biniş cezası, bilet, kalabalık, konfor, güvenilirlik ve aktarma dahil), S × S.
+   */
+  cost: Float32Array[];
+  /** Profil başına seçilen yolun gerçek süresi (dk; bekleme + yolculuk + aktarma yürüyüşü). */
+  time: Float32Array[];
+  /** Profil başına öncül kodu (bkz. `LINK_STEPS`). */
+  link: Int32Array[];
+  /** Profillerin seçtiği yolların en kısası (dk): iş eşleştirmesi ve erişim bunu kullanır. */
+  reach: Float32Array;
+  /** Platform → (hat dizini, servis sırası konumu), platformun durağı ve sonraki bacağın sürüş süresi (dk). */
   platPlan: Int32Array;
   platPos: Int32Array;
+  platStop: Int32Array;
+  rideOf: Float64Array;
+  /** Hat başına bekleme (aralığın yarısı, dk), durakta hat değiştirme süresi (dk) ve yürüyerek aktarma komşuları (CSR). */
+  waits: number[];
+  xfer: number[];
+  wStart: Int32Array;
+  wNode: Int32Array;
+  wTime: Float64Array;
+  /** Aktarma merkezleri ve durak → merkez dizini (merkezde değilse −1). */
+  hubs: TransferHub[];
+  hubOf: Int32Array;
 }
 
 export interface Journey {
-  /** Genelleştirilmiş maliyet (dk): kapıdan kapıya. */
+  /** Genelleştirilmiş maliyet (dk): kapıdan kapıya, profilin ağırlıklarıyla. */
   cost: number;
   /** Gerçek süre (dk): yürüme + bekleme + yolculuk + aktarma. */
   time: number;
   /** Biniş ve iniş durakları (durak ağı dizinleri). */
   from: number;
   to: number;
+}
+
+/** Bir yolculuğun bir hat binişi: hat (yük dizisi sırası), biniş ve iniş konumu (servis sırası), bacak sayısı ve süre. */
+export interface JourneyRide {
+  plan: number;
+  board: number;
+  alight: number;
+  legs: number;
+  /** Sürüş süresi (dk; duraklarda bekleme dahil, durakta bekleme hariç). */
+  minutes: number;
+}
+
+/** Durak → durak yolculuğun aşamaları (ileri sırayla) ve süresinin parçaları (dk). */
+export interface JourneyTrace {
+  rides: JourneyRide[];
+  /** Duraklar arası yürüyerek aktarma sayısı ve süresi. */
+  walks: number;
+  walkMinutes: number;
+  /** Duraklarda bekleme (her binişte aralığın yarısı), istasyonda hat değiştirme ve sürüş süreleri. */
+  waitMinutes: number;
+  changeMinutes: number;
+  rideMinutes: number;
+}
+
+/**
+ * Aktarma merkezi: yürüyerek aktarma yapılabilen (≤ `TRANSIT.transferWalkMinutes`, yaya ağından)
+ * duraklar kümesi. Kümenin çekirdeği otobüs dışı hatların durakları (tramvay, metro, tren, feribot)
+ * ve havalimanı terminalleridir; ortak hattı olmayan çekirdekler birleşir (aynı hattın komşu durakları
+ * birleşmez), otobüs durakları en yakın çekirdeğe bağlanır. En az iki tür (havalimanı dahil) ya da
+ * otobüs dışı en az iki hat buluşuyorsa merkezdir. Aynı yerde olmak yetmez: girişler ve yaya yolu
+ * yürüme alanından gelir (girişi olmayan metro istasyonu sokağa bağlı değildir).
+ */
+export interface TransferHub {
+  /** Kimlik: merkezdeki en küçük istasyon ya da terminal kimliği. */
+  id: number;
+  /** Adı veren yapı: en hızlı türün istasyonu (yoksa terminal). */
+  anchor: number;
+  /** Merkezdeki duraklar ve istasyonlar (kimlik sırasıyla). */
+  stops: number[];
+  /** Yürüyerek aktarma mesafesindeki havalimanı terminalleri (kimlik sırasıyla). */
+  terminals: number[];
+  /** Uğrayan hatlar (kimlik sırasıyla). */
+  lines: number[];
+  /** Türler (`ALL_LINE_MODES` sırasıyla; terminal varsa "air"). */
+  modes: LineModeId[];
 }
 
 /** Bir istasyonun bir günü (gün sonunda hesaplanır, kayda yazılır). */
@@ -301,74 +370,282 @@ export class TransitSystem implements TransitAccess {
         if (j !== undefined && j !== i && e.time <= TRANSIT.transferWalkMinutes) walkTo[i].push({ to: j, time: e.time });
       }
     });
-    const boardCost = plans.map((p) => {
-      const wait = p.headway / 2;
-      return { wait, cost: wait + MODE_CHOICE.boardingPenalty + this.fares[p.line.mode] / MODE_CHOICE.valueOfTimePerMinute + (this.crowding.get(p.line.id) ?? 0) };
-    });
     // İstasyonda hat değiştirme süresi (peronlar arası) ve istasyon kalabalığı; otobüs durağında 0.
     const xfer = stops.map((id) => transferMinutesAt(world.buildings.get(id)));
     const crowdAt = stops.map((id) => this.stationCrowding.get(id) ?? 0);
-    const rideTime = plans.map((p) => p.legs.map((l) => l.minutes + LINE_VEHICLES[p.line.mode].dwellMinutes));
+    const platStop = new Int32Array(P);
+    const rideOf = new Float64Array(P);
+    plans.forEach((p, pi) => {
+      const dwell = LINE_VEHICLES[p.line.mode].dwellMinutes;
+      for (let k = 0; k < p.order.seq.length; k++) {
+        platStop[platBase[pi] + k] = index.get(p.order.seq[k])!;
+        rideOf[platBase[pi] + k] = p.legs[k].minutes + dwell;
+      }
+    });
+    const waits = plans.map((p) => p.headway / 2);
+    const fares = plans.map((p) => this.fares[p.line.mode]);
+    const lineCrowd = plans.map((p) => this.crowding.get(p.line.id) ?? 0);
 
-    const cost = new Float32Array(S * S).fill(Infinity);
-    const time = new Float32Array(S * S).fill(Infinity);
-    const pred: Int32Array[] = [];
-    const dist = new Float64Array(N);
-    const tim = new Float64Array(N);
-    const done = new Uint8Array(N);
+    // Komşuluk dizileri (CSR): duraktaki biniş platformları, yürüyerek aktarma komşuları, platformun sonraki platformu.
+    const bStart = new Int32Array(S + 1);
+    for (let i = 0; i < S; i++) bStart[i + 1] = bStart[i] + boardAt[i].length;
+    const bNode = new Int32Array(bStart[S]);
+    for (let i = 0; i < S; i++) bNode.set(boardAt[i], bStart[i]);
+    const wStart = new Int32Array(S + 1);
+    for (let i = 0; i < S; i++) wStart[i + 1] = wStart[i] + walkTo[i].length;
+    const wNode = new Int32Array(wStart[S]);
+    const wTime = new Float64Array(wStart[S]);
+    for (let i = 0; i < S; i++) {
+      walkTo[i].forEach((w, k) => {
+        wNode[wStart[i] + k] = w.to;
+        wTime[wStart[i] + k] = w.time;
+      });
+    }
+    const nextOf = new Int32Array(P);
+    for (let p = 0; p < P; p++) {
+      const pi = platPlan[p];
+      nextOf[p] = S + platBase[pi] + ((platPos[p] + 1) % plans[pi].order.seq.length);
+    }
+    const bWait = Float64Array.from(bNode, (v) => waits[platPlan[v - S]]);
+
+    // Profil başına durak → durak en iyi yolculuklar: her profil kendi ağırlıklarıyla seçer.
+    // Dijkstra yalnızca duraklarda yürür; binişte hat boyunca platform etiketleri iyileştikçe taranır
+    // (sürüş maliyeti negatif olmadığından, iyileşmeyen platformdan sonrası da iyileşmez). Platform
+    // etiketi, durağın etiketi gibi, en iyi yolun maliyetidir; inilen durak yığına girer.
+    const PK = TRAVELERS.profiles.length;
+    const cost: Float32Array[] = [];
+    const time: Float32Array[] = [];
+    const link: Int32Array[] = [];
+    const reach = new Float32Array(S * S).fill(Infinity);
+    const dist = new Float64Array(S);
+    const tim = new Float64Array(S);
+    const done = new Uint8Array(S);
+    const pr = new Int32Array(S);
+    const pdist = new Float64Array(P);
+    const pboard = new Int32Array(P);
     const heap = this.heap;
     const limit = MODE_CHOICE.maxTransitMinutes;
-    for (let s0 = 0; s0 < S; s0++) {
-      dist.fill(Infinity);
-      done.fill(0);
-      const pr = new Int32Array(N).fill(-1);
-      heap.clear();
-      dist[s0] = 0;
-      tim[s0] = 0;
-      heap.push(0, s0, s0);
-      const out = { key: 0 };
-      const relax = (u: number, v: number, c: number, t: number) => {
-        const nc = dist[u] + c;
-        if (nc < dist[v] && nc <= limit) {
-          dist[v] = nc;
-          tim[v] = tim[u] + t;
-          pr[v] = u;
-          heap.push(nc, v, v);
-        }
-      };
-      while (heap.size) {
-        const u = heap.pop(out);
-        if (done[u] || out.key > dist[u]) continue;
-        done[u] = 1;
-        if (u < S) {
+    const out = { key: 0 };
+    for (let pf = 0; pf < PK; pf++) {
+      const tp = TRAVELERS.profiles[pf];
+      // Biniş: bekleme (aralığın yarısı) × bekleme ağırlığı + biniş cezası + bilet ÷ zaman değeri + hat kalabalığı.
+      const board = plans.map((_, i) => tp.wait * waits[i] + MODE_CHOICE.boardingPenalty + fares[i] / tp.valueOfTime + tp.crowd * lineCrowd[i]);
+      const bCost = Float64Array.from(bNode, (v) => board[platPlan[v - S]]);
+      // Sürüş: dakika × (konfor + güvenilirlik payı), profilin ağırlıklarıyla.
+      const perceive = plans.map((p) => 1 + (MODE_CHOICE.rideComfort[p.line.mode] - 1) * tp.comfort + MODE_CHOICE.rideReliability[p.line.mode] * tp.reliability);
+      const rCost = new Float64Array(P);
+      for (let p = 0; p < P; p++) rCost[p] = rideOf[p] * perceive[platPlan[p]];
+      const transferCost = tp.transfer * MODE_CHOICE.transferPenalty;
+      const wCost = Float64Array.from(wTime, (t) => tp.walk * t + transferCost);
+      const xferCost = Float64Array.from(xfer, (x) => transferCost + tp.walk * x);
+      const crowdCost = Float64Array.from(crowdAt, (c) => tp.crowd * c);
+      const cP = new Float32Array(S * S).fill(Infinity);
+      const tP = new Float32Array(S * S).fill(Infinity);
+      const lP = new Int32Array(S * S).fill(-1);
+      for (let s0 = 0; s0 < S; s0++) {
+        dist.fill(Infinity);
+        done.fill(0);
+        pr.fill(-1);
+        pdist.fill(Infinity);
+        heap.clear();
+        dist[s0] = 0;
+        tim[s0] = 0;
+        heap.push(0, s0, s0);
+        while (heap.size) {
+          const u = heap.pop(out);
+          if (done[u] || out.key > dist[u]) continue;
+          done[u] = 1;
+          const du = dist[u];
+          const tu = tim[u];
           const again = u !== s0;
-          const transfer = again ? MODE_CHOICE.transferPenalty + xfer[u] : 0;
+          const extra = again ? xferCost[u] : 0;
           const walkIn = again ? xfer[u] : 0;
-          for (const v of boardAt[u]) {
-            const bc = boardCost[platPlan[v - S]];
-            relax(u, v, bc.cost + transfer + crowdAt[u], bc.wait + walkIn);
+          const crowd = crowdCost[u];
+          for (let e = bStart[u], end = bStart[u + 1]; e < end; e++) {
+            let pc = du + (bCost[e] + extra + crowd);
+            if (!(pc <= limit)) continue;
+            let pt = tu + (bWait[e] + walkIn);
+            const p0 = bNode[e] - S;
+            const b = platPos[p0];
+            const L = plans[platPlan[p0]].order.seq.length;
+            let q = p0;
+            for (let steps = 0; steps < L; steps++) {
+              if (!(pc < pdist[q])) break;
+              pdist[q] = pc;
+              pboard[q] = b;
+              // İniş: maliyetsiz.
+              const st = platStop[q];
+              if (pc < dist[st]) {
+                dist[st] = pc;
+                tim[st] = pt;
+                pr[st] = q;
+                heap.push(pc, st, st);
+              }
+              const nc = pc + rCost[q];
+              if (!(nc <= limit)) break;
+              pt = pt + rideOf[q];
+              pc = nc;
+              q = nextOf[q] - S;
+            }
           }
           // Yürüyerek aktarma yalnızca bir hattan indikten sonra (ilk durakta yürümek, kapıdan kapıya yürümektir).
-          if (u !== s0) for (const w of walkTo[u]) relax(u, w.to, w.time + MODE_CHOICE.transferPenalty, w.time);
-        } else {
-          const pi = platPlan[u - S];
-          const k = platPos[u - S];
-          const L = plans[pi].order.seq.length;
-          const next = S + platBase[pi] + ((k + 1) % L);
-          const ride = rideTime[pi][k];
-          relax(u, next, ride, ride);
-          relax(u, index.get(plans[pi].order.seq[k])!, 0, 0);
+          if (again) {
+            for (let e = wStart[u], end = wStart[u + 1]; e < end; e++) {
+              const v = wNode[e];
+              const nc = du + wCost[e];
+              if (nc < dist[v] && nc <= limit) {
+                dist[v] = nc;
+                tim[v] = tu + wTime[e];
+                pr[v] = -(u + 2);
+                heap.push(nc, v, v);
+              }
+            }
+          }
+        }
+        for (let v = 0; v < S; v++) {
+          if (v === s0 || !(dist[v] < Infinity)) continue;
+          const k = s0 * S + v;
+          cP[k] = dist[v];
+          tP[k] = tim[v];
+          if (tim[v] < reach[k]) reach[k] = tim[v];
+          const u = pr[v];
+          if (u < 0) lP[k] = u;
+          else {
+            // İnilen platform ve binilen platforma bacak sayısı.
+            const L = plans[platPlan[u]].order.seq.length;
+            lP[k] = u * LINK_STEPS + ((platPos[u] - pboard[u] + L) % L);
+          }
         }
       }
-      for (let v = 0; v < S; v++) {
-        if (v === s0 || !(dist[v] < Infinity)) continue;
-        cost[s0 * S + v] = dist[v];
-        time[s0 * S + v] = tim[v];
-      }
-      pred.push(pr);
+      cost.push(cP);
+      time.push(tP);
+      link.push(lP);
     }
-    this.stopCache = { stops, index, near, around, plans, platBase, S, N, cost, time, pred, platPlan, platPos };
+    const { hubs, hubOf } = this.findHubs(stops, plans, around, walkTo);
+    this.stopCache = { stops, index, near, around, plans, platBase, S, N, cost, time, link, reach, platPlan, platPos, platStop, rideOf, waits, xfer, wStart, wNode, wTime, hubs, hubOf };
     return this.stopCache;
+  }
+
+  /**
+   * Aktarma merkezleri (bkz. `TransferHub`): çekirdekler (otobüs dışı hatların durakları ve
+   * havalimanı terminalleri) yürüyerek aktarma mesafesinde ve ortak hatları yoksa birleşir; otobüs
+   * durakları en yakın çekirdeğe (eşitlikte küçük dizin) bağlanır. Sıra ve seçimler kimliğe göredir.
+   */
+  private findHubs(stops: readonly number[], plans: readonly LinePlan[], around: readonly ReachEntry[][], walkTo: readonly { to: number; time: number }[][]): { hubs: TransferHub[]; hubOf: Int32Array } {
+    const S = stops.length;
+    const limit = TRANSIT.transferWalkMinutes;
+    const linesAt: number[][] = Array.from({ length: S }, () => []);
+    const index = new Map(stops.map((id, i) => [id, i]));
+    plans.forEach((p, pi) => {
+      for (const id of new Set(p.order.seq)) linesAt[index.get(id)!].push(pi);
+    });
+    const core = linesAt.map((ls) => ls.some((pi) => plans[pi].line.mode !== "bus"));
+    const terminals: number[] = [];
+    for (const cx of this.net.airports()) for (const t of cx.terminals) if (this.isActive(t)) terminals.push(t);
+    terminals.sort((a, b) => a - b);
+    const tNode = new Map(terminals.map((t, i) => [t, S + i]));
+    // Yaya bağlantısı iki yönlü sayılır (yürüme alanları durağın yarıçapına göre farklıdır): en kısa süre.
+    const links: Map<number, number>[] = Array.from({ length: S }, () => new Map());
+    walkTo.forEach((list, i) => {
+      for (const w of list) {
+        if (w.time > limit) continue;
+        const a = links[i].get(w.to);
+        if (a === undefined || w.time < a) links[i].set(w.to, w.time);
+        const b = links[w.to].get(i);
+        if (b === undefined || w.time < b) links[w.to].set(i, w.time);
+      }
+    });
+    const parent = Int32Array.from({ length: S + terminals.length }, (_, i) => i);
+    const find = (x: number): number => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb);
+    };
+    const share = (a: number, b: number) => linesAt[a].some((pi) => linesAt[b].includes(pi));
+    for (let i = 0; i < S; i++) {
+      if (!core[i]) continue;
+      for (const [j] of links[i]) if (core[j] && j > i && !share(i, j)) union(i, j);
+      for (const e of around[i]) {
+        const t = tNode.get(e.id);
+        if (t !== undefined && e.time <= limit) union(i, t);
+      }
+    }
+    // Otobüs durakları: en yakın çekirdek durak ya da terminal.
+    const attach = new Int32Array(S).fill(-1);
+    for (let i = 0; i < S; i++) {
+      if (core[i]) {
+        attach[i] = i;
+        continue;
+      }
+      let best = -1;
+      let bestT = Infinity;
+      for (const [j, t] of links[i]) if (core[j] && (t < bestT || (t === bestT && j < best))) [best, bestT] = [j, t];
+      for (const e of around[i]) {
+        const t = tNode.get(e.id);
+        if (t !== undefined && e.time <= limit && (e.time < bestT || (e.time === bestT && t < best))) [best, bestT] = [t, e.time];
+      }
+      attach[i] = best;
+    }
+    const groups = new Map<number, { stops: number[]; terminals: number[] }>();
+    const groupOf = (root: number) => {
+      let g = groups.get(root);
+      if (!g) groups.set(root, (g = { stops: [], terminals: [] }));
+      return g;
+    };
+    for (let i = 0; i < S; i++) if (attach[i] >= 0) groupOf(find(attach[i])).stops.push(i);
+    terminals.forEach((t, k) => groupOf(find(S + k)).terminals.push(t));
+    const rank = (m: LineModeId) => ALL_LINE_MODES.indexOf(m);
+    const hubs: TransferHub[] = [];
+    const hubOf = new Int32Array(S).fill(-1);
+    const found: { hub: TransferHub; members: number[] }[] = [];
+    for (const g of groups.values()) {
+      const lineSet = new Set<number>();
+      for (const i of g.stops) for (const pi of linesAt[i]) lineSet.add(pi);
+      const modeSet = new Set<LineModeId>();
+      let heavy = 0;
+      for (const pi of lineSet) {
+        const m = plans[pi].line.mode;
+        modeSet.add(m);
+        if (m !== "bus") heavy++;
+      }
+      if (g.terminals.length) modeSet.add("air");
+      if (!lineSet.size || (modeSet.size < 2 && heavy < 2)) continue;
+      // Adı veren yapı: en hızlı türün en küçük kimlikli istasyonu; yalnızca otobüs varsa terminal.
+      let anchor = -1;
+      let anchorRank = -1;
+      for (const i of g.stops) {
+        if (!core[i]) continue;
+        const r = Math.max(...linesAt[i].map((pi) => rank(plans[pi].line.mode)));
+        if (r > anchorRank || (r === anchorRank && stops[i] < anchor)) [anchor, anchorRank] = [stops[i], r];
+      }
+      if (anchor < 0) anchor = g.terminals[0];
+      const ids = g.stops.map((i) => stops[i]);
+      const coreIds = [...g.stops.filter((i) => core[i]).map((i) => stops[i]), ...g.terminals];
+      found.push({
+        hub: {
+          id: Math.min(...coreIds),
+          anchor,
+          stops: [...ids].sort((a, b) => a - b),
+          terminals: g.terminals,
+          lines: [...lineSet].map((pi) => plans[pi].line.id).sort((a, b) => a - b),
+          modes: ALL_LINE_MODES.filter((m) => modeSet.has(m)),
+        },
+        members: g.stops,
+      });
+    }
+    found.sort((a, b) => a.hub.id - b.hub.id);
+    found.forEach((f, h) => {
+      hubs.push(f.hub);
+      for (const i of f.members) hubOf[i] = h;
+    });
+    return { hubs, hubOf };
   }
 
   /**
@@ -405,60 +682,155 @@ export class TransitSystem implements TransitAccess {
     return this.stopNet().near.get(id) ?? [];
   }
 
-  /** Toplu taşımayla en iyi kapıdan kapıya yolculuk (yoksa null). */
-  journey(from: number, to: number): Journey | null {
+  /**
+   * Toplu taşımayla en iyi kapıdan kapıya yolculuk (yoksa null), bir tercih profiliyle
+   * (`TRAVELERS.profiles` dizini): durağa ve duraktan yürüme profilin yürüme ağırlığıyla sayılır.
+   * Duraklar süreye göre sıralı olduğundan, yürümesi bulunandan pahalı çiftler taranmaz.
+   */
+  journey(from: number, to: number, profile = 0): Journey | null {
     const sn = this.stopNet();
     const a = sn.near.get(from);
     const b = sn.near.get(to);
     if (!a || !b) return null;
+    const w = TRAVELERS.profiles[profile].walk;
+    const cost = sn.cost[profile];
+    const time = sn.time[profile];
+    const S = sn.S;
+    const minB = b[0].time;
     let best: Journey | null = null;
     for (const x of a) {
+      if (best && w * (x.time + minB) >= best.cost) break;
       for (const y of b) {
+        const walk = w * (x.time + y.time);
+        if (best && walk >= best.cost) break;
         if (x.stop === y.stop) continue;
-        const k = x.stop * sn.S + y.stop;
-        const c = sn.cost[k];
+        const k = x.stop * S + y.stop;
+        const c = cost[k];
         if (!(c < Infinity)) continue;
-        const total = x.time + c + y.time;
-        if (!best || total < best.cost) best = { cost: total, time: x.time + sn.time[k] + y.time, from: x.stop, to: y.stop };
+        const total = walk + c;
+        if (!best || total < best.cost) best = { cost: total, time: x.time + time[k] + y.time, from: x.stop, to: y.stop };
       }
     }
     return best;
   }
 
-  /** İki durak arasında (dizinler) bir yolculuk var mı. */
-  journeyExists(from: number, to: number): boolean {
+  /** İki durak arasında (dizinler) profilin seçebileceği bir yolculuk var mı. */
+  journeyExists(from: number, to: number, profile = 0): boolean {
     const sn = this.stopNet();
-    return from !== to && sn.cost[from * sn.S + to] < Infinity;
+    return from !== to && sn.cost[profile][from * sn.S + to] < Infinity;
+  }
+
+  /** Durak ağındaki durak sayısı. */
+  stopCount(): number {
+    return this.stopNet().S;
+  }
+
+  /** Durak ağı dizininin yapı kimliği. */
+  stopIdAt(index: number): number {
+    return this.stopNet().stops[index];
   }
 
   /**
-   * Bir durak çiftinin yolculuğunu hat yüklerine işler (`loads`: geçerli hat dizini → yük).
-   * Yolculuğun her binişi, bacağı ve inişi `persons` kadar artar.
+   * Bir durak çiftinin profildeki yolculuğu: binilen hatlar ileri sırayla (yoksa null). Öncül
+   * kodlarından geriye doğru kurulur; her biniş tek kodla çözülür.
    */
-  loadJourney(loads: LineLoad[], from: number, to: number, persons: number, group: number): void {
+  trace(from: number, to: number, profile = 0): JourneyTrace | null {
     const sn = this.stopNet();
-    const pr = sn.pred[from];
+    if (from === to) return null;
+    const lk = sn.link[profile];
     const S = sn.S;
+    const rides: JourneyRide[] = [];
+    let walks = 0;
+    let walkMinutes = 0;
+    let waitMinutes = 0;
+    let changeMinutes = 0;
+    let rideMinutes = 0;
     let v = to;
     let guard = sn.N + 2;
-    while (v !== from && v >= 0 && guard-- > 0) {
-      const u = pr[v];
-      if (u < 0) return;
-      if (u < S && v >= S) {
-        const p = v - S;
-        const L = sn.plans[sn.platPlan[p]].order.seq.length;
-        loads[sn.platPlan[p]].board[group * L + sn.platPos[p]] += persons;
-      } else if (u >= S && v >= S) {
-        const p = u - S;
-        const L = sn.plans[sn.platPlan[p]].order.seq.length;
-        loads[sn.platPlan[p]].ride[group * L + sn.platPos[p]] += persons;
-      } else if (u >= S && v < S) {
-        const p = u - S;
-        const L = sn.plans[sn.platPlan[p]].order.seq.length;
-        loads[sn.platPlan[p]].alight[group * L + sn.platPos[p]] += persons;
+    while (v !== from) {
+      if (guard-- <= 0) return null;
+      const code = lk[from * S + v];
+      if (code === -1) return null;
+      if (code <= -2) {
+        const w = -code - 2;
+        let t = Infinity;
+        for (let e = sn.wStart[w]; e < sn.wStart[w + 1]; e++) if (sn.wNode[e] === v) t = Math.min(t, sn.wTime[e]);
+        if (!(t < Infinity)) return null;
+        walks++;
+        walkMinutes += t;
+        v = w;
+        continue;
       }
-      v = u;
+      const p = Math.floor(code / LINK_STEPS);
+      const legs = code % LINK_STEPS;
+      const pi = sn.platPlan[p];
+      const k = sn.platPos[p];
+      const base = sn.platBase[pi];
+      const L = sn.plans[pi].order.seq.length;
+      const board = (((k - legs) % L) + L) % L;
+      let minutes = 0;
+      for (let s = 0, q = board; s < legs; s++, q = (q + 1) % L) minutes += sn.rideOf[base + q];
+      rides.push({ plan: pi, board, alight: k, legs, minutes });
+      v = sn.platStop[base + board];
+      waitMinutes += sn.waits[pi];
+      rideMinutes += minutes;
+      if (v !== from) changeMinutes += sn.xfer[v];
     }
+    rides.reverse();
+    return { rides, walks, walkMinutes, waitMinutes, changeMinutes, rideMinutes };
+  }
+
+  /** Bir binişin ve inişin durak ağı dizini. */
+  boardStop(r: JourneyRide): number {
+    const sn = this.stopNet();
+    return sn.platStop[sn.platBase[r.plan] + r.board];
+  }
+
+  alightStop(r: JourneyRide): number {
+    const sn = this.stopNet();
+    return sn.platStop[sn.platBase[r.plan] + r.alight];
+  }
+
+  /** Yolculuğun her binişi, bacağı ve inişi hat yüklerine `persons` kadar eklenir (`loads`: geçerli hat dizini → yük). */
+  applyTrace(loads: LineLoad[], tr: JourneyTrace, persons: number, group: number): void {
+    const sn = this.stopNet();
+    for (const r of tr.rides) {
+      const L = sn.plans[r.plan].order.seq.length;
+      const ld = loads[r.plan];
+      const base = group * L;
+      ld.board[base + r.board] += persons;
+      for (let s = 0, q = r.board; s < r.legs; s++, q = (q + 1) % L) ld.ride[base + q] += persons;
+      ld.alight[base + r.alight] += persons;
+    }
+  }
+
+  /** Bir durak çiftinin yolculuğunu hat yüklerine işler; yolculuğu döndürür (yoksa null). */
+  loadJourney(loads: LineLoad[], from: number, to: number, persons: number, group: number, profile = 0): JourneyTrace | null {
+    const tr = this.trace(from, to, profile);
+    if (tr) this.applyTrace(loads, tr, persons, group);
+    return tr;
+  }
+
+  /** Aktarma merkezleri (kimlik sırasıyla; durak ağıyla birlikte yenilenir). */
+  hubs(): readonly TransferHub[] {
+    return this.stopNet().hubs;
+  }
+
+  /** Durak ağı dizininin aktarma merkezi (dizin; merkezde değilse −1). */
+  hubIndexAt(stop: number): number {
+    return this.stopNet().hubOf[stop] ?? -1;
+  }
+
+  /** Bir yapının (durak, istasyon ya da terminal) içinde bulunduğu aktarma merkezi. */
+  hubOfBuilding(id: number): { hub: TransferHub; index: number } | null {
+    const sn = this.stopNet();
+    const i = sn.index.get(id);
+    if (i !== undefined) {
+      const h = sn.hubOf[i];
+      return h >= 0 ? { hub: sn.hubs[h], index: h } : null;
+    }
+    const h = sn.hubs.findIndex((x) => x.terminals.includes(id));
+    return h >= 0 ? { hub: sn.hubs[h], index: h } : null;
   }
 
   /** Yük dizisi için boş yükler (geçerli hatlar sırasıyla). */
@@ -491,7 +863,7 @@ export class TransitSystem implements TransitAccess {
     for (const x of sn.near.get(homeId) ?? []) {
       for (let y = 0; y < sn.S; y++) {
         if (y === x.stop) continue;
-        const t0 = x.time + sn.time[x.stop * sn.S + y];
+        const t0 = x.time + sn.reach[x.stop * sn.S + y];
         if (!(t0 <= limit)) continue;
         for (const e of sn.around[y]) {
           const t = t0 + e.time;
@@ -509,7 +881,7 @@ export class TransitSystem implements TransitAccess {
     const na = sn.near.get(a.id);
     const nb = sn.near.get(b.id);
     if (!na || !nb) return false;
-    for (const x of na) for (const y of nb) if (x.stop !== y.stop && sn.cost[x.stop * sn.S + y.stop] < Infinity) return true;
+    for (const x of na) for (const y of nb) if (x.stop !== y.stop && sn.reach[x.stop * sn.S + y.stop] < Infinity) return true;
     return false;
   }
 

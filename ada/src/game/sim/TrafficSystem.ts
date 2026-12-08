@@ -1,6 +1,6 @@
 import { getBuildingDef } from "../catalog/buildings";
 import type { Timings } from "../core/timings";
-import { LINE_VEHICLES, TILE_METERS } from "../catalog/transport";
+import { ALL_LINE_MODES, LINE_VEHICLES, TILE_METERS, type LineModeId } from "../catalog/transport";
 import type { AccessPoint } from "../transport/access";
 import { isDefaultSchedule, runsPerDay, type LinePlan } from "../transport/lines";
 import type { RoadGraph } from "../transport/RoadGraph";
@@ -9,11 +9,11 @@ import type { TransportNetwork } from "../transport/TransportNetwork";
 import type { Building } from "../world/world";
 import { airDemand, type AirOrigin } from "./airDemand";
 import type { AirLoad, AirSystem } from "./AirSystem";
-import { AIR, MODE_CHOICE, PROFILES, TRAFFIC, TRANSPORT, TRIPS } from "./balance";
+import { AIR, MODE_CHOICE, PROFILES, TRAFFIC, TRANSPORT, TRAVELERS, TRIPS } from "./balance";
 import type { CityState } from "./CityState";
 import { tripRoles } from "./profile";
 import type { ServiceCoverageSystem } from "./ServiceCoverageSystem";
-import { emptyLoad, GROUP_COUNT, inService, profileShares, type LineLoad, type TransitSystem } from "./TransitSystem";
+import { emptyLoad, GROUP_COUNT, inService, profileShares, type JourneyTrace, type LineLoad, type TransitSystem } from "./TransitSystem";
 
 // ───────────── Sınıflar ─────────────
 
@@ -61,6 +61,22 @@ const PURPOSE_OCCUPANCY = [
   MODE_CHOICE.occupancy.other,
   MODE_CHOICE.occupancy.other,
 ];
+
+/** Amacın tercih profili payları (`TRAVELERS.shares`; sağlık, alışveriş ve eğlence "diğer"). */
+const PURPOSE_TRAVELERS: readonly (readonly number[])[] = [
+  TRAVELERS.shares.commute,
+  TRAVELERS.shares.school,
+  TRAVELERS.shares.other,
+  TRAVELERS.shares.other,
+  TRAVELERS.shares.other,
+  TRAVELERS.shares.tourism,
+  TRAVELERS.shares.air,
+];
+
+/** Şehir içi toplu taşıma türleri (uçuş hatları ayrı hesaplanır). */
+export const TRANSIT_MODES: readonly LineModeId[] = ALL_LINE_MODES.filter((m) => m !== "air");
+const MODE_COUNT = ALL_LINE_MODES.length;
+const AIR_INDEX = ALL_LINE_MODES.indexOf("air");
 
 export type ModeKey = "walk" | "car" | "taxi" | "transit";
 export const MODE_KEYS: readonly ModeKey[] = ["walk", "car", "taxi", "transit"];
@@ -126,6 +142,33 @@ export interface AssignmentSummary {
   patientsUnserved: number;
   /** Ziyaretçi kapasitesi yüzünden yapılamayan alışveriş/eğlence yolculuğu. */
   visitorsTurnedAway: number;
+  /** Amaca göre yapılamayan yolculuk (hiçbir biçim yok). */
+  unreachableByPurpose: number[];
+  /** Amaç × biçim: günlük tek yön kişi yolculuğu (`PURPOSES` × `MODE_KEYS`). */
+  purposeModes: Record<ModeKey, number>[];
+  /** Tercih profiline göre (`TRAVELERS.profiles` sırasıyla) biçimler: günlük tek yön kişi yolculuğu. */
+  byProfile: Record<ModeKey, number>[];
+  /**
+   * Toplu taşıma yolculuğu ana türe göre (en uzun süre binilen tür; `TRANSIT_MODES` anahtarlı,
+   * tek yön). Otobüs + metro + yürüme yolculuğu, daha uzun binilen türün hanesine yazılır.
+   */
+  transitByMode: Record<string, number>;
+  /** Toplu taşımada aktarma: kişi × aktarma, gidiş ve gerçek dönüş yolunda (iki yön). */
+  transfers: number;
+  /** En az bir aktarma yapan toplu taşıma yolculuğu (tek yön). */
+  transferTrips: number;
+  /** Birden çok türü kullanan toplu taşıma yolculuğu (ör. otobüs + metro; tek yön). */
+  multimodal: number;
+}
+
+/** Bir aktarma merkezinin günlük aktarmaları (gidiş + dönüş; bugünkü atamadan). */
+export interface HubLoad {
+  /** Hattan hatta aktarma (kişi). */
+  transfers: number;
+  /** Toplu taşımadan uçağa ve uçaktan toplu taşımaya aktarma (havalimanı yolcusu). */
+  air: number;
+  /** Türden türe aktarma: `nereden × ALL_LINE_MODES.length + nereye` (havalimanı "air"). */
+  pairs: Float64Array;
 }
 
 function emptySummary(): AssignmentSummary {
@@ -144,6 +187,13 @@ function emptySummary(): AssignmentSummary {
     patients: 0,
     patientsUnserved: 0,
     visitorsTurnedAway: 0,
+    unreachableByPurpose: PURPOSES.map(() => 0),
+    purposeModes: PURPOSES.map(() => ({ walk: 0, car: 0, taxi: 0, transit: 0 })),
+    byProfile: TRAVELERS.profiles.map(() => ({ walk: 0, car: 0, taxi: 0, transit: 0 })),
+    transitByMode: Object.fromEntries(TRANSIT_MODES.map((m) => [m, 0])),
+    transfers: 0,
+    transferTrips: 0,
+    multimodal: 0,
   };
 }
 
@@ -176,6 +226,10 @@ export interface Assignment {
   /** Uçuşlar: seferlerin yolcuları (uçuş hattı yoksa null). */
   air: AirLoad | null;
   summary: AssignmentSummary;
+  /** Aktarma merkezlerinin günlük aktarmaları (`transit.hubs()` sırasıyla). */
+  hubLoads: HubLoad[];
+  /** Durak ağı dizini → bu durakta aktarmayla binen (gidiş + dönüş). */
+  stopTransfers: Float64Array;
   /** Görsel araçlar için akımlar: kaynak yapı, kök yapı, kategori, günlük araç. */
   streamOrigin: Int32Array;
   streamRoot: Int32Array;
@@ -221,7 +275,27 @@ export interface TrafficDay {
   ferryRiders: number;
   /** Kapasite ya da sefer saati yüzünden binemeyen. */
   unserved: number;
+  /** Aşama 4: raylı türlerin taşıdığı yolcu (biniş; eski kayıtlarda yok). */
+  tramRiders?: number;
+  metroRiders?: number;
+  railRiders?: number;
+  hsrRiders?: number;
+  /** Aşama 4: uçuşların taşıdığı yolcu (gidiş + dönüş seferleri). */
+  airPassengers?: number;
+  /** Aşama 4: toplu taşımada aktarma (kişi × aktarma, gidiş + dönüş). */
+  transfers?: number;
 }
+
+/** Geçmişte tür başına yolcu alanı (raylı türler ve uçuş: eski kayıtlarda yok). */
+export const RIDER_FIELDS = {
+  bus: "busRiders",
+  ferry: "ferryRiders",
+  tram: "tramRiders",
+  metro: "metroRiders",
+  rail: "railRiders",
+  highSpeedRail: "hsrRiders",
+  air: "airPassengers",
+} as const satisfies Record<LineModeId, keyof TrafficDay>;
 
 export interface TrafficSaveState {
   /** Yumuşatılmış günlük tıkanıklık çarpanları: [kesim anahtarı × 2 + yön, çarpan]. */
@@ -930,7 +1004,9 @@ export class TrafficSystem {
     const meters = Array.from({ length: CATS }, () => new Float32Array(S * 2));
     const loads = this.transit.newLoads();
     const plans = this.transit.loadedPlans();
+    // Toplu taşıma çiftleri: (profil, biniş durağı, iniş durağı) → grup başına kişi; son hane havalimanı yolcusu.
     const transitPairs = new Map<number, Float64Array>();
+    const pairBase = Math.max(1, this.transit.stopCount());
     const sOrigin: number[] = [];
     const sRoot: number[] = [];
     const sCat: number[] = [];
@@ -968,38 +1044,67 @@ export class TrafficSystem {
           const r = reachToRoot(g, wtree, net.walk, op);
           if (r.time <= MODE_CHOICE.maxWalkMinutes) tw = r.time;
         }
-        const j = this.transit.journey(d.origin, rootId);
-        const carCost = tc + MODE_CHOICE.parkingMinutes + MODE_CHOICE.carMinutesPerKm * km;
-        const taxiCost = tc + MODE_CHOICE.taxiWaitMinutes + MODE_CHOICE.taxiFareMinutes + MODE_CHOICE.taxiMinutesPerKm * km;
-        const vWalk = tw < Infinity ? Math.exp(consts.walk - theta * tw) : 0;
-        const vCar = tc < Infinity ? Math.exp(consts.car - theta * carCost) : 0;
-        const vTaxi = tc < Infinity ? Math.exp(consts.taxi - theta * taxiCost) : 0;
-        const vTransit = j ? Math.exp(consts.transit - theta * j.cost) : 0;
-        const noOwn = d.persons - d.own;
-        const sumOwn = vWalk + vCar + vTaxi + vTransit;
-        const sumNo = vWalk + vTaxi + vTransit;
-        const pw = (sumOwn > 0 ? (d.own * vWalk) / sumOwn : 0) + (sumNo > 0 ? (noOwn * vWalk) / sumNo : 0);
-        const pc = sumOwn > 0 ? (d.own * vCar) / sumOwn : 0;
-        const pt = (sumOwn > 0 ? (d.own * vTaxi) / sumOwn : 0) + (sumNo > 0 ? (noOwn * vTaxi) / sumNo : 0);
-        const pr = (sumOwn > 0 ? (d.own * vTransit) / sumOwn : 0) + (sumNo > 0 ? (noOwn * vTransit) / sumNo : 0);
-        const made = pw + pc + pt + pr;
-        // Hiçbir biçim yoksa yolculuk yapılamaz (kayan nokta artığı sayılmaz).
-        if (d.persons - made > 1e-9 * d.persons) summary.unreachable += d.persons - made;
-        summary.byPurpose[d.purpose] += made;
-        summary.byMode.walk += pw;
-        summary.byMode.car += pc;
-        summary.byMode.taxi += pt;
-        summary.byMode.transit += pr;
-        if (pw > 0) summary.personMinutes += pw * tw;
-        if (pc > 0) summary.personMinutes += pc * (tc + MODE_CHOICE.parkingMinutes);
-        if (pt > 0) summary.personMinutes += pt * (tc + MODE_CHOICE.taxiWaitMinutes);
-        if (pr > 0 && j) {
-          summary.personMinutes += pr * j.time;
-          const key = j.from * 65536 + j.to;
-          let row = transitPairs.get(key);
-          if (!row) transitPairs.set(key, (row = new Float64Array(GROUP_COUNT)));
-          row[PURPOSE_GROUP[d.purpose]] += pr;
+        // Yolcular tercih profillerine bölünür: her profil toplu taşımada kendi en iyi yolunu ve
+        // kendi biçimini seçer (zaman değeri, bekleme, yürüme, aktarma, kalabalık, konfor).
+        const shares = PURPOSE_TRAVELERS[d.purpose];
+        let pc = 0;
+        let pt = 0;
+        let made = 0;
+        for (let pf = 0; pf < shares.length; pf++) {
+          const share = shares[pf];
+          if (share <= 0) continue;
+          const tp = TRAVELERS.profiles[pf];
+          const persons = d.persons * share;
+          const own = d.own * share;
+          const j = this.transit.journey(d.origin, rootId, pf);
+          const carCost = tc + MODE_CHOICE.parkingMinutes + (MODE_CHOICE.carCostPerKm * km) / tp.valueOfTime;
+          const taxiCost = tc + tp.wait * MODE_CHOICE.taxiWaitMinutes + (MODE_CHOICE.taxiOpenFare + MODE_CHOICE.taxiFarePerKm * km) / tp.valueOfTime;
+          const vWalk = tw < Infinity ? Math.exp(consts.walk - theta * tp.walk * tw) : 0;
+          const vCar = tc < Infinity ? Math.exp(consts.car - theta * carCost) : 0;
+          const vTaxi = tc < Infinity ? Math.exp(consts.taxi - theta * taxiCost) : 0;
+          const vTransit = j ? Math.exp(consts.transit - theta * j.cost) : 0;
+          const noOwn = persons - own;
+          const sumOwn = vWalk + vCar + vTaxi + vTransit;
+          const sumNo = vWalk + vTaxi + vTransit;
+          const fw = (sumOwn > 0 ? (own * vWalk) / sumOwn : 0) + (sumNo > 0 ? (noOwn * vWalk) / sumNo : 0);
+          const fc = sumOwn > 0 ? (own * vCar) / sumOwn : 0;
+          const ft = (sumOwn > 0 ? (own * vTaxi) / sumOwn : 0) + (sumNo > 0 ? (noOwn * vTaxi) / sumNo : 0);
+          const fr = (sumOwn > 0 ? (own * vTransit) / sumOwn : 0) + (sumNo > 0 ? (noOwn * vTransit) / sumNo : 0);
+          pc += fc;
+          pt += ft;
+          made += fw + fc + ft + fr;
+          const bp = summary.byProfile[pf];
+          bp.walk += fw;
+          bp.car += fc;
+          bp.taxi += ft;
+          bp.transit += fr;
+          const pm = summary.purposeModes[d.purpose];
+          pm.walk += fw;
+          pm.car += fc;
+          pm.taxi += ft;
+          pm.transit += fr;
+          summary.byMode.walk += fw;
+          summary.byMode.car += fc;
+          summary.byMode.taxi += ft;
+          summary.byMode.transit += fr;
+          if (fw > 0) summary.personMinutes += fw * tw;
+          if (fc > 0) summary.personMinutes += fc * (tc + MODE_CHOICE.parkingMinutes);
+          if (ft > 0) summary.personMinutes += ft * (tc + MODE_CHOICE.taxiWaitMinutes);
+          if (fr > 0 && j) {
+            summary.personMinutes += fr * j.time;
+            const key = (pf * pairBase + j.from) * pairBase + j.to;
+            let row = transitPairs.get(key);
+            if (!row) transitPairs.set(key, (row = new Float64Array(GROUP_COUNT + 1)));
+            row[PURPOSE_GROUP[d.purpose]] += fr;
+            if (d.purpose === P_AIR) row[GROUP_COUNT] += fr;
+          }
         }
+        // Hiçbir biçim yoksa yolculuk yapılamaz (kayan nokta artığı sayılmaz).
+        if (d.persons - made > 1e-9 * d.persons) {
+          summary.unreachable += d.persons - made;
+          summary.unreachableByPurpose[d.purpose] += d.persons - made;
+        }
+        summary.byPurpose[d.purpose] += made;
         const cat = PURPOSE_CAT[d.purpose];
         const cars = pc / PURPOSE_OCCUPANCY[d.purpose];
         const taxis = pt / MODE_CHOICE.taxiOccupancy;
@@ -1030,17 +1135,70 @@ export class TrafficSystem {
     }
     T?.stop();
     T?.start("hat yükleri");
-    // Dönüş yolculukları: toplu taşımada gerçek dönüş yolu (halka hatta aynı yön sürer).
+    // Toplu taşıma çiftleri: gidiş ve gerçek dönüş yolu (halka hatta aynı yön sürer) hat yüklerine;
+    // yolculuğun aşamalarından ana tür, aktarma ve merkezlerin aktarmaları.
+    const hubs = this.transit.hubs();
+    const hubLoads: HubLoad[] = hubs.map(() => ({ transfers: 0, air: 0, pairs: new Float64Array(MODE_COUNT * MODE_COUNT) }));
+    const stopTransfers = new Float64Array(this.transit.stopCount());
+    const modeIndex = (pi: number) => ALL_LINE_MODES.indexOf(plans[pi].line.mode);
+    const countTransfers = (tr: JourneyTrace, persons: number, air: number, toAirport: boolean) => {
+      for (let r = 1; r < tr.rides.length; r++) {
+        const at = this.transit.boardStop(tr.rides[r]);
+        stopTransfers[at] += persons;
+        let h = this.transit.hubIndexAt(at);
+        if (h < 0) h = this.transit.hubIndexAt(this.transit.alightStop(tr.rides[r - 1]));
+        if (h < 0) continue;
+        hubLoads[h].transfers += persons;
+        hubLoads[h].pairs[modeIndex(tr.rides[r - 1].plan) * MODE_COUNT + modeIndex(tr.rides[r].plan)] += persons;
+      }
+      if (air <= 0 || !tr.rides.length) return;
+      // Havalimanı yolcusu: gidişte son inişin, dönüşte ilk binişin merkezinde terminal varsa uçağa aktarma.
+      const ride = toAirport ? tr.rides[tr.rides.length - 1] : tr.rides[0];
+      const h = this.transit.hubIndexAt(toAirport ? this.transit.alightStop(ride) : this.transit.boardStop(ride));
+      if (h < 0 || !hubs[h].terminals.length) return;
+      hubLoads[h].air += air;
+      const m = modeIndex(ride.plan);
+      hubLoads[h].pairs[toAirport ? m * MODE_COUNT + AIR_INDEX : AIR_INDEX * MODE_COUNT + m] += air;
+    };
+    const rideMinutes = new Float64Array(MODE_COUNT);
     for (const key of [...transitPairs.keys()].sort((a, b) => a - b)) {
       const row = transitPairs.get(key)!;
-      const from = Math.floor(key / 65536);
-      const to = key % 65536;
+      const to = key % pairBase;
+      const rest = Math.floor(key / pairBase);
+      const from = rest % pairBase;
+      const pf = Math.floor(rest / pairBase);
+      const out = this.transit.trace(from, to, pf);
+      if (!out) continue;
+      const back = this.transit.journeyExists(to, from, pf) ? this.transit.trace(to, from, pf) : null;
+      let persons = 0;
       for (let gi = 0; gi < GROUP_COUNT; gi += 2) {
         const p = row[gi];
         if (p <= 0) continue;
-        this.transit.loadJourney(loads, from, to, p, gi);
-        if (this.transit.journeyExists(to, from)) this.transit.loadJourney(loads, to, from, p, gi + 1);
+        persons += p;
+        this.transit.applyTrace(loads, out, p, gi);
+        if (back) this.transit.applyTrace(loads, back, p, gi + 1);
       }
+      if (persons <= 0) continue;
+      // Ana tür: en uzun süre binilen tür (eşitlikte `ALL_LINE_MODES` sırasında önce gelen).
+      rideMinutes.fill(0);
+      for (const r of out.rides) rideMinutes[modeIndex(r.plan)] += r.minutes;
+      let main = -1;
+      let used = 0;
+      for (let m = 0; m < MODE_COUNT; m++) {
+        if (rideMinutes[m] <= 0) continue;
+        used++;
+        if (main < 0 || rideMinutes[m] > rideMinutes[main]) main = m;
+      }
+      if (main < 0 && out.rides.length) main = modeIndex(out.rides[0].plan);
+      if (main >= 0) summary.transitByMode[ALL_LINE_MODES[main]] = (summary.transitByMode[ALL_LINE_MODES[main]] ?? 0) + persons;
+      if (used >= 2) summary.multimodal += persons;
+      if (out.rides.length > 1) {
+        summary.transfers += persons * (out.rides.length - 1);
+        summary.transferTrips += persons;
+      }
+      if (back && back.rides.length > 1) summary.transfers += persons * (back.rides.length - 1);
+      countTransfers(out, persons, row[GROUP_COUNT], true);
+      if (back) countTransfers(back, persons, row[GROUP_COUNT], false);
     }
     // Otobüslerin yoldaki payı (gündüz; varsayılan dışı düzenler ayrıca gruplanır).
     const bus = new Float32Array(S * 2);
@@ -1091,6 +1249,8 @@ export class TrafficSystem {
       plans,
       air: airLoad,
       summary,
+      hubLoads,
+      stopTransfers,
       streamOrigin: Int32Array.from(sOrigin),
       streamRoot: Int32Array.from(sRoot),
       streamCat: Uint8Array.from(sCat),
@@ -1160,18 +1320,16 @@ export class TrafficSystem {
     if (routingChanged) this.net.setRoutingFactors(routing);
     // Geçmiş.
     const s = a.summary;
-    let busRiders = 0;
-    let ferryRiders = 0;
+    const riders: Record<string, number> = Object.fromEntries(ALL_LINE_MODES.map((m) => [m, 0]));
     let unserved = 0;
     let busRuns = 0;
     a.plans.forEach((plan, i) => {
       const day = this.transit.dayOf(plan, a.loads[i]);
-      if (plan.line.mode === "bus") {
-        busRiders += day.carried;
-        busRuns += runsPerDay(plan.line);
-      } else ferryRiders += day.carried;
+      riders[plan.line.mode] += day.carried;
+      if (plan.line.mode === "bus") busRuns += runsPerDay(plan.line);
       unserved += day.unserved;
     });
+    if (a.air) for (const f of a.air.flights) riders.air += f.pax;
     const personTrips = s.byMode.walk + s.byMode.car + s.byMode.taxi + s.byMode.transit;
     const day: TrafficDay = {
       t: dayStart,
@@ -1185,9 +1343,15 @@ export class TrafficSystem {
       vehicleKm: round1(vehicleKm),
       avgSpeed: vehicleHours > 0 ? round1(vehicleKm / vehicleHours) : 0,
       congested: vehicleKm > 0 ? Math.round((congestedKm / vehicleKm) * 1000) / 1000 : 0,
-      busRiders: round1(busRiders),
-      ferryRiders: round1(ferryRiders),
+      busRiders: round1(riders.bus),
+      ferryRiders: round1(riders.ferry),
       unserved: round1(unserved),
+      tramRiders: round1(riders.tram),
+      metroRiders: round1(riders.metro),
+      railRiders: round1(riders.rail),
+      hsrRiders: round1(riders.highSpeedRail),
+      airPassengers: round1(riders.air),
+      transfers: round1(s.transfers),
     };
     this.history.push(day);
     if (this.history.length > TRAFFIC.historyDays) this.history.splice(0, this.history.length - TRAFFIC.historyDays);
@@ -1658,5 +1822,7 @@ function readDay(v: unknown): TrafficDay | null {
     busRiders: n(o.busRiders),
     ferryRiders: n(o.ferryRiders),
     unserved: n(o.unserved),
+    // Aşama 4 alanları: eski kayıtta yoksa yok kalır (grafikte boşluk; sıfır diye yazılmaz).
+    ...Object.fromEntries((["tramRiders", "metroRiders", "railRiders", "hsrRiders", "airPassengers", "transfers"] as const).filter((k) => typeof o[k] === "number").map((k) => [k, n(o[k])])),
   };
 }
