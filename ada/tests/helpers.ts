@@ -257,3 +257,77 @@ export function airField(): { g: Game; terminal: Building; stands: Building[]; t
   }
   return { g, terminal, stands, tower };
 }
+
+/**
+ * Bütün toplu taşıma türleri bir arada (Aşama 4 kayıt denetimleri): `railCorridor` (otobüs, tramvay,
+ * metro; z 5–13) ve metro girişi (16,9); güneyde banliyö rayı (z = 20) ve hızlı tren yolu (z = 26),
+ * aralarında yol (z = 23, x 4–59). Yolun kuzeyinde batıdan doğuya banliyö istasyonu (6,21), üç apartman
+ * (x 12–17), tren deposu (20,21), banliyö istasyonu (44,21) ve iki ofis (x 48–51); güneyinde hızlı tren
+ * garları (6,24) ve (48,24) ile deposu (26,24). Banliyö istasyonu ile hızlı tren garı iki uçta da yolun
+ * iki yakasında karşılıklıdır (yürüyerek aktarma). Güneydeki çalışanlar istasyon ve depolar kurulmadan
+ * önce doğudaki ofislere yerleşir: işe gidiş yolu 3,5 km (yürüyerek uzun, banliyö ya da hızlı trenle
+ * kısa). Doğuda yol x = 60 (z 11–49) ana yolu güneye bağlar; güneyde `airField` düzeninde havalimanı
+ * (pist z = 40, terminal yolu z = 49). Raylı bölgenin elektriği ve suyu kendi türbinlerinden
+ * (34..36, 17) ve pompasından (34..35, 18..19).
+ */
+export function transitCity(): ReturnType<typeof railCorridor> & {
+  entrance: Building;
+  trainWest: Building;
+  trainEast: Building;
+  hsrWest: Building;
+  hsrEast: Building;
+  southHomes: Building[];
+  southOffices: Building[];
+  terminal: Building;
+  tower: Building;
+  stands: Building[];
+} {
+  const base = railCorridor();
+  const g = base.g;
+  const T = TRACK_BY_KEY;
+  const track = (type: number, ax: number, az: number, bx: number, bz: number) => {
+    const r = g.buildTrack(ax, az, bx, bz, type as never);
+    if (!r.ok) throw new Error(`ray ${ax},${az} → ${bx},${bz}: ${r.message}`);
+  };
+  const entrance = place(g, "metro_entrance", 16, 9, 0);
+  road(g, 60, 11, 60, 49);
+  road(g, 4, 23, 59, 23);
+  track(T.commuter.id, 4, 20, 58, 20);
+  track(T.highSpeed.id, 4, 26, 58, 26);
+  utilities(g, 34, 17);
+  for (const kind of ["power", "water"] as const) {
+    line(g, kind, 36, 18, 36, 22);
+    line(g, kind, 4, 23, 58, 23);
+  }
+  const southHomes = [12, 14, 16].map((x) => place(g, "apartment", x, 21, 0));
+  const southOffices = [48, 50].map((x) => place(g, "office", x, 21, 0));
+  g.sim.refresh();
+  for (const b of [...southHomes, ...southOffices]) {
+    if (!g.sim.city.sims.get(b.id)?.active) throw new Error(`${b.defId} #${b.id} çalışmıyor`);
+  }
+  for (const h of southHomes) households(g, h, 10, { size: 2, workers: 2 });
+  g.sim.employment.assign(sortedHouseholds(g));
+  const trainWest = place(g, "train_station", 6, 21, 0);
+  const trainEast = place(g, "train_station", 44, 21, 0);
+  place(g, "rail_depot", 20, 21, 0);
+  const hsrWest = place(g, "hsr_station", 6, 24, 2);
+  const hsrEast = place(g, "hsr_station", 48, 24, 2);
+  place(g, "rail_depot", 26, 24, 2);
+  // Havalimanı (`airField` ile aynı düzen).
+  track(T.runway.id, 8, 40, 27, 40);
+  track(T.taxiway.id, 10, 40, 10, 44);
+  track(T.taxiway.id, 10, 44, 25, 44);
+  track(T.taxiway.id, 25, 44, 25, 40);
+  const stands = [place(g, "aircraft_stand", 12, 45, 2), place(g, "aircraft_stand", 14, 45, 2)];
+  const terminal = place(g, "air_terminal", 12, 47, 0);
+  place(g, "wind_turbine", 16, 47);
+  place(g, "wind_turbine", 16, 48);
+  place(g, "water_pump", 17, 47);
+  const tower = place(g, "atc_tower", 16, 46);
+  road(g, 8, 49, 59, 49);
+  g.sim.refresh();
+  for (const b of [entrance, trainWest, trainEast, hsrWest, hsrEast, terminal, tower]) {
+    if (!g.sim.city.sims.get(b.id)?.active) throw new Error(`${b.defId} #${b.id} çalışmıyor`);
+  }
+  return { ...base, entrance, trainWest, trainEast, hsrWest, hsrEast, southHomes, southOffices, terminal, tower, stands };
+}

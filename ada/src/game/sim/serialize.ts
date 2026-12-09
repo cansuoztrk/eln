@@ -9,7 +9,8 @@ import type { TrafficSaveState } from "./TrafficSystem";
 import type { TransitSaveState } from "./TransitSystem";
 
 /**
- * Simülasyonun kayıttaki hali (kayıt sürümü 3; sürüm 2'de `transit` ve `traffic` yoktur). Haneler yer kazanmak için sayı dizisi
+ * Simülasyonun kayıttaki hali (kayıt sürümü 4; sürüm 2'de `transit` ve `traffic`, sürüm 3'te `air` ve
+ * istasyon kayıtları yoktur). Haneler yer kazanmak için sayı dizisi
  * olarak saklanır:
  * [id, tür, konut, kişi, çocuk, genç, öğrenci, çalışan, eğitim, mutluluk, huzursuzluk, taşınma dakikası, ...işler]
  * Değerler yuvarlanmaz: kayıttan devam eden oyun, hiç kaydedilmemiş oyunla birebir aynı ilerler.

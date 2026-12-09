@@ -417,7 +417,7 @@ describe("istasyon, depo ve raylı hat planı", () => {
     expect(p3.problems.join(" ")).toMatch(/çalışmıyor \(elektriği ya da suyu yok\)/);
   });
 
-  it("durak türü: tren istasyonu hızlı tren durağı değildir; hızlı tren banliyö rayında gidebilir", () => {
+  it("durak türü: tren istasyonu hızlı tren ve metro durağı değildir", () => {
     const { g, a, b } = commuterTown();
     expect(g.stopProblem("highSpeedRail", a.id)).toMatch(/^Hızlı tren hattına yalnızca şu yapılar durak olabilir/);
     expect(g.stopProblem("rail", a.id)).toBeNull();
@@ -605,6 +605,104 @@ describe("istasyonlar durak ağında", () => {
     const saved = transit.saveState();
     transit.loadState(JSON.parse(JSON.stringify(saved)));
     expect(transit.stationDay.get(a1.id)).toEqual(day);
+  });
+});
+
+/**
+ * Hızlı tren senaryosu (128 karelik harita): z = 10'da x 4–124 boyunca hızlı tren yolu (`commuter`
+ * ile banliyö rayı); iki hızlı tren garı (x 6–11 ve 110–115; arka cepheleri raya bakar) ve aralarında
+ * bir tren deposu; ön cephelerde yol, yolun üstünde elektrik ve su.
+ */
+function hsrTown(opts: { commuter?: boolean } = {}): { g: Game; a: Building; b: Building } {
+  const g = flatGame({ size: 128, money: 100_000_000 });
+  utilities(g, 2, 2);
+  road(g, 4, 13, 120, 13);
+  track(g, (opts.commuter ? T.commuter : T.highSpeed).id, 4, 10, 124, 10);
+  for (const kind of ["power", "water"] as const) {
+    line(g, kind, 2, 5, 5, 5);
+    line(g, kind, 5, 5, 5, 13);
+    line(g, kind, 5, 13, 120, 13);
+  }
+  const a = place(g, "hsr_station", 6, 11);
+  const b = place(g, "hsr_station", 110, 11);
+  place(g, "rail_depot", 20, 11);
+  g.sim.refresh();
+  return { g, a, b };
+}
+
+describe("hızlı tren", () => {
+  it("hızlı tren yolunda 250 km/sa'e çıkar: süre hız profilinden, saatlik kapasite 450 × sefer, depoda iki yer kaplar", () => {
+    const { g, a, b } = hsrTown();
+    const veh = RAIL_VEHICLES.highSpeedRail;
+    const before = g.economy.money;
+    const r = g.createLine({ mode: "highSpeedRail", stops: [a.id, b.id], loop: false, vehicles: 2, headway: 30 });
+    expect(r.ok, r.message).toBe(true);
+    expect(before - g.economy.money).toBe(2 * veh.price);
+    const transit = g.sim.transit;
+    const plan = transit.plans().get(r.line!.id)!;
+    expect(plan.ok).toBe(true);
+    expect(plan.warnings).toEqual([]);
+    // Peron: arka cephedeki altı ray karesinin ortası (x = 8 ve 112); 104 kare = 10,4 km.
+    expect(plan.meters).toBe(2 * 10_400);
+    // Tren hızlı tren yolunun sınırına (250 km/sa; aracın kendi sınırı 280) çıkar.
+    const limit = Math.min(veh.maxSpeedKmh, T.highSpeed.maxSpeedKmh);
+    expect(limit).toBe(250);
+    expect(profileLimitKmh(plan.legs[0].rail!.profile)).toBeCloseTo(limit, 9);
+    expect(profilePeakKmh(plan.legs[0].rail!.profile)).toBeCloseTo(limit, 9);
+    const leg = segmentSeconds(0, 0, limit / 3.6, veh.accel, veh.decel, 10_400) / 60;
+    expect(plan.legs[0].minutes).toBeCloseTo(leg, 6);
+    expect(plan.cycle).toBeCloseTo(2 * leg + 2 * veh.dwellMinutes, 6);
+    expect(plan.headway).toBe(30);
+    // Saatlik kapasite: (60 / sefer aralığı) × 450 yolcu.
+    expect(transit.hourlyCapacity(plan, 9)).toBeCloseTo((60 / 30) * veh.capacity, 9);
+    // Depo 12 yerlik; hızlı tren iki yer kaplar (banliyö treniyle paylaşım: sonraki test).
+    const cap = getBuildingDef("rail_depot").depot!.capacity;
+    expect(veh.depotSlots).toBe(2);
+    expect(g.previewLine({ mode: "highSpeedRail", stops: [b.id, a.id], loop: false, vehicles: 1 }).rail?.room).toBe((cap - 2 * veh.depotSlots) / veh.depotSlots);
+  });
+
+  it("banliyö rayında hızlı tren 120 km/sa ile sınırlı; banliyö treni hızlı tren yolunda kendi sınırında (140); şehirler arası gar iki biçime de durak", () => {
+    const slow = hsrTown({ commuter: true });
+    const veh = RAIL_VEHICLES.highSpeedRail;
+    const r = slow.g.createLine({ mode: "highSpeedRail", stops: [slow.a.id, slow.b.id], loop: false, vehicles: 1 });
+    expect(r.ok, r.message).toBe(true);
+    const plan = slow.g.sim.transit.plans().get(r.line!.id)!;
+    expect(profileLimitKmh(plan.legs[0].rail!.profile)).toBeCloseTo(T.commuter.maxSpeedKmh, 9);
+    expect(plan.legs[0].minutes).toBeCloseTo(segmentSeconds(0, 0, T.commuter.maxSpeedKmh / 3.6, veh.accel, veh.decel, 10_400) / 60, 6);
+
+    const { g, a, b } = hsrTown();
+    const west = place(g, "intercity_station", 40, 11);
+    const east = place(g, "intercity_station", 90, 11);
+    g.sim.refresh();
+    expect(g.stopProblem("rail", west.id)).toBeNull();
+    expect(g.stopProblem("highSpeedRail", west.id)).toBeNull();
+    expect(g.stopProblem("rail", a.id)).toMatch(/^Banliyö treni hattına yalnızca şu yapılar durak olabilir/);
+    const train = RAIL_VEHICLES.rail;
+    const c = g.createLine({ mode: "rail", stops: [west.id, east.id], loop: false, vehicles: 1 });
+    expect(c.ok, c.message).toBe(true);
+    const cp = g.sim.transit.plans().get(c.line!.id)!;
+    expect(profileLimitKmh(cp.legs[0].rail!.profile)).toBeCloseTo(train.maxSpeedKmh, 9);
+    expect(profilePeakKmh(cp.legs[0].rail!.profile)).toBeCloseTo(train.maxSpeedKmh, 9);
+    expect(cp.legs[0].minutes).toBeCloseTo(segmentSeconds(0, 0, train.maxSpeedKmh / 3.6, train.accel, train.decel, cp.legs[0].meters) / 60, 6);
+    // Aynı depo: banliyö treni bir yer kaplar, hızlı tren iki.
+    const cap = getBuildingDef("rail_depot").depot!.capacity;
+    expect(g.previewLine({ mode: "highSpeedRail", stops: [a.id, b.id], loop: false, vehicles: 1 }).rail?.room).toBe(Math.floor((cap - train.depotSlots) / veh.depotSlots));
+  });
+
+  it("yakın garlar arasında hızlı tren hızlanamaz: uyarı aracın ivme ve fren değerlerinden", () => {
+    const { g, a } = hsrTown();
+    // Peron ortaları x = 8 ve 38: 3 km.
+    const near = place(g, "hsr_station", 36, 11);
+    g.sim.refresh();
+    const veh = RAIL_VEHICLES.highSpeedRail;
+    const r = g.createLine({ mode: "highSpeedRail", stops: [a.id, near.id], loop: false, vehicles: 1 });
+    expect(r.ok, r.message).toBe(true);
+    const plan = g.sim.transit.plans().get(r.line!.id)!;
+    expect(plan.legs[0].meters).toBe(3_000);
+    const peak = profilePeakKmh(plan.legs[0].rail!.profile);
+    expect(peak).toBeCloseTo(Math.sqrt((2 * veh.accel * veh.decel * 3_000) / (veh.accel + veh.decel)) * 3.6, 6);
+    expect(peak).toBeLessThan(STOP_SPACING_RATIO * 250);
+    expect(plan.warnings.join(" ")).toMatch(new RegExp(`İstasyonlar yakın: .+ arasında hızlı tren en çok ${Math.round(peak)} km/sa hıza çıkabiliyor \\(sınır 250 km/sa\\)`));
   });
 });
 
