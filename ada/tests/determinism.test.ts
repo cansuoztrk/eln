@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Game } from "../src/game/game";
-import { roadCity } from "./cities";
+import { addTransit, roadCity } from "./cities";
 import expected from "./fixtures/determinism.json";
 import { fingerprint, type Fingerprint } from "./fingerprint";
 import { ferryStrait } from "./helpers";
@@ -50,6 +50,16 @@ const SCENARIOS: Scenario[] = [
       return g;
     },
     checkpoints: [1, 2],
+  },
+  {
+    // Aşama 4.9: tramvay, metro, otobüs, banliyö, hızlı tren ve uçuş hatları bir arada (`addTransit`).
+    name: "raylı ve hava ulaşımlı kent",
+    build: () => {
+      const city = roadCity(96, 150, { stops: true });
+      addTransit(city);
+      return city.g;
+    },
+    checkpoints: [1, 3],
   },
 ];
 

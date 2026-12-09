@@ -1,6 +1,7 @@
 import { isAircraftId } from "../catalog/air";
 import { ALL_LINE_MODES, isRailMode, LINE_VEHICLES, type LineModeId } from "../catalog/transport";
 import { MinHeap } from "../core/heap";
+import { sortByKeyThenId } from "../core/sort";
 import { reachFrom, stopWalkMinutes, type ReachEntry } from "../transport/accessibility";
 import {
   DEFAULT_SCHEDULE,
@@ -255,10 +256,23 @@ export class TransitSystem implements TransitAccess {
   version = 0;
 
   private planCache: Map<number, LinePlan> | null = null;
+  /** Yalnızca otobüs çözümleri eskidi (rotalama çarpanları değişti); diğer hatların çözümü geçerli. */
+  private busStale = false;
   private seaCache: SeaGrid | null = null;
   private stopCache: StopNet | null = null;
   private readonly homeLists = new Map<number, { ids: Int32Array; times: Float32Array }>();
+  /** Durak kimliği → yürüme alanı. Dünya değişene kadar geçerli (tıkanıklık ve kalabalık etkilemez). */
+  private readonly walkCache = new Map<number, ReachEntry[]>();
   private readonly heap = new MinHeap(256);
+  /** `reachList` çalışma alanı: durağa varış, yapı kimliğine göre en kısa süre (çağrılar arasında hep
+   *  Infinity), dokunulan kimlikler ve sıralama tamponları. Yalnızca hız için; sonuç bunlara bağlı değil. */
+  private startBuf = new Float64Array(0);
+  private bestBuf = new Float64Array(0);
+  private seenBuf = new Int32Array(0);
+  private keyBuf = new Float64Array(0);
+  private idBuf = new Int32Array(0);
+  private tmpKeyBuf = new Float64Array(0);
+  private tmpIdBuf = new Int32Array(0);
 
   constructor(
     private readonly city: CityState,
@@ -267,13 +281,35 @@ export class TransitSystem implements TransitAccess {
 
   // ───────────── Önbellekler ─────────────
 
-  /** Hatların çözümü değişmiş olabilir (yol, yapı, hat, tıkanıklık…). `sea`: deniz ızgarası da. */
+  /** Hatların çözümü değişmiş olabilir (yol, yapı, hat, ücret…). `sea`: deniz ızgarası da. */
   invalidate(sea = false): void {
     this.planCache = null;
+    this.busStale = false;
     this.stopCache = null;
     this.homeLists.clear();
+    this.walkCache.clear();
     if (sea) this.seaCache = null;
     this.version++;
+  }
+
+  /**
+   * Yalnızca yolcuların maliyeti değişti (gün sonunda hat ve istasyon kalabalığı): hatların çözümü ve
+   * durakların yürüme alanı aynı kalır; durak ağı ve konutların erişim listeleri yeniden kurulur.
+   */
+  invalidateCosts(): void {
+    this.stopCache = null;
+    this.homeLists.clear();
+    this.version++;
+  }
+
+  /**
+   * Yalnızca rotalama çarpanları (dünün tıkanıklığı) değişti: otomobil süresine bağlı olan otobüs
+   * hatlarının çözümü yeniden kurulur; raylı, feribot ve uçuş hatlarının çözümü (yol süresine bağlı
+   * değil) ve yürüme alanları (yürüme süresi tıkanıklıktan bağımsız) aynı kalır.
+   */
+  invalidateRouting(): void {
+    if (this.planCache) this.busStale = true;
+    this.invalidateCosts();
   }
 
   get sea(): SeaGrid {
@@ -285,11 +321,18 @@ export class TransitSystem implements TransitAccess {
 
   /** Hatların o anki çözümleri (kimlik sırasıyla; raylı hatlar depo yerini bu sırayla paylaşır). */
   plans(): Map<number, LinePlan> {
-    if (this.planCache) return this.planCache;
+    if (this.planCache && !this.busStale) return this.planCache;
+    // Rotalama değişiminden sonra otobüs dışındaki çözümler aynen kullanılır: depo ve park yeri
+    // paylaşımı yalnızca raylı ve uçuş hatları arasındadır, otobüs çözümü onları okumaz.
+    const keep = this.busStale ? this.planCache : null;
     const out = new Map<number, LinePlan>();
     const ctx = { world: this.city.world, net: this.net, sea: () => this.sea, isActive: this.isActive, depotUse: new Map<string, number>(), standUse: new Map<number, number>() };
-    for (const line of [...this.lines].sort((a, b) => a.id - b.id)) out.set(line.id, planLine(line, ctx));
+    for (const line of [...this.lines].sort((a, b) => a.id - b.id)) {
+      const kept = keep && line.mode !== "bus" ? keep.get(line.id) : undefined;
+      out.set(line.id, kept ?? planLine(line, ctx));
+    }
     this.planCache = out;
+    this.busStale = false;
     return out;
   }
 
@@ -337,10 +380,14 @@ export class TransitSystem implements TransitAccess {
     // Yürüme alanları (istasyonda bağlı metro girişleri dahil).
     const around: ReachEntry[][] = [];
     const near = new Map<number, { stop: number; time: number }[]>();
-    const links = entranceLinks(world, this.isActive);
+    let links: Map<number, Building[]> | null = null;
     stops.forEach((id, i) => {
       const b = world.buildings.get(id)!;
-      const entries = this.walkArea(b, links.get(id) ?? null);
+      let entries = this.walkCache.get(id);
+      if (!entries) {
+        links ??= entranceLinks(world, this.isActive);
+        this.walkCache.set(id, (entries = this.walkArea(b, links.get(id) ?? null)));
+      }
       around.push(entries);
       for (const e of entries) {
         let list = near.get(e.id);
@@ -889,21 +936,77 @@ export class TransitSystem implements TransitAccess {
 
   private reachList(homeId: number, limit: number): { ids: Int32Array; times: Float32Array } {
     const sn = this.stopNet();
-    const best = new Map<number, number>();
+    // Önce her iniş durağına en kısa varış (yakın duraklar arasında en iyisi), sonra durağın yürüme
+    // alanı bir kez taranır. Sonuç her (biniş, iniş) çifti için ayrı taramayla birebir aynıdır:
+    // t = varış + yürüme ve toplama varışta tekdüze, en küçük varış en küçük t'yi verir.
+    const S = sn.S;
+    const start = this.startBuf.length >= S ? this.startBuf : (this.startBuf = new Float64Array(S));
+    start.fill(Infinity, 0, S);
     for (const x of sn.near.get(homeId) ?? []) {
-      for (let y = 0; y < sn.S; y++) {
+      const row = x.stop * S;
+      for (let y = 0; y < S; y++) {
         if (y === x.stop) continue;
-        const t0 = x.time + sn.reach[x.stop * sn.S + y];
-        if (!(t0 <= limit)) continue;
-        for (const e of sn.around[y]) {
-          const t = t0 + e.time;
-          if (t <= limit && t < (best.get(e.id) ?? Infinity)) best.set(e.id, t);
+        const t0 = x.time + sn.reach[row + y];
+        if (t0 < start[y]) start[y] = t0;
+      }
+    }
+    // Yapı başına en kısa süre, kimliğe göre sıkı tabloda; ilk kez dokunulan kimlikler `seen`e yazılır.
+    let best = this.bestBuf;
+    let seen = this.seenBuf;
+    let n = 0;
+    for (let y = 0; y < S; y++) {
+      const t0 = start[y];
+      if (!(t0 <= limit)) continue;
+      for (const e of sn.around[y]) {
+        const t = t0 + e.time;
+        if (!(t <= limit)) continue;
+        const id = e.id;
+        if (id >= best.length) {
+          this.growBest(id);
+          best = this.bestBuf;
+          seen = this.seenBuf;
+        }
+        const cur = best[id];
+        if (t < cur) {
+          if (cur === Infinity) seen[n++] = id;
+          best[id] = t;
         }
       }
     }
-    best.delete(homeId);
-    const rows = [...best.entries()].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-    return { ids: Int32Array.from(rows, (r) => r[0]), times: Float32Array.from(rows, (r) => r[1]) };
+    if (this.keyBuf.length < n) {
+      const len = Math.max(n, this.keyBuf.length * 2);
+      this.keyBuf = new Float64Array(len);
+      this.idBuf = new Int32Array(len);
+      this.tmpKeyBuf = new Float64Array(len);
+      this.tmpIdBuf = new Int32Array(len);
+    }
+    const keys = this.keyBuf;
+    const idsBuf = this.idBuf;
+    let m = 0;
+    for (let k = 0; k < n; k++) {
+      const id = seen[k];
+      if (id !== homeId) {
+        keys[m] = best[id];
+        idsBuf[m++] = id;
+      }
+      best[id] = Infinity;
+    }
+    // Süreye, eşitlikte kimliğe göre (önceki `(a, b) => a.t - b.t || a.id - b.id` sıralamasıyla aynı sıra).
+    sortByKeyThenId(keys, idsBuf, m, this.tmpKeyBuf, this.tmpIdBuf);
+    const times = new Float32Array(m);
+    for (let k = 0; k < m; k++) times[k] = keys[k];
+    return { ids: idsBuf.slice(0, m), times };
+  }
+
+  /** `reachList` tablosunu `id`yi alacak kadar büyütür (dolu girdiler korunur, yeniler Infinity). */
+  private growBest(id: number): void {
+    const len = Math.max(id + 1, this.bestBuf.length * 2, 1024);
+    const best = new Float64Array(len).fill(Infinity);
+    best.set(this.bestBuf);
+    const seen = new Int32Array(len);
+    seen.set(this.seenBuf);
+    this.bestBuf = best;
+    this.seenBuf = seen;
   }
 
   connects(a: Building, b: Building): boolean {
@@ -992,7 +1095,8 @@ export class TransitSystem implements TransitAccess {
       if (next > 0.01) this.crowding.set(id, Math.round(next * 100) / 100);
     });
     this.settleStations(plans, loads);
-    this.invalidate();
+    // Kalabalık değişti: hatların çözümü aynı, yolcu maliyetleri yeniden.
+    this.invalidateCosts();
     return out;
   }
 

@@ -254,7 +254,7 @@ export class Simulation {
     T?.stop();
     this.employment.markChanged();
     if (end.routingChanged) {
-      this.transit.invalidate();
+      this.transit.invalidateRouting();
       this.traffic.markDirty();
     }
     this.emit("trafficDay", end.day);
