@@ -222,6 +222,22 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
     }
     await shot(page, `${label}-stats-${tab}`);
   }
+  // Ulaşımın alt bölümleri (genel bakış, beş tür, aktarma merkezleri, toplam yolculuk): her biri
+  // pencereye sığar. Telefonda bölüm şeridi kayar; seçilen bölümün düğmesi şeridin görünen yerindedir.
+  const strip = dialog.getByRole("tablist", { name: "Ulaşım bölümleri" });
+  for (const view of ["overview", "tram", "metro", "rail", "highSpeedRail", "air", "hubs", "journeys"]) {
+    const chip = page.getByTestId(`transport-view-${view}`);
+    await chip.click();
+    await expect(chip).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId(`transport-view-panel-${view}`)).toBeVisible();
+    await inViewport(page, dialog, `istatistik penceresi (ulaşım: ${view})`);
+    await noInnerOverflow(dialog, `istatistik: ulaşım ${view}`, scrollers);
+    await noPageOverflow(page);
+    const sb = await boxOf(strip, "ulaşım bölüm şeridi");
+    const cb = await boxOf(chip, `${view} bölüm düğmesi`);
+    expect(cb.x >= sb.x - 0.5 && cb.x + cb.width <= sb.x + sb.width + 0.5, `${view} bölüm düğmesi şeridin görünen yerinde değil`).toBe(true);
+    if (view === "tram" || view === "air") await shot(page, `${label}-stats-transport-${view}`);
+  }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
@@ -273,7 +289,7 @@ test("masaüstü yerleşimi (1440×900)", async ({ page }) => {
 test.describe("telefon", () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test("telefon yerleşimi (390×844)", async ({ page }) => {
-    // Telefonda sekme şeridi ve geniş tablolar bilerek yatay kaydırılır.
-    await checkLayout(page, "mobile", 26, [".tabs", ".table-wrap"]);
+    // Telefonda sekme şeritleri (ana sekmeler, ulaşım bölümleri) ve geniş tablolar bilerek yatay kaydırılır.
+    await checkLayout(page, "mobile", 26, [".tabs", ".subtabs", ".table-wrap"]);
   });
 });
