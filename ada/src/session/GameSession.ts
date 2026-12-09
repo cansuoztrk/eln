@@ -4,6 +4,7 @@ import { isTrackAvailable, VISIBLE_CATEGORIES } from "../game/catalog/availabili
 import { trackTypeDef, type TrackTypeId } from "../game/catalog/rail";
 import type { BridgeTypeId, LineModeId, RoadTypeId } from "../game/catalog/transport";
 import { LINE_COLORS, type LinePlan } from "../game/transport/lines";
+import { stationName } from "../game/transport/stations";
 import { addDraftStop, addDraftWaypoint, airStopProblem, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
 import type { AircraftId } from "../game/catalog/air";
 import type { OverlayTile } from "../engine/overlays/TileOverlay";
@@ -35,6 +36,7 @@ import {
   type SimSnapshot,
   type StatsTab,
   type TerrainOptions,
+  type TransportView,
   type ToolId,
   type UIState,
 } from "../store/ui";
@@ -342,6 +344,18 @@ export class GameSession {
       ev.on("accessLost", ({ workers }) =>
         this.notice("accessLost", `${workers} çalışan işine yoldan ya da hatla ulaşamaz oldu ve işi bıraktı. Yol bağlantıları katmanına bak.`, "warn", 6500),
       ),
+      ev.on("stationsCrowded", ({ ids }) => {
+        const names = ids.map((id) => this.stationLabel(id));
+        const first = game.sim.transit.stationDay.get(ids[0]);
+        this.notice(
+          "crowded",
+          ids.length === 1
+            ? `${names[0]} kapasitesini aştı${first ? ` (en yoğun saatte %${Math.round(first.ratio * 100)})` : ""}: burada binen yolcu daha uzun bekler ve bazıları başka yol seçer. Yakına ikinci bir istasyon yükü böler.`
+            : `${ids.length} istasyon kapasitesini aştı: ${names.slice(0, 3).join(", ")}${ids.length > 3 ? " ve diğerleri" : ""}. Ulaşım istatistiklerinde "Aktarma merkezleri" bölümüne bak.`,
+          "warn",
+          7000,
+        );
+      }),
       ev.on("linesChanged", ({ ids }) => {
         const names = ids.map((id) => game.sim.transit.lineOf(id)?.name ?? `#${id}`).join(", ");
         toast(`Yıkılan durak ${ids.length === 1 ? "hattan" : "hatlardan"} çıkarıldı: ${names}. Hat sayfasından güzergâhı denetle.`, "warn", 6500);
@@ -625,6 +639,12 @@ export class GameSession {
     toast(text, tone, ms);
   }
 
+  /** İstasyonun adı ve türü: "Kuzey 2 (metro istasyonu)". */
+  private stationLabel(id: number): string {
+    const b = this.game?.world.buildings.get(id);
+    return b ? `${stationName(this.game!.world, b)} (${getBuildingDef(b.defId).name.toLocaleLowerCase("tr")})` : "İstasyon";
+  }
+
   private nameOf(id: number): string {
     const b = this.game?.world.buildings.get(id);
     return b ? getBuildingDef(b.defId).name : "Yapı";
@@ -749,8 +769,9 @@ export class GameSession {
     useUI.setState((s) => ({ panel: s.panel === id ? null : id }));
   }
 
-  openStats(tab?: StatsTab): void {
+  openStats(tab?: StatsTab, transport?: TransportView): void {
     if (tab) useUI.setState({ statsTab: tab });
+    if (transport) useUI.setState({ statsTransport: transport });
     useUI.setState({ panel: null });
     openDialog("stats");
   }

@@ -13,7 +13,7 @@ import { AIR, MODE_CHOICE, PROFILES, TRAFFIC, TRANSPORT, TRAVELERS, TRIPS } from
 import type { CityState } from "./CityState";
 import { tripRoles } from "./profile";
 import type { ServiceCoverageSystem } from "./ServiceCoverageSystem";
-import { emptyLoad, GROUP_COUNT, inService, profileShares, type JourneyTrace, type LineLoad, type TransitSystem } from "./TransitSystem";
+import { emptyLoad, GROUP_COUNT, inService, profileShares, type JourneyTrace, type LineLoad, type TransferHub, type TransitSystem } from "./TransitSystem";
 
 // ───────────── Sınıflar ─────────────
 
@@ -226,8 +226,15 @@ export interface Assignment {
   /** Uçuşlar: seferlerin yolcuları (uçuş hattı yoksa null). */
   air: AirLoad | null;
   summary: AssignmentSummary;
-  /** Aktarma merkezlerinin günlük aktarmaları (`transit.hubs()` sırasıyla). */
+  /**
+   * Atama hesaplanırken geçerli olan aktarma merkezleri. Hat değişince `transit.hubs()` hemen yenilenir,
+   * atama ise bir sonraki saatte: merkezin bugünkü aktarmaları bu listeyle eşlenir.
+   */
+  hubs: readonly TransferHub[];
+  /** Aktarma merkezlerinin günlük aktarmaları (`hubs` sırasıyla). */
   hubLoads: HubLoad[];
+  /** Atama hesaplanırken durak ağındaki duraklar (dizin → yapı kimliği; `stopTransfers` ile aynı sıra). */
+  stopIds: readonly number[];
   /** Durak ağı dizini → bu durakta aktarmayla binen (gidiş + dönüş). */
   stopTransfers: Float64Array;
   /** Görsel araçlar için akımlar: kaynak yapı, kök yapı, kategori, günlük araç. */
@@ -1249,7 +1256,9 @@ export class TrafficSystem {
       plans,
       air: airLoad,
       summary,
+      hubs,
       hubLoads,
+      stopIds: Array.from({ length: stopTransfers.length }, (_, i) => this.transit.stopIdAt(i)),
       stopTransfers,
       streamOrigin: Int32Array.from(sOrigin),
       streamRoot: Int32Array.from(sRoot),

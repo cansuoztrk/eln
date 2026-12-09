@@ -41,6 +41,8 @@ export type SimEvents = {
   linesChanged: { ids: number[]; reason: "stopRemoved" };
   /** Bir günün trafiği hesaplandı (gün sonu). */
   trafficDay: TrafficDay;
+  /** Gün sonu: en yoğun saatinde kapasitesini aşan ve önceki gün aşmamış istasyonlar. */
+  stationsCrowded: { ids: number[] };
   /** Simülasyon özeti yeniden hesaplandı (arayüz yenilemesi için sayaç). */
   simUpdated: number;
 };

@@ -1,4 +1,5 @@
-import { MODES, type LineModeId } from "../game/catalog/transport";
+import { ALL_LINE_MODES, MODES, type LineModeId } from "../game/catalog/transport";
+import { SERIES } from "./common/palette";
 import type { IconName } from "./common/icons";
 
 /**
@@ -16,6 +17,18 @@ export const MODE_ICON: Readonly<Record<LineModeId, IconName>> = {
   highSpeedRail: "hsr",
   air: "plane",
 };
+
+/**
+ * Grafiklerde türün rengi: doğrulanmış paletin sırası `ALL_LINE_MODES` sırasıyla (otobüs mavi,
+ * feribot turuncu, tramvay su yeşili, metro sarı, banliyö pembe, hızlı tren yeşil, hava yolu mor).
+ * Hangi türler görünürse görünsün her tür hep aynı rengi taşır.
+ */
+export const MODE_SERIES: Readonly<Record<LineModeId, string>> = Object.fromEntries(ALL_LINE_MODES.map((m, i) => [m, SERIES[i]])) as Record<LineModeId, string>;
+
+/** Aktarma ve tür listelerinde türün adı: havalimanında uçağa geçen yolcu için "Uçak". */
+export function modeLabel(m: LineModeId): string {
+  return m === "air" ? "Uçak" : MODES[m].name;
+}
 
 export interface StopWords {
   /** Durak yapısı (yalın): "otobüs durağı". */

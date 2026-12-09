@@ -253,6 +253,7 @@ export class Simulation {
       this.traffic.markDirty();
     }
     this.emit("trafficDay", end.day);
+    if (this.transit.crowdedToday.length) this.emit("stationsCrowded", { ids: [...this.transit.crowdedToday] });
     T?.start("gün sonu: ay sonu ekonomi");
     if (monthIndex(after) !== monthIndex(before)) {
       const ended = dateParts(before);

@@ -1,12 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { SERIES } from "./palette";
 
 /**
  * Küçük SVG grafikleri (harici grafik kütüphanesi yok). Kurallar: tek eksen, 2 piksel
  * çizgi, kılcal ızgara, en fazla 24 piksel sütun, iki ve daha fazla seride lejant,
  * fareyle/klavyeyle okunan değerler ve her grafiğin bir tablo görünümü.
- * Renkler koyu yüzey için doğrulanmış sıralı paletten gelir (bkz. `SERIES`).
+ * Renkler koyu yüzey için doğrulanmış sıralı paletten gelir (bkz. `palette.ts`).
  */
-export const SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b"] as const;
+export { SERIES };
 
 export interface Series {
   name: string;
@@ -420,8 +421,22 @@ export function ColumnChart({
   );
 }
 
-/** Bir bütünün parçaları (ör. hane türleri). Değerler lejantta yazılır. */
-export function SegmentedBar({ title, parts, unit }: { title: string; parts: { name: string; value: number }[]; unit: string }) {
+/**
+ * Bir bütünün parçaları (ör. hane türleri). Değerler lejantta yazılır. Parçanın rengi verilmezse
+ * sırasından gelir; varlığa bağlı renk (`color`) verilince süzülen parçalar başkalarının rengini almaz.
+ */
+export function SegmentedBar({
+  title,
+  parts,
+  unit,
+  foot,
+}: {
+  title: string;
+  parts: { name: string; value: number; color?: string }[];
+  unit: string;
+  /** Kartın içinde, lejantın altında duran kısa açıklama. */
+  foot?: ReactNode;
+}) {
   const total = parts.reduce((a, p) => a + p.value, 0);
   const [hover, setHover] = useState<number | null>(null);
   return (
@@ -439,7 +454,7 @@ export function SegmentedBar({ title, parts, unit }: { title: string; parts: { n
                 <span
                   key={p.name}
                   className={hover === i ? "on" : ""}
-                  style={{ flexGrow: p.value, background: SERIES[i % SERIES.length] }}
+                  style={{ flexGrow: p.value, background: p.color ?? SERIES[i % SERIES.length] }}
                   title={`${p.name}: ${p.value} ${unit} (%${Math.round((p.value / total) * 100)})`}
                   onPointerEnter={() => setHover(i)}
                   onPointerLeave={() => setHover(null)}
@@ -450,7 +465,7 @@ export function SegmentedBar({ title, parts, unit }: { title: string; parts: { n
           <ul className="chart-legend seg-legend">
             {parts.map((p, i) => (
               <li key={p.name} className={hover === i ? "on" : ""}>
-                <span className="key rect" style={{ background: SERIES[i % SERIES.length] }} />
+                <span className="key rect" style={{ background: p.color ?? SERIES[i % SERIES.length] }} />
                 {p.name}
                 <strong>{new Intl.NumberFormat("tr-TR").format(p.value)}</strong>
                 <span className="muted small">%{Math.round((p.value / total) * 100)}</span>
@@ -459,6 +474,7 @@ export function SegmentedBar({ title, parts, unit }: { title: string; parts: { n
           </ul>
         </>
       )}
+      {foot && <p className="seg-foot muted small">{foot}</p>}
     </figure>
   );
 }

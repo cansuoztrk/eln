@@ -246,6 +246,11 @@ export class TransitSystem implements TransitAccess {
   readonly stationCrowding = new Map<number, number>();
   /** İstasyon kimliği → son tamamlanan günün yükü. */
   readonly stationDay = new Map<number, StationDay>();
+  /**
+   * Son gün sonunda kapasitesini aşan ve önceki gün aşmamış istasyonlar (kimlik sırasıyla). Uyarı için;
+   * kayda girmez (bir sonraki gün sonunda yeniden hesaplanır).
+   */
+  crowdedToday: number[] = [];
   /** Hatlar ya da sonuçları her değiştiğinde artar (arayüz). */
   version = 0;
 
@@ -833,6 +838,31 @@ export class TransitSystem implements TransitAccess {
     return h >= 0 ? { hub: sn.hubs[h], index: h } : null;
   }
 
+  /**
+   * Yürüyerek aktarma komşuları: bir duraktan yaya ağıyla en çok `TRANSIT.transferWalkMinutes` dakikada
+   * varılan duraklar (yolcunun inip yürüyerek bindiği yerler) ve aynı merkezdeki havalimanı terminalleri;
+   * bir terminal için ona bu sürede yürünen duraklar. Süreye, eşitlikte kimliğe göre sıralı.
+   */
+  transferWalks(id: number): { id: number; minutes: number }[] {
+    const sn = this.stopNet();
+    const limit = TRANSIT.transferWalkMinutes;
+    const best = new Map<number, number>();
+    const add = (to: number, t: number) => {
+      const a = best.get(to);
+      if (a === undefined || t < a) best.set(to, t);
+    };
+    const i = sn.index.get(id);
+    if (i !== undefined) {
+      for (let e = sn.wStart[i]; e < sn.wStart[i + 1]; e++) add(sn.stops[sn.wNode[e]], sn.wTime[e]);
+      const h = sn.hubOf[i];
+      const terminals = h >= 0 ? sn.hubs[h].terminals : [];
+      for (const e of sn.around[i]) if (e.time <= limit && terminals.includes(e.id)) add(e.id, e.time);
+    } else if (sn.hubs.some((h) => h.terminals.includes(id))) {
+      for (let s = 0; s < sn.S; s++) for (const e of sn.around[s]) if (e.id === id && e.time <= limit) add(sn.stops[s], e.time);
+    }
+    return [...best].map(([to, minutes]) => ({ id: to, minutes })).sort((a, b) => a.minutes - b.minutes || a.id - b.id);
+  }
+
   /** Yük dizisi için boş yükler (geçerli hatlar sırasıyla). */
   newLoads(): LineLoad[] {
     return this.stopNet().plans.map((p) => emptyLoad(p.order.seq.length));
@@ -992,8 +1022,10 @@ export class TransitSystem implements TransitAccess {
       }
     });
     const before = new Map(this.stationCrowding);
+    const wasCrowded = new Set([...this.stationDay].filter(([, d]) => d.ratio > 1).map(([id]) => id));
     this.stationCrowding.clear();
     this.stationDay.clear();
+    this.crowdedToday = [];
     const ids = [...new Set([...flows.keys(), ...before.keys()])].sort((a, b) => a - b);
     for (const id of ids) {
       const cap = stationCapacityOf(world.buildings.get(id));
@@ -1011,6 +1043,7 @@ export class TransitSystem implements TransitAccess {
           }
         }
         this.stationDay.set(id, { flow, peak, hour, ratio: peak / cap });
+        if (peak / cap > 1 && !wasCrowded.has(id)) this.crowdedToday.push(id);
       }
       const target = MODE_CHOICE.crowdingMinutes * Math.max(0, peak / cap - 1);
       const prev = before.get(id) ?? 0;
@@ -1130,6 +1163,7 @@ export class TransitSystem implements TransitAccess {
     this.lastDay.clear();
     this.stationCrowding.clear();
     this.stationDay.clear();
+    this.crowdedToday = [];
     this.fares = { ...TRANSIT.defaultFare };
     this.nextLineId = 1;
     if (raw) {

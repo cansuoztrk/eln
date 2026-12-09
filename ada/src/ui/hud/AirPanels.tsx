@@ -14,6 +14,7 @@ import { Icon } from "../common/icons";
 import { formatKm, formatMinutes } from "../format";
 import { modeLineTitle } from "../modes";
 import { AircraftChoice, airportEndName, airTicketText, headwayLabel } from "./AirLineOptions";
+import { HubInfo } from "./HubInfo";
 import { FleetEditor } from "./LineFleet";
 import { Meter, pct } from "./Panels";
 import { ScheduleFields, scheduleSummary } from "./ScheduleFields";
@@ -492,6 +493,7 @@ export function AirportInfo({ id }: { id: number }) {
       ) : (
         <p className="muted small">Buradan uçuş hattı yok.</p>
       )}
+      {terminal !== undefined && <HubInfo id={terminal} />}
       <AirportBoard game={game} cx={cx} airports={airports} />
       {terminal !== undefined && (
         <div className="row wrap">

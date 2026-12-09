@@ -6,6 +6,7 @@ import { formatFare, formatMoney, formatNumber } from "../../game/economy/econom
 import { bridgeSpanAt } from "../../game/rules/bridges";
 import { TRANSIT } from "../../game/sim/balance";
 import { LEVEL_NAMES, MODE_KEYS, MODE_NAMES, type TrafficLevel } from "../../game/sim/TrafficSystem";
+import { crowdedStationCount, journeyStats } from "../../game/sim/transitStats";
 import { TRAFFIC_COLORS } from "../../game/sim/transportLayers";
 import { fleetChangeCost, headwayChoices, isLoop, isStopFor, LINE_COLORS, lineCode, lineDailyCost, nightVehicles, planHeadwayAt, planRunsPerDay, serviceHours, type LinePlan } from "../../game/transport/lines";
 import type { Game } from "../../game/game";
@@ -17,6 +18,7 @@ import { Icon } from "../common/icons";
 import { formatKm, formatMinutes } from "../format";
 import { MODE_ICON, modeLineTitle, STOP_WORDS } from "../modes";
 import { AirLineDetails, AirportInfo } from "./AirPanels";
+import { HubInfo } from "./HubInfo";
 import { FleetEditor } from "./LineFleet";
 import { Meter, pct, Row } from "./Panels";
 import { ScheduleFields, scheduleSummary } from "./ScheduleFields";
@@ -393,6 +395,7 @@ export function StopInfo({ id }: { id: number }) {
       ) : (
         <p className="muted small">Buradan geçen hat yok.</p>
       )}
+      <HubInfo id={id} />
       <div className="row wrap">
         {modes.map((m) => (
           <button
@@ -650,6 +653,9 @@ export function TransportPanel() {
   const plans = [...game.sim.transit.plans().values()];
   const transit = game.sim.transit;
   const hh = `${String(hour).padStart(2, "0")}.00`;
+  const st = journeyStats(o.summary);
+  const hubCount = transit.hubs().length;
+  const crowded = crowdedStationCount(transit.stationDay);
   return (
     <div className="pp" data-testid="transport-panel">
       <div className="pp-head">
@@ -697,6 +703,27 @@ export function TransportPanel() {
         <Row label="Tıkalı yolda geçen araç-km" value={pct(o.current.congested)} tone={o.current.congested > 0.2 ? "warn" : undefined} />
         <Meter value={o.current.congested} tone={o.current.congested > 0.2 ? "bad" : o.current.congested > 0.05 ? "warn" : "good"} />
       </section>
+      {(st.transit > 0 || hubCount > 0 || crowded > 0) && (
+        <section data-testid="transport-transfers">
+          <h4>Aktarma</h4>
+          {st.transit > 0 && (
+            <>
+              <Row label="Aktarmalı toplu taşıma yolculuğu" value={pct(st.transferShare, 1)} testId="transport-transfer-share" />
+              <Row label="Birden çok tür kullanan" value={pct(st.multimodalShare, 1)} />
+            </>
+          )}
+          <Row label="Aktarma merkezi" value={formatNumber(hubCount)} testId="transport-hubs" />
+          {crowded > 0 && <Row label="Kapasitesini aşan istasyon (dün)" value={formatNumber(crowded)} tone="warn" testId="transport-crowded" />}
+          <div className="row wrap">
+            <button type="button" className="link-btn" onClick={() => session.openStats("transport", "journeys")} data-testid="open-journeys">
+              Toplam yolculuk
+            </button>
+            <button type="button" className="link-btn" onClick={() => session.openStats("transport", "hubs")} data-testid="open-hubs">
+              Aktarma merkezleri
+            </button>
+          </div>
+        </section>
+      )}
       <section>
         <h4>Hatlar</h4>
         {plans.length === 0 ? (

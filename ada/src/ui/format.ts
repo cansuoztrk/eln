@@ -1,4 +1,5 @@
 import type { BuildingDef, Stats } from "../game/catalog/buildings";
+import { withSuffix } from "../game/core/turkish";
 import { formatNumber } from "../game/economy/economy";
 import { buildingProfile, tripRoles } from "../game/sim/profile";
 import { serviceLimitMinutes, stopWalkMinutes } from "../game/transport/accessibility";
@@ -41,6 +42,15 @@ export function formatMinutes(min: number): string {
   if (m < 60) return `${m} dk`;
   const h = Math.floor(m / 60);
   return m % 60 ? `${h} sa ${m % 60} dk` : `${h} sa`;
+}
+
+/**
+ * Atamadan gelen günlük kişi akışı (kesirli olabilir): sıfır "0"; sıfırdan büyük ama yuvarlanınca
+ * sıfıra düşen değer "1'den az" (gösterilen satır "0" demesin), öbürleri yuvarlanır.
+ */
+export function formatFlow(v: number): string {
+  if (!(v > 0)) return "0";
+  return v < 0.5 ? `${withSuffix(1, "ablative")} az` : formatNumber(Math.round(v));
 }
 
 /** Uzunluk (metre girdi): "850 m", "2,4 km". */

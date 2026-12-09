@@ -24,6 +24,8 @@ export type DialogId = "newGame" | "saves" | "settings" | "help" | "gameMenu" | 
 /** Üst çubuktan açılan özet paneller. */
 export type PanelId = "economy" | "city" | "infra" | "transport";
 export type StatsTab = "general" | "economy" | "energy" | "water" | "services" | "population" | "transport";
+/** Ulaşım istatistiklerinin alt bölümü. */
+export type TransportView = "overview" | "journeys" | "hubs";
 
 /** Hat aracında kurulan ya da düzenlenen hat (oyuncunun sırayla seçtiği duraklar). */
 export interface LineDraftState extends DraftStops {
@@ -197,6 +199,7 @@ export interface UIState {
   /** Bilgi katmanı seçim menüsü açık mı. */
   layerMenu: boolean;
   statsTab: StatsTab;
+  statsTransport: TransportView;
 }
 
 function detectTouch(): boolean {
@@ -262,6 +265,7 @@ export const useUI = create<UIState>(() => ({
   panel: null,
   layerMenu: false,
   statsTab: "general",
+  statsTransport: "overview",
 }));
 
 // ───────────── Küçük yardımcı eylemler ─────────────
