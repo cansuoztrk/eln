@@ -6,6 +6,7 @@ import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, MODES, bridgeTypeOf } from "../src/gam
 import type { Game } from "../src/game/game";
 import { applyTrack, planTrack, trackPath } from "../src/game/rules/rail";
 import { profileLimitKmh, profilePeakKmh, railState, segmentSeconds, speedProfile, stateTile, stationOf, stationPlatforms } from "../src/game/transport/RailNetwork";
+import { planHeadwayAt, planRunsPerDay, vehiclesAt } from "../src/game/transport/lines";
 import type { Building } from "../src/game/world/world";
 import { channel, flatGame, line, place, road, utilities } from "./helpers";
 
@@ -687,6 +688,28 @@ describe("hızlı tren", () => {
     // Aynı depo: banliyö treni bir yer kaplar, hızlı tren iki.
     const cap = getBuildingDef("rail_depot").depot!.capacity;
     expect(g.previewLine({ mode: "highSpeedRail", stops: [a.id, b.id], loop: false, vehicles: 1 }).rail?.room).toBe(Math.floor((cap - train.depotSlots) / veh.depotSlots));
+  });
+
+  it("sefer çizelgesi: ilk ve son saat dışında hızlı tren ve kapasite yok; banliyöde gece seferi gece aralığıyla", () => {
+    const { g, a, b } = hsrTown();
+    const r = g.createLine({ mode: "highSpeedRail", stops: [a.id, b.id], loop: false, vehicles: 2, headway: 30 });
+    expect(r.ok, r.message).toBe(true);
+    expect(g.updateLine(r.line!.id, { firstHour: 7, lastHour: 22 }).ok).toBe(true);
+    const transit = g.sim.transit;
+    const p = transit.plans().get(r.line!.id)!;
+    const cap = RAIL_VEHICLES.highSpeedRail.capacity;
+    for (const h of [0, 6, 22, 23]) expect([planHeadwayAt(p, h), transit.hourlyCapacity(p, h), vehiclesAt(p, h)], `saat ${h}`).toEqual([0, 0, 0]);
+    for (const h of [7, 12, 21]) expect([planHeadwayAt(p, h), transit.hourlyCapacity(p, h), vehiclesAt(p, h)], `saat ${h}`).toEqual([30, 2 * cap, p.vehicles]);
+    expect(planRunsPerDay(p)).toBe(((22 - 7) * 60) / 30);
+
+    const town = commuterTown();
+    const c = town.g.createLine({ mode: "rail", stops: [town.a.id, town.b.id], loop: false, vehicles: 2, headway: 15, nightHeadway: 60 });
+    expect(c.ok, c.message).toBe(true);
+    const q = town.g.sim.transit.plans().get(c.line!.id)!;
+    expect(planHeadwayAt(q, 2)).toBe(60);
+    expect(vehiclesAt(q, 2)).toBe(1);
+    expect(town.g.sim.transit.hourlyCapacity(q, 2)).toBeCloseTo(RAIL_VEHICLES.rail.capacity, 9);
+    expect(planHeadwayAt(q, 12)).toBe(15);
   });
 
   it("yakın garlar arasında hızlı tren hızlanamaz: uyarı aracın ivme ve fren değerlerinden", () => {

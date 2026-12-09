@@ -3,7 +3,8 @@ import { platformOffset, RailFleet, trainLength, type RailTrain } from "../src/e
 import { buildTrainPath, laneOffset, profileAt, profileStarts, trainPathAt, type RailHeight } from "../src/engine/rail/trainPaths";
 import { DIR8_DX, DIR8_DZ, RAIL_VEHICLES } from "../src/game/catalog/rail";
 import type { Game } from "../src/game/game";
-import { vehiclesAt, type LinePlan } from "../src/game/transport/lines";
+import { lineDailyCost, planHeadwayAt, vehiclesAt, type LinePlan } from "../src/game/transport/lines";
+import { LINE_VEHICLES } from "../src/game/catalog/transport";
 import { profilePosition, stateHeading, stateTile, stationOf, stationPlatforms } from "../src/game/transport/RailNetwork";
 import { railCorridor } from "./helpers";
 
@@ -117,6 +118,42 @@ describe("tren filosu", () => {
       expect(t.cars.length).toBe(RAIL_VEHICLES.tram.cars);
     }
     expect(f.stats().byMode.tram).toBe(want(tramPlan));
+  });
+
+  it("gece seferi: tramvay ve metro gece saatinde gece aralığıyla çalışır; gece seferi kapanınca gece tren ve kapasite yok, gider azalır", () => {
+    const c = railCorridor();
+    const g = c.g;
+    const tram = g.createLine({ mode: "tram", stops: [c.tramWest.id, c.tramEast.id], loop: false, vehicles: 3, headway: 10, nightHeadway: 30 });
+    expect(tram.ok, tram.message).toBe(true);
+    const metro = g.createLine({ mode: "metro", stops: [c.metroWest.id, c.metroEast.id], loop: false, vehicles: 2, headway: 6, nightHeadway: 20 });
+    expect(metro.ok, metro.message).toBe(true);
+    while (Math.floor(g.sim.time.minutes / 60) % 24 !== 2) g.sim.advanceHours(1);
+    g.sim.ensureFresh();
+    const transit = g.sim.transit;
+    const f = fleetOf(g);
+    for (const [r, night] of [
+      [tram, 30],
+      [metro, 20],
+    ] as const) {
+      const p = transit.plans().get(r.line!.id)!;
+      const mode = p.line.mode;
+      expect(planHeadwayAt(p, 2), mode).toBe(night);
+      expect(transit.hourlyCapacity(p, 2)).toBeCloseTo((60 / night) * LINE_VEHICLES[mode].capacity, 9);
+      expect(transit.hourlyCapacity(p, 12)).toBeCloseTo((60 / p.headway) * LINE_VEHICLES[mode].capacity, 9);
+      // Gece 02.00'de çalışan trenler gece düzeninden (gündüzden az ya da eşit).
+      expect(vehiclesAt(p, 2)).toBeGreaterThan(0);
+      expect(vehiclesAt(p, 2)).toBeLessThanOrEqual(vehiclesAt(p, 12));
+      expect(f.trains.filter((t) => t.line === p.line.id).length, mode).toBe(vehiclesAt(p, 2));
+    }
+    const before = lineDailyCost(transit.plans().get(tram.line!.id)!);
+    expect(g.updateLine(tram.line!.id, { nightHeadway: 0 }).ok).toBe(true);
+    const off = g.sim.transit.plans().get(tram.line!.id)!;
+    expect(planHeadwayAt(off, 2)).toBe(0);
+    expect(g.sim.transit.hourlyCapacity(off, 2)).toBe(0);
+    expect(lineDailyCost(off)).toBeLessThan(before);
+    const later = fleetOf(g);
+    expect(later.trains.filter((t) => t.line === tram.line!.id).length).toBe(0);
+    expect(later.trains.filter((t) => t.line === metro.line!.id).length).toBe(vehiclesAt(g.sim.transit.plans().get(metro.line!.id)!, 2));
   });
 
   it("duran tren peronun ortasındadır", () => {

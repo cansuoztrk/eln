@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RAIL_VEHICLES } from "../src/game/catalog/rail";
 import { LINE_VEHICLES } from "../src/game/catalog/transport";
 import type { Game } from "../src/game/game";
 import { deserializeGame, exportSave, importSave, serializeGame } from "../src/game/save/serialize";
@@ -7,7 +8,7 @@ import { emptyLoad, GROUPS, inService } from "../src/game/sim/TransitSystem";
 import { addDraftStop, addDraftWaypoint, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep, type DraftStops } from "../src/game/transport/lineDraft";
 import { headwayAt, lineDailyCost, nightVehicles, normalizeNightHeadway, normalizeServiceHours, runsPerDay, vehiclesAt } from "../src/game/transport/lines";
 import type { Building } from "../src/game/world/world";
-import { busCorridor } from "./helpers";
+import { busCorridor, households, place, railCorridor } from "./helpers";
 
 /** Taslağa bir adımı uygular (oturumun yaptığı gibi). */
 function apply(d: DraftStops, patch: Partial<DraftStops> | null): DraftStops {
@@ -67,6 +68,73 @@ describe("hat taslağı: iki durağın arasına durak", () => {
     expect(d.waypoints).toEqual([[], [100, 101], []]);
     d = apply(d, undoDraftStep(d));
     expect(d.waypoints).toEqual([[100, 101], []]);
+  });
+
+  it("gerçek tramvay hattı: araya eklenen durak sırada yerini alır, tramvay orada durur, yolcu biner", () => {
+    const c = railCorridor();
+    const { g, tramWest: W, tramEast: E } = c;
+    // Batıdaki ve doğudaki durakların arasında, yolun kuzeyinde bir apartman; önünde yeni durak.
+    const home = place(g, "apartment", 26, 8);
+    const M = place(g, "tram_stop", 27, 11, 2);
+    g.sim.refresh();
+    expect(g.sim.city.sims.get(home.id)?.active && g.sim.city.sims.get(M.id)?.active).toBe(true);
+    // Apartmanda oturanlar doğudaki bürolarda çalışır (iş eşleştirmesinin seçimine bırakılmaz).
+    const offices = c.offices;
+    let k = 0;
+    for (const h of households(g, home, 10, { size: 2, workers: 2, kind: 2 })) {
+      while (h.jobs.length < h.workers) {
+        const o = offices[k++ % offices.length];
+        h.jobs.push(o.id);
+        g.sim.city.sim(o.id).employees++;
+      }
+    }
+    const r = g.createLine({ mode: "tram", stops: [W.id, E.id], loop: false, vehicles: 3, headway: 10 });
+    expect(r.ok, r.message).toBe(true);
+    const id = r.line!.id;
+    g.sim.ensureFresh();
+    const before = g.sim.transit.planOf(id)!;
+    expect(before.ok).toBe(true);
+    expect(before.legs.map((l) => [l.from, l.to])).toEqual([
+      [W.id, E.id],
+      [E.id, W.id],
+    ]);
+    const day = () => {
+      const d0 = Math.floor(g.sim.time.minutes / 1440);
+      while (Math.floor(g.sim.time.minutes / 1440) === d0) g.sim.advanceHours(1);
+    };
+    day();
+    // Durak hatta değilken kimse oradan binmez.
+    expect(g.sim.transit.stationDay.get(M.id)).toBeUndefined();
+
+    // Oturumun yaptığı gibi: taslakta ilk bacağın arasına durak eklenir, hat güncellenir.
+    let d = draft([W.id, E.id]);
+    d = apply(d, beginDraftInsert(d, 0));
+    d = add(d, M.id);
+    expect(d.stops).toEqual([W.id, M.id, E.id]);
+    const u = g.updateLine(id, { stops: d.stops, waypoints: d.waypoints, loop: d.loop });
+    expect(u.ok, u.message).toBe(true);
+    g.sim.ensureFresh();
+    const after = g.sim.transit.planOf(id)!;
+    expect(after.ok).toBe(true);
+    expect(after.line.stops).toEqual([W.id, M.id, E.id]);
+    expect(after.order.seq).toEqual([W.id, M.id, E.id, M.id]);
+    expect(after.legs.map((l) => [l.from, l.to])).toEqual([
+      [W.id, M.id],
+      [M.id, E.id],
+      [E.id, M.id],
+      [M.id, W.id],
+    ]);
+    // Aynı ray: yol uzamaz; yeni durakta tramvay durur (iki yönde bekleme, yavaşlama ve kalkış).
+    expect(after.legs[0].meters + after.legs[1].meters).toBeCloseTo(before.legs[0].meters, 6);
+    expect(after.legs[0].tiles.at(-1)).toBe(after.legs[1].tiles[0]);
+    const dwell = RAIL_VEHICLES.tram.dwellMinutes;
+    expect(after.cycle).toBeCloseTo(after.legs.reduce((m, l) => m + l.minutes, 0) + 4 * dwell, 9);
+    expect(after.cycle - before.cycle).toBeGreaterThan(2 * dwell);
+    expect(after.legs[0].rail!.profile.total).toBeLessThan(before.legs[0].rail!.profile.total);
+    // Ertesi gün yeni duraktan binen ve inen var.
+    day();
+    expect(g.sim.transit.stationDay.get(M.id)?.flow ?? 0).toBeGreaterThan(0);
+    expect(g.sim.transit.lastDay.get(id)!.carried).toBeGreaterThan(0);
   });
 
   it("durak çıkarmak araya eklemeyi bitirir; halka üç duraktan aza inince gidiş-dönüş olur", () => {

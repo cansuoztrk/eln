@@ -6,7 +6,7 @@ import { transferMinutesAt } from "../src/game/transport/stations";
 import { roadCity } from "./cities";
 import { PURPOSES } from "../src/game/sim/TrafficSystem";
 import type { Building } from "../src/game/world/world";
-import { airField, busCorridor, households, line, place, railCorridor, road } from "./helpers";
+import { airField, busCorridor, channel, flatGame, households, line, place, railCorridor, road, sortedHouseholds, utilities } from "./helpers";
 import { TRACK_BY_KEY } from "../src/game/catalog/rail";
 
 /**
@@ -343,5 +343,161 @@ describe("havalimanı aktarması", () => {
     expect(load.pairs[mi("bus") * MODE_COUNT + mi("air")]).toBeCloseTo(byBus, 6);
     expect(load.pairs[mi("air") * MODE_COUNT + mi("bus")]).toBeCloseTo(byBus, 6);
     expect(load.transfers).toBe(0);
+  });
+});
+
+/**
+ * Metro + banliyö: yol z = 10 (x 5–60); batıda üç apartman (x 6–11), doğuda üç ofis (x 52–57). Metro
+ * (tünel z = 11, x 8–36): M1 (12,11) → M2 (30,11); banliyö (ray z = 13, x 30–62): T1 (33,11) → T2
+ * (52,11). M2 ile T1 yolun aynı yakasında (yürüyerek aktarma); evler banliyöye, metro ofislere yürüme
+ * alanında değil: toplu taşımayla tek yol metro → banliyö. Çalışanlar istasyonlar ve depolar
+ * kurulmadan önce ofislere yerleşir.
+ */
+function metroRail(): { g: Game; homes: Building[]; offices: Building[]; first: Building; second: Building; metro: number; rail: number } {
+  const g = flatGame({ size: 64, money: 100_000_000, unlimited: true });
+  utilities(g, 2, 2);
+  road(g, 5, 10, 60, 10);
+  for (const kind of ["power", "water"] as const) {
+    line(g, kind, 2, 5, 5, 5);
+    line(g, kind, 5, 5, 5, 10);
+    line(g, kind, 5, 10, 60, 10);
+  }
+  const homes = [6, 8, 10].map((x) => place(g, "apartment", x, 8));
+  const offices = [52, 54, 56].map((x) => place(g, "office", x, 8));
+  g.sim.refresh();
+  for (const h of homes) households(g, h, 10, { size: 2, workers: 2 });
+  g.sim.employment.assign(sortedHouseholds(g));
+  const m1 = place(g, "metro_station", 12, 11, 2);
+  const m2 = place(g, "metro_station", 30, 11, 2);
+  place(g, "metro_depot", 20, 11, 2);
+  const t1 = place(g, "train_station", 33, 11, 2);
+  const t2 = place(g, "train_station", 52, 11, 2);
+  place(g, "rail_depot", 42, 11, 2);
+  for (const [type, ax, az, bx] of [
+    [TRACK_BY_KEY.metro.id, 8, 11, 36],
+    [TRACK_BY_KEY.commuter.id, 30, 13, 62],
+  ] as const) {
+    const r = g.buildTrack(ax, az, bx, az, type);
+    expect(r.ok, r.message).toBe(true);
+  }
+  g.sim.refresh();
+  const metro = g.createLine({ mode: "metro", stops: [m1.id, m2.id], loop: false, vehicles: 2, headway: 10 });
+  expect(metro.ok, metro.message).toBe(true);
+  const rail = g.createLine({ mode: "rail", stops: [t1.id, t2.id], loop: false, vehicles: 2, headway: 15 });
+  expect(rail.ok, rail.message).toBe(true);
+  return { g, homes, offices, first: m2, second: t1, metro: metro.line!.id, rail: rail.line!.id };
+}
+
+/**
+ * Feribot + banliyö (`ferryStrait` boğazı, doğu adası alçak ve düz): batı adasında beş apartman ve batı
+ * iskelesi; doğu iskelesinden yol x = 38 (z 10–22) ve z = 22 (x 39–60). Yolun kuzeyinde üç ofis (x 52–57),
+ * güneyinde banliyö istasyonları T1 (39,23) ve T2 (56,23), aralarında tren deposu; ray z = 25. Adalar
+ * arasında köprü yok; ofisler doğu iskelesinin yürüme alanının dışında: toplu taşımayla tek yol vapur →
+ * yürüyerek aktarma → banliyö. Çalışanlar doğrudan ofislere yerleştirilir (iskele ve istasyon işleri
+ * boş kalır; iş eşleştirmesi başka testlerde).
+ */
+function ferryRail(): { g: Game; homes: Building[]; offices: Building[]; first: Building; second: Building; ferry: number; rail: number } {
+  const g = flatGame({ size: 64, money: 100_000_000, unlimited: true });
+  const w = g.world;
+  for (let j = 0; j <= w.height; j++) for (let i = 24; i <= w.width; i++) w.heights[w.vidx(i, j)] = 0.15;
+  channel(g, 28, 36);
+  utilities(g, 2, 2);
+  road(g, 25, 10, 25, 30);
+  utilities(g, 44, 2);
+  road(g, 38, 10, 38, 22);
+  road(g, 39, 22, 60, 22);
+  for (const kind of ["power", "water"] as const) {
+    line(g, kind, 2, 5, 22, 5);
+    line(g, kind, 22, 5, 22, 27);
+    line(g, kind, 22, 20, 25, 20);
+    line(g, kind, 41, 5, 45, 5);
+    line(g, kind, 41, 5, 41, 21);
+    line(g, kind, 38, 20, 41, 20);
+    line(g, kind, 38, 22, 60, 22);
+  }
+  const homes = [12, 14, 16, 24, 26].map((z) => place(g, "apartment", 23, z, 1));
+  const west = place(g, "ferry_terminal", 26, 20, 1);
+  const offices = [52, 54, 56].map((x) => place(g, "office", x, 20, 0));
+  const east = place(g, "ferry_terminal", 36, 20, 3);
+  const t1 = place(g, "train_station", 39, 23, 2);
+  const t2 = place(g, "train_station", 56, 23, 2);
+  place(g, "rail_depot", 46, 23, 2);
+  const r = g.buildTrack(38, 25, 62, 25, TRACK_BY_KEY.commuter.id);
+  expect(r.ok, r.message).toBe(true);
+  g.sim.refresh();
+  const ferry = g.createLine({ mode: "ferry", stops: [west.id, east.id], loop: false, headway: 20 });
+  expect(ferry.ok, ferry.message).toBe(true);
+  const rail = g.createLine({ mode: "rail", stops: [t1.id, t2.id], loop: false, vehicles: 2, headway: 15 });
+  expect(rail.ok, rail.message).toBe(true);
+  for (const h of homes) households(g, h, 10, { size: 2, workers: 2 });
+  let k = 0;
+  for (const h of sortedHouseholds(g)) {
+    while (h.jobs.length < h.workers) {
+      const o = offices[k++ % offices.length];
+      h.jobs.push(o.id);
+      g.sim.city.sim(o.id).employees++;
+    }
+  }
+  return { g, homes, offices, first: east, second: t1, ferry: ferry.line!.id, rail: rail.line!.id };
+}
+
+/**
+ * Evden işe iki hatlı yolculuk: her profil önce `lines[0]`, aktarma durağında yürüyerek `lines[1]`;
+ * süre = yürüme + bekleme (aralığın yarısı) + binilen bacaklar + aktarma yürüyüşü + binilen istasyonun
+ * hat değiştirme süresi (peronlar arası; banliyö istasyonunda 2,5 dk) + bekleme + yürüme.
+ */
+function expectTwoRides(g: Game, home: Building, office: Building, lines: [number, number], alight: Building, board: Building): void {
+  const transit = g.sim.transit;
+  for (let pf = 0; pf < TRAVELERS.profiles.length; pf++) {
+    const j = transit.journey(home.id, office.id, pf)!;
+    expect(j, `profil ${pf}`).not.toBeNull();
+    const tr = transit.trace(j.from, j.to, pf)!;
+    const plans = transit.loadedPlans();
+    expect(tr.rides.map((r) => plans[r.plan].line.id)).toEqual(lines);
+    expect(tr.walks).toBe(1);
+    expect(transit.stopIdAt(transit.alightStop(tr.rides[0]))).toBe(alight.id);
+    expect(transit.stopIdAt(transit.boardStop(tr.rides[1]))).toBe(board.id);
+    const walkIn = transit.stopsNear(home.id).find((x) => x.stop === j.from)!.time;
+    const walkOut = transit.stopsNear(office.id).find((x) => x.stop === j.to)!.time;
+    const transfer = transit.stopsNear(board.id).find((x) => transit.stopIdAt(x.stop) === alight.id)!.time;
+    expect(transfer).toBeGreaterThan(0);
+    expect(transfer).toBeLessThanOrEqual(TRANSIT.transferWalkMinutes);
+    const [a, b] = lines.map((id) => transit.planOf(id)!);
+    const platform = transferMinutesAt(board);
+    expect(platform).toBe(2.5);
+    const expected = walkIn + a.headway / 2 + tr.rides[0].minutes + transfer + platform + b.headway / 2 + tr.rides[1].minutes + walkOut;
+    expect(j.time, `profil ${pf}`).toBeCloseTo(expected, 4);
+  }
+}
+
+describe("raylı aktarmalı yolculuk", () => {
+  it("metro + banliyö: metrodan inip yürüyerek banliyöye; atamada yolculuklar iki türlü, ana tür banliyö", () => {
+    const { g, homes, offices, first, second, metro, rail } = metroRail();
+    expectTwoRides(g, homes[1], offices[1], [metro, rail], first, second);
+    const s = g.sim.traffic.compute().summary;
+    expect(s.byMode.transit).toBeGreaterThan(0);
+    expect(s.multimodal).toBeCloseTo(s.byMode.transit, 6);
+    expect(s.transfers).toBeCloseTo(2 * s.byMode.transit, 6);
+    // Ana tür en uzun binilen tür: banliyö 19 kare, metro 18 kare.
+    expect(s.transitByMode.rail).toBeCloseTo(s.byMode.transit, 6);
+    // Aktarma merkezi metro ve banliyö türleriyle.
+    expect(g.sim.transit.hubs().map((h) => h.modes)).toEqual([["metro", "rail"]]);
+  });
+
+  it("feribot + banliyö: vapurdan inip yürüyerek trene; köprü yokken işe yalnızca böyle gidilir, gün sonunda iki hat da yolcu taşır", () => {
+    const { g, homes, offices, first, second, ferry, rail } = ferryRail();
+    expectTwoRides(g, homes[1], offices[1], [ferry, rail], first, second);
+    const s = g.sim.traffic.compute().summary;
+    // Köprü ve araba yolu yok: işe gidişin tamamı toplu taşımayla, hiçbiri yapılamaz diye sayılmaz.
+    const commute = s.purposeModes[0];
+    expect(commute.transit).toBeGreaterThan(0);
+    expect(commute.walk + commute.car + commute.taxi).toBe(0);
+    expect(s.unreachableByPurpose[0]).toBe(0);
+    // Vapurdan inip ofise yürüyen de olur (ikinci bilet yok); çoğu trene aktarır.
+    expect(s.multimodal).toBeGreaterThan(0);
+    expect(s.multimodal).toBeLessThanOrEqual(s.byMode.transit + 1e-9);
+    expect(g.sim.transit.hubs().map((h) => h.modes)).toEqual([["ferry", "rail"]]);
+    g.sim.advanceDays(1);
+    for (const id of [ferry, rail]) expect(g.sim.transit.lastDay.get(id)!.carried).toBeGreaterThan(0);
   });
 });
