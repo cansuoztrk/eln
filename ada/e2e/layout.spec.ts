@@ -162,8 +162,30 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
   }
 
   // Bilgi katmanları: menü ve her katmanın lejantı
-  // Şehir (Aşama 2) ve ulaşım (Aşama 3) katmanlarının hepsi.
-  for (const layer of ["power", "water", "coverage", "density", "occupancy", "happiness", "roads", "roadLinks", "traffic", "roadAccess", "busLines", "ferryLines", "serviceTime"]) {
+  // Şehir (Aşama 2), yol ulaşımı (Aşama 3) ve toplu taşıma (Aşama 3–4) katmanlarının hepsi.
+  for (const layer of [
+    "power",
+    "water",
+    "coverage",
+    "density",
+    "occupancy",
+    "happiness",
+    "roads",
+    "roadLinks",
+    "traffic",
+    "roadAccess",
+    "serviceTime",
+    "busLines",
+    "ferryLines",
+    "tramLines",
+    "metroLines",
+    "underground",
+    "railLines",
+    "hsrLines",
+    "airRoutes",
+    "passengers",
+    "hubs",
+  ]) {
     await page.getByTestId("layers-btn").click();
     const menu = page.getByTestId("layer-menu");
     await inViewport(page, menu, "katman menüsü");
@@ -175,7 +197,7 @@ async function checkLayout(page: Page, label: string, viewSize: number, scroller
     expect(intersects(lb, toolbar), `${layer} lejantı araç çubuğunun üstüne biniyor`).toBe(false);
     expect(intersects(lb, top), `${layer} lejantı üst çubuğun üstüne biniyor`).toBe(false);
     await noInnerOverflow(legend, `${layer} lejantı`);
-    if (layer === "power" || layer === "coverage" || layer === "serviceTime") await shot(page, `${label}-layer-${layer}`);
+    if (layer === "power" || layer === "coverage" || layer === "serviceTime" || layer === "passengers") await shot(page, `${label}-layer-${layer}`);
   }
   await page.getByTestId("layers-btn").click();
   await page.getByTestId("layer-none").click();

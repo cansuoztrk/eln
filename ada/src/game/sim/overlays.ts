@@ -3,6 +3,7 @@ import { withSuffix } from "../core/turkish";
 import type { Building } from "../world/world";
 import { SERVICE_NAMES } from "./ServiceCoverageSystem";
 import { Counter, hexToRgb, item, LAYER_COLORS, paintTile, rampColor, rgba, visible, type InfoLayerData, type RGBA } from "./layerKit";
+import { airRoutesLayer, hubsLayer, passengerLayer, railNetworkLayer } from "./networkLayers";
 import { undergroundLayer } from "./railLayers";
 import type { Simulation } from "./Simulation";
 import { linesLayer, roadAccessLayer, roadLinksLayer, roadNetworkLayer, serviceTimeLayer, trafficLayer } from "./transportLayers";
@@ -27,10 +28,17 @@ export type InfoLayerId =
   | "busLines"
   | "ferryLines"
   | "serviceTime"
-  | "underground";
+  | "underground"
+  | "tramLines"
+  | "metroLines"
+  | "railLines"
+  | "hsrLines"
+  | "airRoutes"
+  | "passengers"
+  | "hubs";
 
-/** Katman menüsündeki öbek: şehir (Aşama 2) ve ulaşım (Aşama 3). */
-export type InfoLayerGroup = "city" | "transport";
+/** Katman menüsündeki öbek: şehir (Aşama 2), yol ulaşımı (Aşama 3) ve toplu taşıma (Aşama 3–4). */
+export type InfoLayerGroup = "city" | "transport" | "transit";
 
 export const INFO_LAYERS: readonly { id: Exclude<InfoLayerId, "none">; name: string; group: InfoLayerGroup }[] = [
   { id: "power", name: "Elektrik", group: "city" },
@@ -43,10 +51,17 @@ export const INFO_LAYERS: readonly { id: Exclude<InfoLayerId, "none">; name: str
   { id: "roadLinks", name: "Yol bağlantıları", group: "transport" },
   { id: "traffic", name: "Trafik yoğunluğu", group: "transport" },
   { id: "roadAccess", name: "Yol erişilebilirliği", group: "transport" },
-  { id: "busLines", name: "Otobüs hatları", group: "transport" },
-  { id: "ferryLines", name: "Feribot hatları", group: "transport" },
   { id: "serviceTime", name: "Hizmet erişim süreleri", group: "transport" },
-  { id: "underground", name: "Yer altı (metro)", group: "transport" },
+  { id: "busLines", name: "Otobüs hatları", group: "transit" },
+  { id: "ferryLines", name: "Feribot hatları", group: "transit" },
+  { id: "tramLines", name: "Tramvay ağı", group: "transit" },
+  { id: "metroLines", name: "Metro ağı", group: "transit" },
+  { id: "underground", name: "Yer altı görünümü", group: "transit" },
+  { id: "railLines", name: "Banliyö ağı", group: "transit" },
+  { id: "hsrLines", name: "Hızlı tren ağı", group: "transit" },
+  { id: "airRoutes", name: "Havalimanı ve uçuş rotaları", group: "transit" },
+  { id: "passengers", name: "Yolcu yoğunluğu", group: "transit" },
+  { id: "hubs", name: "Aktarma merkezleri", group: "transit" },
 ];
 
 export const INFO_LAYER_NAMES: Record<InfoLayerId, string> = {
@@ -387,6 +402,20 @@ export function computeInfoLayer(sim: Simulation, id: InfoLayerId, service: Serv
       return serviceTimeLayer(sim, service, opts.selected ?? null);
     case "underground":
       return undergroundLayer(sim);
+    case "tramLines":
+      return railNetworkLayer(sim, "tram");
+    case "metroLines":
+      return railNetworkLayer(sim, "metro");
+    case "railLines":
+      return railNetworkLayer(sim, "rail");
+    case "hsrLines":
+      return railNetworkLayer(sim, "highSpeedRail");
+    case "airRoutes":
+      return airRoutesLayer(sim);
+    case "passengers":
+      return passengerLayer(sim);
+    case "hubs":
+      return hubsLayer(sim);
     case "power":
       return utilityLayer(sim, "power");
     case "water":

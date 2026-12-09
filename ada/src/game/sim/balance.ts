@@ -461,6 +461,11 @@ export const AIR = {
   accessMaxMinutes: 90,
   /** Haritadaki bir havalimanının varış olarak ağırlığı: çevresindeki bu kadar kişi başına 1. */
   peoplePerWeight: 10_000,
+  /**
+   * Havalimanı yolcu geliri: şehirdeki bir havalimanından geçen (kalkan ya da inen) her yolcunun
+   * terminalde bıraktığı harcama (₺; çarşı, yeme içme, otopark). Yalnızca uçağa gerçekten binen yolcudan.
+   */
+  passengerSpend: 1.5,
   /** Bilet esnekliği: talep × (varsayılan ücret ÷ ücret)^e, en çok bu kat. */
   fareElasticity: 1,
   maxFareBoost: 2,

@@ -1,10 +1,11 @@
+import { TRACK_FAMILIES, type TrackFamily } from "../catalog/rail";
 import type { Economy, TransactionKind } from "../economy/economy";
 import type { Building } from "../world/world";
 import { ECONOMY, JOB_WAGE_FACTOR } from "./balance";
 import { daysInMonth, formatMonth } from "./calendar";
 import { seniorsOf } from "./CitizenSystem";
 import type { CityState } from "./CityState";
-import { accountExpense, accountIncome, DAILY_KEYS, emptyAccount, EXPENSE_KEYS, INCOME_KEYS, ACCOUNT_LABELS, type Household, type MonthAccount, type MonthReport } from "./state";
+import { accountExpense, accountIncome, DAILY_KEYS, emptyAccount, EXPENSE_KEYS, INCOME_KEYS, INFRA_KEY, ACCOUNT_LABELS, type Household, type MonthAccount, type MonthReport } from "./state";
 
 /** Hat/boru/yol kare sayıları ve yol/köprü bakımı (₺/ay; şebeke değişince güncellenir). */
 export interface NetworkTiles {
@@ -15,8 +16,13 @@ export interface NetworkTiles {
   roadUpkeep: number;
   /** Köprü türlerine göre kare başına bakımın toplamı (₺/ay). */
   bridgeUpkeep: number;
-  /** Ray türlerine göre kare başına bakımın toplamı (₺/ay; ray köprüsü ve geçit dahil). */
-  trackUpkeep: number;
+  /** Ray ailesine göre kare başına bakımın toplamı (₺/ay; ray köprüsü ve geçit dahil; pist ve taksi yolu "air"). */
+  trackUpkeep: Record<TrackFamily, number>;
+}
+
+/** Ray ailesi başına sıfır bakım. */
+export function emptyTrackUpkeep(): Record<TrackFamily, number> {
+  return { tram: 0, metro: 0, rail: 0, air: 0 };
 }
 
 /** Hatların günlük gelir ve gideri (ay tahmini için; gerçekleşen tutar gün sonunda işlenir). */
@@ -57,6 +63,15 @@ const KIND_OF: Record<keyof MonthAccount, TransactionKind> = {
   trackUpkeep: "upkeep",
   airFares: "transit",
   airOperating: "transit",
+  tramEnergy: "transit",
+  metroEnergy: "transit",
+  railEnergy: "transit",
+  hsrEnergy: "transit",
+  tramInfra: "upkeep",
+  metroInfra: "upkeep",
+  railInfra: "upkeep",
+  airInfra: "upkeep",
+  airportFees: "transit",
 };
 
 const DAILY: ReadonlySet<string> = new Set(DAILY_KEYS);
@@ -83,7 +98,7 @@ export interface BuildingMoney {
  * hesaplardan gelir: nüfus yoksa konut vergisi, müşteri yoksa ticari gelir yoktur.
  */
 export class EconomySystem {
-  tiles: NetworkTiles = { road: 0, power: 0, pipes: 0, roadUpkeep: 0, bridgeUpkeep: 0, trackUpkeep: 0 };
+  tiles: NetworkTiles = { road: 0, power: 0, pipes: 0, roadUpkeep: 0, bridgeUpkeep: 0, trackUpkeep: emptyTrackUpkeep() };
   /** Hatların günlük gelir/gider tahmini (toplu taşıma sistemi bağlar). */
   transitDaily: () => TransitDaily = () => emptyDaily();
 
@@ -160,7 +175,7 @@ export class EconomySystem {
     }
     a.roadUpkeep += this.tiles.roadUpkeep;
     a.bridgeUpkeep += this.tiles.bridgeUpkeep;
-    a.trackUpkeep += this.tiles.trackUpkeep;
+    for (const f of TRACK_FAMILIES) a[INFRA_KEY[f]] += this.tiles.trackUpkeep[f];
     a.electricity += this.tiles.power * ECONOMY.powerLineUpkeepPerTile;
     a.water += this.tiles.pipes * ECONOMY.pipeUpkeepPerTile;
     const t = this.transitDaily();

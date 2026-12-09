@@ -12,6 +12,7 @@ import {
 } from "../catalog/buildings";
 import { MODES } from "../catalog/transport";
 import { TRIPS } from "./balance";
+import { INFRA_KEY } from "./state";
 
 /**
  * Elektrik ve su dağıtım önceliği (1 en yüksek). Üretim talebi karşılamazsa önce en
@@ -29,7 +30,7 @@ export const PRIORITY_NAMES: Record<SupplyPriority, string> = {
 };
 
 /** Aylık gider kalemi: bakım, elektrik üretimi, su üretimi, kamu hizmetleri, duraklar, ulaşım altyapısı. */
-export type ExpenseCategory = "maintenance" | "electricity" | "water" | "services" | "stationUpkeep" | "transportInfra";
+export type ExpenseCategory = "maintenance" | "electricity" | "water" | "services" | "stationUpkeep" | "transportInfra" | (typeof INFRA_KEY)[keyof typeof INFRA_KEY];
 
 /**
  * Bir yapının simülasyonun okuduğu birleşik değerleri (seviyeye göre). Katalogda açıkça
@@ -108,7 +109,11 @@ function priorityOf(def: BuildingDef, service: ServiceType | null): SupplyPriori
 const STOP_BUILDINGS: ReadonlySet<string> = new Set(Object.values(MODES).filter((m) => m.available && m.kind === "line").flatMap((m) => m.stopBuildings));
 
 function expenseOf(def: BuildingDef, p: { electricityProduction: number; waterProduction: number; waterStorage: number }): ExpenseCategory {
-  if (TRANSIT_CATEGORIES.has(def.category) && !def.taxCategory) return STOP_BUILDINGS.has(def.id) ? "stationUpkeep" : "transportInfra";
+  if (TRANSIT_CATEGORIES.has(def.category) && !def.taxCategory) {
+    // Raylı ve hava yapıları kendi ailesinin altyapı kalemine (rayıyla birlikte); otobüs ve feribot durakları ortak kaleme.
+    if (def.category in INFRA_KEY) return INFRA_KEY[def.category as keyof typeof INFRA_KEY];
+    return STOP_BUILDINGS.has(def.id) ? "stationUpkeep" : "transportInfra";
+  }
   if (def.category === "energy") {
     if (p.electricityProduction > 0) return "electricity";
     if (p.waterProduction > 0 || p.waterStorage > 0) return "water";

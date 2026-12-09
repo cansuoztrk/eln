@@ -25,7 +25,7 @@ import type { Building } from "../world/world";
 import { MODE_CHOICE, PROFILES, TRAFFIC, TRANSIT, TRANSPORT, TRAVELERS } from "./balance";
 import type { CityState } from "./CityState";
 import { emptyDaily, type TransitDaily } from "./EconomySystem";
-import { FARE_KEY, OPERATING_KEY } from "./state";
+import { ENERGY_KEY, FARE_KEY, OPERATING_KEY } from "./state";
 import type { TransitAccess } from "./EmploymentSystem";
 
 /**
@@ -982,9 +982,9 @@ export class TransitSystem implements TransitAccess {
       this.lastDay.set(id, day);
       const mode = plan.line.mode;
       out[FARE_KEY[mode]] += day.revenue;
-      if (day.energy) {
+      if (day.energy && isRailMode(mode)) {
         out[OPERATING_KEY[mode]] += day.cost - day.energy;
-        out.tractionEnergy += day.energy;
+        out[ENERGY_KEY[mode]] += day.energy;
       } else out[OPERATING_KEY[mode]] += day.cost;
       const target = MODE_CHOICE.crowdingMinutes * Math.max(0, day.peak - 1);
       const prev = crowdingBefore.get(id) ?? 0;
@@ -1065,9 +1065,9 @@ export class TransitSystem implements TransitAccess {
       if (!plan.ok) continue;
       const cost = lineDailyCost(plan);
       const energy = lineEnergyCost(plan);
-      if (energy > 0) {
+      if (energy > 0 && isRailMode(mode)) {
         out[OPERATING_KEY[mode]] += cost - energy;
-        out.tractionEnergy += energy;
+        out[ENERGY_KEY[mode]] += energy;
       } else out[OPERATING_KEY[mode]] += cost;
     }
     return out;

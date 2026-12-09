@@ -3110,6 +3110,13 @@ ul.todo li::before {
   cursor: pointer;
 }
 
+/* Tür bütçesinde başka türle paylaşılan kalem: netin altında, ayrı */
+.kv-shared {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
 .hub-modes {
   display: flex;
   flex-wrap: wrap;

@@ -1,4 +1,5 @@
 import { BRIDGE_TYPES, bridgeTypeOf, roadTypeDef } from "../catalog/transport";
+import { trackTypeDef } from "../catalog/rail";
 import type { Timings } from "../core/timings";
 import type { Economy } from "../economy/economy";
 import { trackTileUpkeep } from "../rules/rail";
@@ -9,7 +10,7 @@ import { ECONOMY, TIME } from "./balance";
 import { dateParts, dayIndex, minutesToMonthEnd, monthIndex } from "./calendar";
 import { CitizenSystem, seniorsOf } from "./CitizenSystem";
 import { CityState } from "./CityState";
-import { EconomySystem, type NetworkTiles } from "./EconomySystem";
+import { EconomySystem, emptyTrackUpkeep, type NetworkTiles } from "./EconomySystem";
 import { ElectricitySystem } from "./ElectricitySystem";
 import { EmploymentSystem } from "./EmploymentSystem";
 import type { SimEmit } from "./events";
@@ -89,7 +90,11 @@ export class Simulation {
     this.traffic.air = this.air;
     this.happiness = new HappinessSystem(this.city);
     this.finance = new EconomySystem(this.city);
-    this.finance.transitDaily = () => this.transit.daily();
+    this.finance.transitDaily = () => {
+      const d = this.transit.daily();
+      d.airportFees += this.air.dailyFees();
+      return d;
+    };
     this.totals = this.computeTotals();
     economy.clock = () => this.time.minutes;
   }
@@ -486,7 +491,7 @@ export class Simulation {
     let pipes = 0;
     let roadUpkeep = 0;
     let bridgeUpkeep = 0;
-    let trackUpkeep = 0;
+    const trackUpkeep = emptyTrackUpkeep();
     for (let i = 0; i < w.road.length; i++) {
       if (w.road[i]) {
         road++;
@@ -496,8 +501,10 @@ export class Simulation {
       }
       if (w.power[i]) power++;
       if (w.pipes[i]) pipes++;
-      if (w.track[i]) trackUpkeep += trackTileUpkeep(w, 0, i);
-      if (w.tunnel[i]) trackUpkeep += trackTileUpkeep(w, 1, i);
+      const surface = w.track[i] ? trackTypeDef(w.track[i]) : null;
+      if (surface) trackUpkeep[surface.family] += trackTileUpkeep(w, 0, i);
+      const under = w.tunnel[i] ? trackTypeDef(w.tunnel[i]) : null;
+      if (under) trackUpkeep[under.family] += trackTileUpkeep(w, 1, i);
     }
     return { road, power, pipes, roadUpkeep, bridgeUpkeep, trackUpkeep };
   }

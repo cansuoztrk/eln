@@ -1,6 +1,7 @@
 import { ALL_LINE_MODES, MODES, type LineModeId } from "../game/catalog/transport";
 import { SERIES } from "./common/palette";
 import type { IconName } from "./common/icons";
+import type { ModeView } from "../game/sim/transitStats";
 
 /**
  * Hat türlerinin arayüzdeki adlandırması: simge, durak sözcükleri (Türkçe hâl ekleriyle elle
@@ -24,6 +25,15 @@ export const MODE_ICON: Readonly<Record<LineModeId, IconName>> = {
  * Hangi türler görünürse görünsün her tür hep aynı rengi taşır.
  */
 export const MODE_SERIES: Readonly<Record<LineModeId, string>> = Object.fromEntries(ALL_LINE_MODES.map((m, i) => [m, SERIES[i]])) as Record<LineModeId, string>;
+
+/** Ulaşım istatistiklerinde türün bölümü: banliyö treninin bölümü "Banliyö", uçuşlarınki "Hava ulaşımı". */
+export const MODE_VIEW_LABELS: Readonly<Record<ModeView, string>> = {
+  tram: "Tramvay",
+  metro: "Metro",
+  rail: "Banliyö",
+  highSpeedRail: "Hızlı tren",
+  air: "Hava ulaşımı",
+};
 
 /** Aktarma ve tür listelerinde türün adı: havalimanında uçağa geçen yolcu için "Uçak". */
 export function modeLabel(m: LineModeId): string {

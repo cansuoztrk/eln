@@ -307,12 +307,15 @@ describe("istasyon, depo ve raylı hat planı", () => {
     expect(plan.headway).toBe(15);
     // Uçlarda geri döner: ikinci bacak ters yönde.
     expect(plan.legs[1].tiles[0]).toBe(plan.legs[0].tiles[plan.legs[0].tiles.length - 1]);
-    // Günlük gider: araç gideri + çekiş elektriği (sefer × km × kWh bedeli).
+    // Günlük gider: araç gideri + çekiş elektriği (sefer × km × kWh bedeli); elektrik banliyönün kendi kaleminde.
     const daily = g.sim.transit.daily();
     expect(daily.railOperating).toBeGreaterThan(0);
-    expect(daily.tractionEnergy).toBeGreaterThan(0);
-    // Ray bakımı ay hesabına girer.
-    expect(g.sim.finance.rates(30).trackUpkeep).toBeGreaterThan(0);
+    expect(daily.railEnergy).toBeGreaterThan(0);
+    expect(daily.tractionEnergy).toBe(0);
+    // Ray ve istasyon bakımı demiryolu altyapısı kalemiyle ay hesabına girer.
+    const rates = g.sim.finance.rates(30);
+    expect(rates.railInfra).toBeGreaterThan(0);
+    expect(rates.trackUpkeep).toBe(0);
   });
 
   it("durak aralığı: yakın istasyonlar arasında tren hızlanamaz; eşik aracın ivme, fren ve hızından doğar", () => {

@@ -11,12 +11,12 @@ import { headwayChoices, LINE_COLORS, lineCode, lineDailyCost, lineFleetCost, ty
 import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
-import { formatKm, formatMinutes } from "../format";
+import { formatKm, formatMinutes, formatShare } from "../format";
 import { modeLineTitle } from "../modes";
 import { AircraftChoice, airportEndName, airTicketText, headwayLabel } from "./AirLineOptions";
 import { HubInfo } from "./HubInfo";
 import { FleetEditor } from "./LineFleet";
-import { Meter, pct } from "./Panels";
+import { Meter } from "./Panels";
 import { ScheduleFields, scheduleSummary } from "./ScheduleFields";
 
 /**
@@ -289,11 +289,11 @@ export function AirLineDetails({ id }: { id: number }) {
             {day.unserved >= 0.5 && <Fact label="Yer bulamayan (koltuk ya da terminal kapasitesi)" value={formatNumber(Math.round(day.unserved))} tone="warn" />}
             {yesterday.length > 0 && (
               <>
-                <Fact label="Uçuş" value={`${yesterday.length} · ortalama doluluk ${pct(ySeats > 0 ? yPax / ySeats : 0)}`} testId="line-day-flights" />
+                <Fact label="Uçuş" value={`${yesterday.length} · ortalama doluluk ${formatShare(ySeats > 0 ? yPax / ySeats : 0)}`} testId="line-day-flights" />
                 <Fact label="Ortalama kalkış rötarı" value={yDelay >= 0.5 ? formatMinutes(yDelay) : "yok"} tone={yDelay >= 15 ? "warn" : undefined} testId="line-day-delay" />
               </>
             )}
-            <Fact label="En dolu uçuşta doluluk" value={pct(day.peak)} tone={day.peak >= 1 ? "warn" : undefined} />
+            <Fact label="En dolu uçuşta doluluk" value={formatShare(day.peak)} tone={day.peak >= 1 ? "warn" : undefined} />
             <Fact label="Bilet geliri" value={`+${formatMoney(Math.round(day.revenue))}`} tone="plus" />
             <Fact label="İşletme gideri" value={`−${formatMoney(Math.round(day.cost))}`} tone="minus" />
             <Fact label="Kâr / zarar" value={`${profit >= 0 ? "+" : "−"}${formatMoney(Math.round(Math.abs(profit)))}`} tone={profit >= 0 ? "plus" : "minus"} testId="line-profit" />

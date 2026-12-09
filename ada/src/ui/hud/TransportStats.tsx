@@ -4,41 +4,36 @@ import { MODES } from "../../game/catalog/transport";
 import { formatMoney, formatNumber } from "../../game/economy/economy";
 import { TRANSIT, type TravelerProfile } from "../../game/sim/balance";
 import { formatDateShort } from "../../game/sim/calendar";
-import { LEVEL_NAMES, levelOf, MODE_KEYS, MODE_NAMES, PURPOSE_NAMES, PURPOSES, type TrafficDay } from "../../game/sim/TrafficSystem";
-import { busiestStations, crowdedStationCount, hubRows, journeyStats, riderSeries } from "../../game/sim/transitStats";
+import { LEVEL_NAMES, levelOf, MODE_KEYS, MODE_NAMES, PURPOSE_NAMES, PURPOSES } from "../../game/sim/TrafficSystem";
+import { busiestStations, crowdedStationCount, hubRows, journeyStats, MODE_VIEWS, riderSeries, type ModeView } from "../../game/sim/transitStats";
 import { session } from "../../session/GameSession";
 import { closeDialog, useUI, type SimSnapshot, type TransportView } from "../../store/ui";
 import { LineChart, SegmentedBar, StatTile } from "../common/charts";
 import { Icon } from "../common/icons";
 import { SERIES } from "../common/palette";
-import { MODE_ICON, MODE_SERIES, modeLabel } from "../modes";
+import { MODE_ICON, MODE_SERIES, MODE_VIEW_LABELS, modeLabel } from "../modes";
 import { formatFlow, formatMinutes } from "../format";
 import { placeName } from "../places";
 import { pct, Row } from "./Panels";
-import { Section, ShowButton, signed, useSelectedTabInView, type Range } from "./statsParts";
+import { ModeStats } from "./ModeStats";
+import { Section, ShowButton, signed, useHistory, useSelectedTabInView, type Range } from "./statsParts";
 
 /**
- * Şehir istatistiklerinin Ulaşım sekmesi. Alt bölümler: genel bakış (yollar, trafik, hatlar),
- * toplam yolculuk (ana tür, aktarma, tercih profilleri, amaçlar) ve aktarma merkezleri (merkezler,
- * en yoğun istasyonlar). Değerler bugünkü yolculuk atamasından, dünkü istasyon kayıtlarından ve gün
- * sonu geçmişinden gelir.
+ * Şehir istatistiklerinin Ulaşım sekmesi. Alt bölümler: genel bakış (yollar, trafik, hatlar), tür
+ * bölümleri (tramvay, metro, banliyö, hızlı tren, hava ulaşımı: `ModeStats`), aktarma merkezleri
+ * (merkezler, en yoğun istasyonlar) ve toplam yolculuk (ana tür, aktarma, tercih profilleri, amaçlar).
+ * Değerler bugünkü yolculuk atamasından, dünkü hat ve istasyon kayıtlarından, gün sonu geçmişinden ve
+ * ay hesabından gelir.
  */
 
 const VIEWS: { id: TransportView; label: string }[] = [
   { id: "overview", label: "Genel bakış" },
-  { id: "journeys", label: "Toplam yolculuk" },
+  ...MODE_VIEWS.map((id) => ({ id, label: MODE_VIEW_LABELS[id] })),
   { id: "hubs", label: "Aktarma merkezleri" },
+  { id: "journeys", label: "Toplam yolculuk" },
 ];
 
-/** Gün sonlarında kaydedilen günlük özetler (kayda yazılır; sahte veri yok), seçili aralıkta. */
-function useHistory(sim: SimSnapshot, range: Range): TrafficDay[] {
-  const traffic = session.game?.sim.traffic;
-  return useMemo(() => {
-    void sim.version;
-    const all = traffic?.history ?? [];
-    return range ? all.slice(-range) : all.slice();
-  }, [traffic, sim.version, range]);
-}
+const isModeView = (v: TransportView): v is ModeView => (MODE_VIEWS as readonly string[]).includes(v);
 
 export function TransportTab({ sim, range }: { sim: SimSnapshot; range: Range }) {
   const view = useUI((s) => s.statsTransport);
@@ -61,7 +56,15 @@ export function TransportTab({ sim, range }: { sim: SimSnapshot; range: Range })
         ))}
       </div>
       <div data-testid={`transport-view-panel-${view}`}>
-        {view === "journeys" ? <JourneysView sim={sim} range={range} /> : view === "hubs" ? <HubsView sim={sim} /> : <OverviewView sim={sim} range={range} />}
+        {view === "journeys" ? (
+          <JourneysView sim={sim} range={range} />
+        ) : view === "hubs" ? (
+          <HubsView sim={sim} />
+        ) : isModeView(view) ? (
+          <ModeStats sim={sim} range={range} mode={view} />
+        ) : (
+          <OverviewView sim={sim} range={range} />
+        )}
       </div>
     </>
   );

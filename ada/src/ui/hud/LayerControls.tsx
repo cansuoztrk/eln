@@ -22,12 +22,20 @@ const LAYER_ICON: Record<InfoLayerId, IconName> = {
   busLines: "bus",
   ferryLines: "ferry",
   serviceTime: "clock",
-  underground: "metro",
+  underground: "layers",
+  tramLines: "tram",
+  metroLines: "metro",
+  railLines: "train",
+  hsrLines: "hsr",
+  airRoutes: "plane",
+  passengers: "people",
+  hubs: "focus",
 };
 
 const GROUPS: readonly { id: InfoLayerGroup; title: string; eyebrow: string }[] = [
   { id: "city", title: "Şehir", eyebrow: "City" },
-  { id: "transport", title: "Ulaşım", eyebrow: "Transport" },
+  { id: "transport", title: "Yol ulaşımı", eyebrow: "Roads" },
+  { id: "transit", title: "Toplu taşıma", eyebrow: "Transit" },
 ];
 
 /** Lejant sayısı: uzunluklar bir ondalıkla, diğerleri tam sayı. */
@@ -170,8 +178,8 @@ export function Legend() {
         </button>
       </div>
       <ul>
-        {legend.items.map((it) => (
-          <li key={`${it.label}-${it.color}`}>
+        {legend.items.map((it, i) => (
+          <li key={`${i}-${it.label}-${it.color}`}>
             <Swatch color={it.color} icon={it.icon} />
             <span className="legend-label">{it.label}</span>
             {it.count !== null && (

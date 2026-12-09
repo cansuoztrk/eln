@@ -10,6 +10,7 @@ import { AIR, TRANSIT } from "../game/sim/balance";
 import type { NetworkKind } from "../game/sim/networks";
 import type { InfoLayerId, LegendItem } from "../game/sim/overlays";
 import type { CityTotals, DaySample, MonthAccount, MonthReport } from "../game/sim/state";
+import type { ModeView } from "../game/sim/transitStats";
 import type { Speed } from "../game/sim/TimeSystem";
 import { Terrain, type TerrainId, type TreeKindId } from "../game/world/terrain";
 import type { SaveSummary } from "../persistence/db";
@@ -25,7 +26,7 @@ export type DialogId = "newGame" | "saves" | "settings" | "help" | "gameMenu" | 
 export type PanelId = "economy" | "city" | "infra" | "transport";
 export type StatsTab = "general" | "economy" | "energy" | "water" | "services" | "population" | "transport";
 /** Ulaşım istatistiklerinin alt bölümü. */
-export type TransportView = "overview" | "journeys" | "hubs";
+export type TransportView = "overview" | "journeys" | "hubs" | ModeView;
 
 /** Hat aracında kurulan ya da düzenlenen hat (oyuncunun sırayla seçtiği duraklar). */
 export interface LineDraftState extends DraftStops {

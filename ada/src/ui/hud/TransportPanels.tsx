@@ -6,7 +6,7 @@ import { formatFare, formatMoney, formatNumber } from "../../game/economy/econom
 import { bridgeSpanAt } from "../../game/rules/bridges";
 import { TRANSIT } from "../../game/sim/balance";
 import { LEVEL_NAMES, MODE_KEYS, MODE_NAMES, type TrafficLevel } from "../../game/sim/TrafficSystem";
-import { crowdedStationCount, journeyStats } from "../../game/sim/transitStats";
+import { crowdedStationCount, journeyStats, MODE_VIEWS } from "../../game/sim/transitStats";
 import { TRAFFIC_COLORS } from "../../game/sim/transportLayers";
 import { fleetChangeCost, headwayChoices, isLoop, isStopFor, LINE_COLORS, lineCode, lineDailyCost, nightVehicles, planHeadwayAt, planRunsPerDay, serviceHours, type LinePlan } from "../../game/transport/lines";
 import type { Game } from "../../game/game";
@@ -16,7 +16,7 @@ import { session } from "../../session/GameSession";
 import { useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { formatKm, formatMinutes } from "../format";
-import { MODE_ICON, modeLineTitle, STOP_WORDS } from "../modes";
+import { MODE_ICON, MODE_VIEW_LABELS, modeLineTitle, STOP_WORDS } from "../modes";
 import { AirLineDetails, AirportInfo } from "./AirPanels";
 import { HubInfo } from "./HubInfo";
 import { FleetEditor } from "./LineFleet";
@@ -656,6 +656,8 @@ export function TransportPanel() {
   const st = journeyStats(o.summary);
   const hubCount = transit.hubs().length;
   const crowded = crowdedStationCount(transit.stationDay);
+  // İstatistik ekranında kendi bölümü olan ve en az bir hattı bulunan türler.
+  const statViews = MODE_VIEWS.filter((m) => plans.some((p) => p.line.mode === m));
   return (
     <div className="pp" data-testid="transport-panel">
       <div className="pp-head">
@@ -755,6 +757,16 @@ export function TransportPanel() {
               );
             })}
           </ul>
+        )}
+        {statViews.length > 0 && (
+          <div className="row wrap" data-testid="open-mode-stats">
+            <span className="muted small">Türün istatistikleri:</span>
+            {statViews.map((m) => (
+              <button key={m} type="button" className="link-btn" onClick={() => session.openStats("transport", m)} data-testid={`open-mode-${m}`}>
+                {MODE_VIEW_LABELS[m]}
+              </button>
+            ))}
+          </div>
         )}
       </section>
       <section>

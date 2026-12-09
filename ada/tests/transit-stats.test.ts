@@ -5,12 +5,29 @@ import { ALL_LINE_MODES } from "../src/game/catalog/transport";
 import type { Game } from "../src/game/game";
 import { deserializeGame, exportSave, importSave, serializeGame } from "../src/game/save/serialize";
 import { TRANSIT, TRAVELERS } from "../src/game/sim/balance";
+import { airportFees, type Flight } from "../src/game/sim/AirSystem";
+import { emptyAccount, EXPENSE_KEYS, INCOME_KEYS, PHASE4_ACCOUNT_KEYS } from "../src/game/sim/state";
 import { MODE_KEYS, type HubLoad, type TrafficDay } from "../src/game/sim/TrafficSystem";
-import { busiestStations, crowdedStationCount, hubRows, journeyStats, riderSeries } from "../src/game/sim/transitStats";
+import {
+  airportRows,
+  airTotals,
+  busiestStations,
+  crowdedStationCount,
+  hubRows,
+  journeyStats,
+  MODE_VIEWS,
+  modeAccountKeys,
+  modeBudget,
+  modeLineTotals,
+  modeStations,
+  riderSeries,
+  type ModeView,
+} from "../src/game/sim/transitStats";
 import type { StationDay, TransferHub } from "../src/game/sim/TransitSystem";
+import type { AirportComplex } from "../src/game/transport/airports";
 import type { Building } from "../src/game/world/world";
-import { formatFlow } from "../src/ui/format";
-import { airField, busCorridor, households, line, place } from "./helpers";
+import { formatFlow, formatShare } from "../src/ui/format";
+import { airField, busCorridor, households, line, place, railCorridor } from "./helpers";
 
 /**
  * Aşama 4.7b: arayüzün okuduğu ulaşım istatistikleri. Yürüyerek aktarma süreleri yolculuk
@@ -248,5 +265,102 @@ describe("istatistik satırları", () => {
     expect(formatFlow(0.5)).toBe("1");
     expect(formatFlow(34.14)).toBe("34");
     expect(formatFlow(1234.6)).toBe("1.235");
+    // Oran: yuvarlanınca %0'a düşen ama sıfırdan büyük doluluk "%0" yazmaz.
+    expect(formatShare(0)).toBe("%0");
+    expect(formatShare(-0.2)).toBe("%0");
+    expect(formatShare(Number.NaN)).toBe("%0");
+    expect(formatShare(3 / 1800)).toBe("%1'den az");
+    expect(formatShare(0.005)).toBe("%1");
+    expect(formatShare(0.426)).toBe("%43");
+    expect(formatShare(1.25)).toBe("%125");
+  });
+});
+
+describe("tür bölümleri (Aşama 4.8)", () => {
+  it("ay hesabı kalemleri: her raylı ve hava kalemi tek bir bölümde; banliyö ile hızlı tren demiryolu bakımını paylaşır", () => {
+    const owner = new Map<string, ModeView>();
+    for (const m of MODE_VIEWS) {
+      const k = modeAccountKeys(m);
+      for (const key of k.income) expect(INCOME_KEYS as readonly string[]).toContain(key);
+      for (const key of k.expense) expect(EXPENSE_KEYS as readonly string[]).toContain(key);
+      for (const key of [...k.income, ...k.expense]) {
+        expect(owner.get(key), `${key}: ${owner.get(key)} ve ${m}`).toBeUndefined();
+        owner.set(key, m);
+      }
+    }
+    expect(modeAccountKeys("tram")).toEqual({ income: ["tramFares"], expense: ["tramOperating", "tramEnergy", "tramInfra"], shared: [] });
+    expect(modeAccountKeys("air")).toEqual({ income: ["airFares", "airportFees"], expense: ["airOperating", "airInfra"], shared: [] });
+    expect(modeAccountKeys("rail").shared).toEqual([{ key: "railInfra", modes: ["rail", "highSpeedRail"] }]);
+    expect(modeAccountKeys("highSpeedRail").shared).toEqual(modeAccountKeys("rail").shared);
+    // Eski ortak kalemler (yalnızca eski kayıtlarda dolu) dışında Aşama 4 kalemlerinin hepsi bir bölümde.
+    for (const key of PHASE4_ACCOUNT_KEYS) {
+      if (key === "trackUpkeep" || key === "tractionEnergy") continue;
+      expect(owner.has(key) || key === "railInfra", key).toBe(true);
+    }
+  });
+
+  it("tür bütçesi: kendi kalemlerinin toplamı; ortak kalem gösterilir ama nete katılmaz", () => {
+    const a = emptyAccount();
+    Object.assign(a, { railFares: 900, railOperating: 400, railEnergy: 100, railInfra: 700, hsrFares: 50, airFares: 300, airportFees: 120, airOperating: 200, airInfra: 260 });
+    const rail = modeBudget(a, "rail");
+    expect(rail.incomeTotal).toBe(900);
+    expect(rail.expenseTotal).toBe(500);
+    expect(rail.net).toBe(400);
+    expect(rail.shared).toEqual([{ key: "railInfra", value: 700, modes: ["rail", "highSpeedRail"] }]);
+    const air = modeBudget(a, "air");
+    expect(air.incomeTotal).toBe(420);
+    expect(air.expenseTotal).toBe(460);
+    expect(air.net).toBe(-40);
+    // Eksik alanı olan eski hesap 0 sayılır.
+    const old = { ...a } as Record<string, number>;
+    delete old.tramEnergy;
+    expect(modeBudget(old as unknown as typeof a, "tram").expense.find((x) => x.key === "tramEnergy")!.value).toBe(0);
+  });
+
+  it("hat toplamları ve istasyonlar: dünkü hat kayıtlarının toplamı; istasyonlar türüne göre, yükü çoktan aza", () => {
+    const { g, tramWest, tramEast, metroWest, metroEast } = railCorridor();
+    const tram = g.createLine({ mode: "tram", stops: [tramWest.id, tramEast.id], loop: false, vehicles: 2, headway: 10 });
+    const metro = g.createLine({ mode: "metro", stops: [metroWest.id, metroEast.id], loop: false, vehicles: 3, headway: 10 });
+    expect(tram.ok && metro.ok).toBe(true);
+    const transit = g.sim.transit;
+    // İlk gün sonundan önce kayıt yok: istasyonlar listede, yükleri boş.
+    const before = modeStations(g.world.buildings.values(), "metro", transit.stationDay, transit.stationCrowding);
+    expect(before.map((r) => r.id)).toEqual([metroWest.id, metroEast.id].sort((x, y) => x - y));
+    expect(before.every((r) => r.day === null)).toBe(true);
+    expect(modeLineTotals(transit.plans().values(), transit.lastDay, "metro")).toEqual({ lines: 1, working: 1, vehicles: 3, carried: 0, unserved: 0, revenue: 0, cost: 0 });
+    g.sim.advanceDays(1);
+    const day = transit.lastDay.get(tram.line!.id)!;
+    expect(day.carried).toBeGreaterThan(0);
+    const t = modeLineTotals(transit.plans().values(), transit.lastDay, "tram");
+    expect(t).toEqual({ lines: 1, working: 1, vehicles: 2, carried: day.carried, unserved: day.unserved, revenue: day.revenue, cost: day.cost });
+    const trams = modeStations(g.world.buildings.values(), "tram", transit.stationDay, transit.stationCrowding);
+    expect(new Set(trams.map((r) => r.id))).toEqual(new Set([tramWest.id, tramEast.id]));
+    for (let i = 1; i < trams.length; i++) expect(trams[i - 1].day?.flow ?? 0).toBeGreaterThanOrEqual(trams[i].day?.flow ?? 0);
+    expect(trams.some((r) => r.day && r.day.flow > 0)).toBe(true);
+    // Ortak istasyon iki türde de; durak ve depo istasyon değildir.
+    const list = [
+      { id: 4, defId: "bus_stop" },
+      { id: 3, defId: "hsr_station" },
+      { id: 2, defId: "train_station" },
+      { id: 1, defId: "intercity_station" },
+      { id: 5, defId: "rail_depot" },
+    ];
+    const none = new Map<number, StationDay>();
+    expect(modeStations(list, "rail", none, new Map()).map((r) => r.id)).toEqual([1, 2]);
+    expect(modeStations(list, "highSpeedRail", none, new Map()).map((r) => r.id)).toEqual([1, 3]);
+  });
+
+  it("havalimanı satırları ve uçuş toplamı: iki ucu şehirdeki uçuş iki havalimanında; gelir yolcu geliriyle aynı", () => {
+    const cx = (id: number) => ({ id }) as AirportComplex;
+    const f = (pax: number, seats: number, from: number, to: number) => ({ pax, seats, from, to }) as Flight;
+    const flights = [f(100, 150, 10, -1), f(80, 150, -1, 10), f(60, 70, 10, 20), f(0, 70, 20, 10)];
+    const rows = airportRows([cx(20), cx(10), cx(30)], flights);
+    expect(rows.map((r) => r.id)).toEqual([10, 20, 30]);
+    expect(rows[0]).toMatchObject({ departures: 2, arrivals: 2, pax: 240, seats: 440 });
+    expect(rows[1]).toMatchObject({ departures: 1, arrivals: 1, pax: 60, seats: 140 });
+    expect(rows[2]).toMatchObject({ departures: 0, arrivals: 0, pax: 0, seats: 0, fees: 0 });
+    expect(rows.reduce((a, r) => a + r.fees, 0)).toBeCloseTo(airportFees(flights), 9);
+    expect(airTotals(flights)).toEqual({ flights: 4, pax: 240, seats: 440, loadFactor: 240 / 440, offMap: 2 });
+    expect(airTotals([])).toEqual({ flights: 0, pax: 0, seats: 0, loadFactor: null, offMap: 0 });
   });
 });

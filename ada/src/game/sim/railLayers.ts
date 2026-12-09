@@ -71,10 +71,10 @@ export function undergroundLayer(sim: Simulation): InfoLayerData {
     tiles,
     buildings,
     smooth: false,
-    note: `Yer altı: ${km.toLocaleString("tr-TR")} km metro tüneli, ${working}/${plans.length} hat çalışıyor. Yüzeyde yalnızca metro yapıları vurgulu kalır; girişler bağlandıkları istasyona çizgiyle gösterilir.`,
+    note: `Metro tünelleri ve hatları yer altında çizilir${plans.length ? `; ${working}/${plans.length} hat çalışıyor` : ""}. Yüzeyde yalnızca metro yapıları vurgulu kalır; girişler bağlandıkları istasyona çizgiyle gösterilir.`,
     legend: [
       ...lineItems,
-      item(RAIL_LAYER_COLORS.tunnel, "Tünel", "line", tunnelTiles, "kare"),
+      item(RAIL_LAYER_COLORS.tunnel, "Metro tüneli", "line", km, "km"),
       ...visible([
         item(RAIL_LAYER_COLORS.station, "İstasyon", "dot", stations),
         item(RAIL_LAYER_COLORS.transfer, "Aktarma istasyonu (2+ hat)", "star", transfers),

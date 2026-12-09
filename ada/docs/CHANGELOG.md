@@ -20,6 +20,14 @@ kararlar burada.
 - Günlük hat geçmişi: raylı hatların yolcuları önceden feribot sütununa yazılıyordu. Artık her
   ulaşım biçiminin kendi sütunu var (tramvay, metro, banliyö, hızlı tren, uçuş yolcusu); günün
   aktarma sayısı da yazılır.
+- **Havalimanı yolcu gelirleri (4.8):** şehirdeki bir havalimanından kalkan ya da oraya inen her
+  uçak yolcusu terminalde `AIR.passengerSpend` (1,5 ₺) harcar; gün sonunda kasaya işlenir. İki ucu
+  da şehirde olan uçuşun yolcusu iki havalimanında sayılır, harita dışındaki uç sayılmaz.
+  Havalimanı olan şehirlerde kasa bu kadar artar; olmayanlarda hiçbir şey değişmez.
+- Raylı ve hava ulaşımının giderleri türlere bölündü (4.8): çekiş elektriği hat türüne göre,
+  altyapı bakımı ray ailesine göre (tramvay, metro, demiryolu, havalimanı). Toplam değişmedi
+  (`tests/transport-economy.test.ts`). Geliştirme sürümündeki ortak ray bakımı ve çekiş elektriği
+  kalemleri artık işlenmez; eski ayların raporunda durur.
 
 ## 0.3.0 — Aşama 3: Ulaşım, trafik ve bağlantılı şehirler (2026-12-03)
 

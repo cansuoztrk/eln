@@ -97,6 +97,16 @@ function hourOf(min: number): number {
 }
 
 /** Hat kodu + iki haneli sıra. */
+/**
+ * Havalimanı yolcu geliri (₺): her uçuşun gerçekten binen yolcusu × şehirdeki uç sayısı (kalkış ve
+ * varış havalimanı haritadaysa ikisi de; harita dışındaki uç sayılmaz) × yolcu başına harcama.
+ */
+export function airportFees(flights: readonly Flight[]): number {
+  let v = 0;
+  for (const f of flights) v += f.pax * ((f.from >= 0 ? 1 : 0) + (f.to >= 0 ? 1 : 0));
+  return v * AIR.passengerSpend;
+}
+
 export function flightNumber(code: string, n: number): string {
   return `${code}${String(n).padStart(2, "0")}`;
 }
@@ -395,7 +405,13 @@ export class AirSystem {
       out.airOperating += d.cost;
     }
     this.lastFlights = load.flights.map((f) => ({ ...f }));
+    out.airportFees = airportFees(this.lastFlights);
     return out;
+  }
+
+  /** Dünkü uçuşların havalimanı yolcu geliri (ay tahmini için; gün sonunda gerçekleşen kasaya işlenir). */
+  dailyFees(): number {
+    return airportFees(this.lastFlights);
   }
 
   // ───────────── Kayıt ─────────────

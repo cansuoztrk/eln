@@ -1,11 +1,22 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { formatMoney } from "../../game/economy/economy";
+import type { TrafficDay } from "../../game/sim/TrafficSystem";
 import { session } from "../../session/GameSession";
-import { closeDialog } from "../../store/ui";
+import { closeDialog, type SimSnapshot } from "../../store/ui";
 
 /** İstatistik penceresinin ortak parçaları (sekmeler arasında paylaşılır). */
 
 export type Range = 30 | 90 | 0;
+
+/** Gün sonlarında kaydedilen ulaşım özetleri (kayda yazılır; sahte veri yok), seçili aralıkta. */
+export function useHistory(sim: SimSnapshot, range: Range): TrafficDay[] {
+  const traffic = session.game?.sim.traffic;
+  return useMemo(() => {
+    void sim.version;
+    const all = traffic?.history ?? [];
+    return range ? all.slice(-range) : all.slice();
+  }, [traffic, sim.version, range]);
+}
 
 export const signed = (v: number) => `${v >= 0 ? "+" : "−"}${formatMoney(Math.abs(Math.round(v)))}`;
 

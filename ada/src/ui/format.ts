@@ -53,6 +53,15 @@ export function formatFlow(v: number): string {
   return v < 0.5 ? `${withSuffix(1, "ablative")} az` : formatNumber(Math.round(v));
 }
 
+/**
+ * Oran (0–1) tam yüzde olarak. Sıfırdan büyük ama yuvarlanınca %0'a düşen oran "%1'den az" yazar
+ * (yolcu varken "doluluk %0" denmesin); sıfır, eksi ya da sayı olmayan değer "%0".
+ */
+export function formatShare(v: number): string {
+  if (!(v > 0)) return "%0";
+  return v < 0.005 ? `%${withSuffix(1, "ablative")} az` : `%${formatNumber(v * 100, 0)}`;
+}
+
 /** Uzunluk (metre girdi): "850 m", "2,4 km". */
 export function formatKm(meters: number): string {
   if (meters < 1000) return `${Math.round(meters / 10) * 10} m`;

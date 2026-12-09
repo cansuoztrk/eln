@@ -138,7 +138,7 @@ export interface MonthAccount {
   ferryOperating: number;
   /** Aşama 3: otobüs durakları ve feribot terminallerinin bakımı. */
   stationUpkeep: number;
-  /** Aşama 3: diğer ulaşım yapıları (istasyon, havalimanı) bakımı. */
+  /** Aşama 3: diğer ulaşım yapılarının bakımı (Aşama 4'ten sonra raylı ve hava yapıları kendi kalemlerinde). */
   transportInfra: number;
   /** Aşama 4: raylı hat bilet gelirleri (gün sonunda taşınan yolcudan). */
   tramFares: number;
@@ -150,13 +150,31 @@ export interface MonthAccount {
   metroOperating: number;
   railOperating: number;
   hsrOperating: number;
-  /** Aşama 4: raylı araçların çekiş elektriği (araç-km başına, gün sonunda). */
+  /**
+   * Aşama 4 geliştirme sürümü: bütün raylı araçların çekiş elektriği ve bütün ray bakımı tek kalemdi.
+   * Artık işlenmez (tür kalemlerine bölündü); eski kayıtların ayları ve raporları için durur.
+   */
   tractionEnergy: number;
-  /** Aşama 4: ray bakımı (ray türüne göre kare başına; köprü ve geçit dahil). */
   trackUpkeep: number;
   /** Aşama 4: uçuş biletleri ve uçuş işletmesi (uçak başına günlük gider + uçuş başına km gideri), gün sonunda. */
   airFares: number;
   airOperating: number;
+  /** Aşama 4: raylı araçların çekiş elektriği, hat türüne göre (araç-km başına, gün sonunda). */
+  tramEnergy: number;
+  metroEnergy: number;
+  railEnergy: number;
+  hsrEnergy: number;
+  /**
+   * Aşama 4: ray ailesine göre altyapı bakımı (saat saat): o ailenin ray kareleri (köprü ve geçit dahil)
+   * ve kategorisindeki yapılar (durak, istasyon, giriş, depo; havalimanında pist, taksi yolu, terminal,
+   * park yeri, kule). Demiryolu banliyö ve hızlı trenin ortak altyapısıdır.
+   */
+  tramInfra: number;
+  metroInfra: number;
+  railInfra: number;
+  airInfra: number;
+  /** Aşama 4: havalimanı yolcu gelirleri (terminaldeki harcama; şehirdeki her havalimanından geçen yolcu başına, gün sonunda). */
+  airportFees: number;
 }
 
 export function emptyAccount(): MonthAccount {
@@ -188,10 +206,19 @@ export function emptyAccount(): MonthAccount {
     trackUpkeep: 0,
     airFares: 0,
     airOperating: 0,
+    tramEnergy: 0,
+    metroEnergy: 0,
+    railEnergy: 0,
+    hsrEnergy: 0,
+    tramInfra: 0,
+    metroInfra: 0,
+    railInfra: 0,
+    airInfra: 0,
+    airportFees: 0,
   };
 }
 
-export const INCOME_KEYS = ["residentialTax", "commercialTax", "operating", "busFares", "ferryFares", "tramFares", "metroFares", "railFares", "hsrFares", "airFares"] as const;
+export const INCOME_KEYS = ["residentialTax", "commercialTax", "operating", "busFares", "ferryFares", "tramFares", "metroFares", "railFares", "hsrFares", "airFares", "airportFees"] as const;
 export const EXPENSE_KEYS = [
   "maintenance",
   "electricity",
@@ -204,12 +231,20 @@ export const EXPENSE_KEYS = [
   "stationUpkeep",
   "transportInfra",
   "tramOperating",
+  "tramEnergy",
+  "tramInfra",
   "metroOperating",
+  "metroEnergy",
+  "metroInfra",
   "railOperating",
+  "railEnergy",
   "hsrOperating",
+  "hsrEnergy",
+  "railInfra",
   "tractionEnergy",
   "trackUpkeep",
   "airOperating",
+  "airInfra",
 ] as const;
 /** Saat saat değil, gün sonunda (o günün gerçekleşen yolcu ve seferlerinden) işlenen kalemler. */
 export const DAILY_KEYS = [
@@ -228,6 +263,11 @@ export const DAILY_KEYS = [
   "tractionEnergy",
   "airFares",
   "airOperating",
+  "tramEnergy",
+  "metroEnergy",
+  "railEnergy",
+  "hsrEnergy",
+  "airportFees",
 ] as const;
 
 /** Hat biçimi → bilet geliri ve işletme gideri kalemleri. */
@@ -241,6 +281,10 @@ export const OPERATING_KEY = {
   highSpeedRail: "hsrOperating",
   air: "airOperating",
 } as const;
+/** Raylı hat biçimi → çekiş elektriği kalemi. */
+export const ENERGY_KEY = { tram: "tramEnergy", metro: "metroEnergy", rail: "railEnergy", highSpeedRail: "hsrEnergy" } as const;
+/** Ray ailesi (ve aynı adlı yapı kategorisi) → altyapı bakımı kalemi. */
+export const INFRA_KEY = { tram: "tramInfra", metro: "metroInfra", rail: "railInfra", air: "airInfra" } as const;
 /** Aşama 4'te eklenen hesap kalemleri (eski kayıtlarda yoktur; 0 başlar). */
 export const PHASE4_ACCOUNT_KEYS = [
   "tramFares",
@@ -255,6 +299,15 @@ export const PHASE4_ACCOUNT_KEYS = [
   "trackUpkeep",
   "airFares",
   "airOperating",
+  "tramEnergy",
+  "metroEnergy",
+  "railEnergy",
+  "hsrEnergy",
+  "tramInfra",
+  "metroInfra",
+  "railInfra",
+  "airInfra",
+  "airportFees",
 ] as const;
 
 export const ACCOUNT_LABELS: Record<keyof MonthAccount, string> = {
@@ -285,6 +338,15 @@ export const ACCOUNT_LABELS: Record<keyof MonthAccount, string> = {
   trackUpkeep: "Ray bakımı",
   airFares: "Uçuş biletleri",
   airOperating: "Uçuş işletmesi",
+  tramEnergy: "Tramvay elektriği",
+  metroEnergy: "Metro elektriği",
+  railEnergy: "Banliyö elektriği",
+  hsrEnergy: "Hızlı tren elektriği",
+  tramInfra: "Tramvay rayı ve durak bakımı",
+  metroInfra: "Metro tüneli ve istasyon bakımı",
+  railInfra: "Demiryolu ve istasyon bakımı",
+  airInfra: "Havalimanı ve pist bakımı",
+  airportFees: "Havalimanı yolcu gelirleri",
 };
 
 export function accountIncome(a: MonthAccount): number {

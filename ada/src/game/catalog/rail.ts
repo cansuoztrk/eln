@@ -57,6 +57,8 @@ export function axisDirs(axis: 0 | 1): readonly [number, number] {
 
 /** Ray ailesi: bağlantılar yalnızca aynı ailedeki türler arasında kurulur. */
 export type TrackFamily = "tram" | "metro" | "rail" | "air";
+/** Ray aileleri (altyapı bakımı ve katmanlar bu sırayla). */
+export const TRACK_FAMILIES: readonly TrackFamily[] = ["tram", "metro", "rail", "air"];
 /** 0: yüzey (`world.track`), 1: yer altı (`world.tunnel`). */
 export type TrackLevel = 0 | 1;
 
