@@ -43,6 +43,8 @@ export interface LineDraftState extends DraftStops {
   aircraft: AircraftId | null;
   /** Uçuş hattı: harita dışındaki varış (null: varış haritadaki ikinci havalimanı). */
   virtual: string | null;
+  /** Hat rengi (`LINE_COLORS` dizini); null: oyuncu seçmedi, yeni hat sıradaki rengi alır. */
+  color: number | null;
   /** Düzenlenen hattın kimliği (yeni hatta null). */
   editing: number | null;
 }
@@ -61,6 +63,7 @@ export function emptyLineDraft(mode: LineModeId): LineDraftState {
     vehicles: isRailMode(mode) ? TRANSIT.defaultRailVehicles : mode === "air" ? AIR.defaultAircraft : 0,
     aircraft: mode === "air" ? "turboprop" : null,
     virtual: null,
+    color: null,
     editing: null,
     insert: null,
   };

@@ -13,7 +13,7 @@ import { TRACK_TYPES } from "../game/catalog/rail";
 import { formatKm } from "../ui/format";
 import { modeLineTitle, STOP_WORDS } from "../ui/modes";
 import { BRIDGE_TYPES, roadTypeDef, TILE_METERS } from "../game/catalog/transport";
-import { isStopFor, LINE_COLORS, type LinePlan } from "../game/transport/lines";
+import { draftColor, isStopFor, LINE_COLORS, type LinePlan } from "../game/transport/lines";
 import { airStopProblem } from "../game/transport/lineDraft";
 import { NETWORK_NAMES, type NetworkKind } from "../game/sim/networks";
 import type { BrushInput, TerrainOp } from "../game/rules/terrainTools";
@@ -769,7 +769,7 @@ export class LineTool extends BaseTool {
     }
     const world = this.game.world;
     const W = world.width;
-    const color = LINE_COLORS[(d.editing !== null ? (this.game.sim.transit.lineOf(d.editing)?.color ?? 0) : this.game.sim.transit.nextLineId - 1) % LINE_COLORS.length];
+    const color = LINE_COLORS[draftColor(d, this.game.sim.transit)];
     const tiles: OverlayTile[] = [];
     const seen = new Set<number>();
     const push = (t: number, c: string, alpha: number, arrow = 0) => {
@@ -842,10 +842,10 @@ export class LineTool extends BaseTool {
       const n = d.stops.length;
       if (d.insert) {
         const at = d.insert.at;
-        const neighbour = d.stops[at - 1] === b.id || d.stops[at % n] === b.id;
+        const neighbour = (at > 0 && d.stops[at - 1] === b.id) || d.stops[at % n] === b.id;
         hint(p, {
           title: def.name,
-          lines: [neighbour ? "Komşu durak: aynı durak art arda gelemez." : `Tıkla: ${at}. ve ${at + 1}. durağın arasına ekle.`],
+          lines: [neighbour ? "Komşu durak: aynı durak art arda gelemez." : at === 0 ? "Tıkla: hattın başına ekle (yeni ilk durak)." : `Tıkla: ${at}. ve ${at + 1}. durağın arasına ekle.`],
           cost: null,
           tone: neighbour ? "warn" : "ok",
         });

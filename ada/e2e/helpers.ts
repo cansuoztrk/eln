@@ -27,10 +27,119 @@ interface AdaTestHook {
   look(x: number, z: number, viewSize?: number): void;
   state(): Record<string, unknown> | null;
   transport(): TransportInfo | null;
+  lineDraft(): LineDraftInfo | null;
   vehicles(): VehicleInfo | null;
   night(): number;
   planTransportTown(): TownPlan | null;
   isWater(x: number, z: number): boolean;
+  trains(): TrainInfo | null;
+  aircraft(): AircraftInfo | null;
+  planRailTown(): RailTownPlan | null;
+  buildingInfo(id: number): BuildingInfo | null;
+  flights(): FlightInfo[];
+  seekAircraft(minute: number): boolean;
+  accounts(): AccountsInfo | null;
+}
+
+/** Hat aracındaki taslak (kancanın `lineDraft()`'ı). */
+export interface LineDraftInfo {
+  mode: string;
+  /** Durakların yapı kimlikleri, sırayla. */
+  stops: number[];
+  loop: boolean;
+  /** Taslağın rengi (`LINE_COLORS` dizini). */
+  color: number;
+  insert: { at: number; added: number } | null;
+  editing: number | null;
+}
+
+/** Dünyanın sayımları (kancanın `state()` alanlarıyla aynı). */
+export interface WorldCounts {
+  buildings: number;
+  roadTiles: number;
+  powerTiles: number;
+  pipeTiles: number;
+  /** Ray türünün anahtarı → kare. */
+  trackTiles: Record<string, number>;
+}
+
+export type LineMode = "bus" | "ferry" | "tram" | "metro" | "rail" | "highSpeedRail" | "air";
+export type RailMode = "tram" | "metro" | "rail" | "highSpeedRail";
+
+/** Aşama 4 senaryosunun bir adımı (src/session/railTownPlan.ts); `after`: adımdan sonra dünyanın sayımları. */
+export type RailTownAction = (
+  | { kind: "build"; key: string; defId: string; name: string; tab: string; x: number; z: number; w: number; d: number; rot: number; cx: number; cz: number; turn: number | null }
+  | { kind: "road"; key: string; ax: number; az: number; bx: number; bz: number; tiles: number }
+  | { kind: "network"; key: string; net: "power" | "water"; ax: number; az: number; bx: number; bz: number; tiles: number }
+  | { kind: "track"; key: string; track: string; tab: string; ax: number; az: number; bx: number; bz: number; tiles: number }
+  | {
+      kind: "line";
+      key: string;
+      name: string;
+      mode: LineMode;
+      stops: { key: string; cx: number; cz: number }[];
+      vehicles: number;
+      headway: number | null;
+      aircraft: string | null;
+      virtual: string | null;
+    }
+) & { after: WorldCounts };
+
+export interface RailTownPlan {
+  frame: { ox: number; oz: number; ux: number; uz: number; vx: number; vz: number };
+  actions: RailTownAction[];
+  town: { x: number; z: number };
+  airport: { x: number; z: number };
+}
+
+export interface BuildingInfo {
+  id: number;
+  defId: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  rot: number;
+  active: boolean;
+}
+
+/** Bugünün uçuş tarifesi (gün başından dakika). */
+export interface FlightInfo {
+  no: string;
+  line: number;
+  out: boolean;
+  dep: number;
+  takeoff: number;
+  landing: number;
+  arr: number;
+  virtual: string;
+}
+
+export interface AccountsInfo {
+  soFar: Record<string, number>;
+  last: { year: number; month: number; income: number; expense: number; account: Record<string, number> } | null;
+  labels: Record<string, string>;
+}
+
+export interface TrainInfo {
+  trains: number;
+  byMode: Record<RailMode, number>;
+  sample: { line: number; mode: RailMode; x: number; z: number; moving: boolean; leg: number }[];
+  drawn: number;
+  labels: number;
+  updateMs: number;
+  underground: boolean;
+}
+
+export interface AircraftInfo {
+  planes: number;
+  drawn: number;
+  ground: number;
+  air: number;
+  minute: number;
+  window: [number, number];
+  updateMs: number;
+  sample: { line: number; aircraft: string; x: number; y: number; z: number; ground: boolean; flight: string }[];
 }
 
 export interface TownSpot {
@@ -61,17 +170,33 @@ export interface TownPlan {
 
 export interface LineInfo {
   id: number;
-  mode: "bus" | "ferry";
+  mode: LineMode;
+  name: string;
   stops: number;
+  /** Durakların yapı kimlikleri, hattaki sırayla. */
+  stopIds: number[];
+  loop: boolean;
+  /** Hat rengi (`LINE_COLORS` dizini). */
+  color: number;
   ok: boolean;
+  /** Çalışan araç (gündüz). */
   vehicles: number;
+  /** Satın alınmış araç (raylı ve uçuş hattı). */
+  owned: number;
+  headway: number;
+  firstHour: number;
+  lastHour: number;
+  nightHeadway: number;
   cycle: number;
   problems: string[];
-  lastDay: { riders: number; carried: number; revenue: number; cost: number } | null;
+  warnings: string[];
+  lastDay: { riders: number; carried: number; unserved: number; revenue: number; cost: number } | null;
 }
 
 export interface TransportInfo {
   hour: number;
+  /** Toplu taşıma yolculukları (tek yön): aktarmalı ve birden çok türlü pay, ana türe göre dağılım. */
+  journeys: { transit: number; transferShare: number; multimodalShare: number; mainModes: { mode: string; trips: number }[] };
   lines: LineInfo[];
   trips: number;
   byMode: { walk: number; car: number; taxi: number; transit: number };
@@ -152,6 +277,11 @@ export interface HookState {
   roadTiles: number;
   roadTypes: Record<string, number>;
   bridgeTiles: number;
+  trackTiles: Record<string, number>;
+  /** Toplam inşaat ve satın alma harcaması (Yaratıcı modda da kaydedilir). */
+  spent: number;
+  buildRot: number;
+  layer: string;
 }
 
 export async function hookState(page: Page): Promise<HookState> {

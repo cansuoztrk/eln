@@ -1,9 +1,8 @@
-import { Fragment } from "react";
 import { availableTracksInCategory, TRACK_FAMILY_CATEGORY } from "../../game/catalog/availability";
 import { CATEGORIES, getBuildingDef } from "../../game/catalog/buildings";
 import { TRACK_TYPES } from "../../game/catalog/rail";
 import { BRIDGE_TYPE_ORDER, BRIDGE_TYPES, isRailMode, LINE_MODES, LINE_VEHICLES, MODES, ROAD_TYPE_ORDER, ROAD_TYPES, roadCapacity } from "../../game/catalog/transport";
-import { fleetChangeCost, headwayChoices, isStopFor, LINE_COLORS, lineDailyCost, MAX_LINE_VEHICLES } from "../../game/transport/lines";
+import { draftColor, fleetChangeCost, headwayChoices, isStopFor, LINE_COLORS, lineDailyCost, MAX_LINE_VEHICLES } from "../../game/transport/lines";
 import { idleVehiclesWarning } from "../../game/transport/railLines";
 import { stationName } from "../../game/transport/stations";
 import { formatKm, formatMinutes, TRACK_ROAD_TEXT } from "../format";
@@ -18,6 +17,7 @@ import { useUI, type RoadMode, type ToolId } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { MODE_ICON, MODE_TIPS, STOP_WORDS } from "../modes";
 import { AirLineFields } from "./AirLineOptions";
+import { LineColorField, StopActions, StopList } from "./LineDraftFields";
 import { FleetStepper, fleetPriceText } from "./LineFleet";
 import { ScheduleFields } from "./ScheduleFields";
 
@@ -195,7 +195,8 @@ function LineOptions() {
   const words = STOP_WORDS[mode];
   const transit = game.sim.transit;
   const cur = d.editing !== null ? transit.lineOf(d.editing) : null;
-  const color = LINE_COLORS[(d.editing !== null ? (cur?.color ?? 0) : transit.nextLineId - 1) % LINE_COLORS.length];
+  const colorIndex = draftColor(d, transit);
+  const color = LINE_COLORS[colorIndex];
   const nameOf = (id: number) => {
     const b = game.world.buildings.get(id);
     return b ? stationName(game.world, b) : "Yıkılmış durak";
@@ -229,6 +230,7 @@ function LineOptions() {
         <span className="muted small">Hat adı</span>
         <input type="text" value={d.name} placeholder={placeholder} maxLength={40} onChange={(e) => session.updateLineDraft({ name: e.target.value })} data-testid="line-name" />
       </label>
+      <LineColorField value={colorIndex} />
     </>
   );
   // Uçuş hattının alanları ayrıdır: uçak türü, ana üs ve varış (haritadaki havalimanı ya da harita dışı şehir).
@@ -244,54 +246,10 @@ function LineOptions() {
     <div className="tool-options">
       {head}
       {d.stops.length ? (
-        <ol className="stop-list" aria-label="Duraklar">
-          {d.stops.map((id, k) => {
-            const via = mode === "ferry" ? (d.waypoints[k]?.length ?? 0) : 0;
-            // Araya ekleme: iki durağın arasına (halkada son ile ilk durağın arasına da).
-            const between = k < d.stops.length - 1 || (d.loop && d.stops.length >= 3);
-            const here = d.insert?.at === k + 1;
-            return (
-              <Fragment key={`${id}-${k}`}>
-                <li>
-                  <span className="stop-num" style={{ background: color }}>
-                    {k + 1}
-                  </span>
-                  <span className="grow">
-                    {nameOf(id)}
-                    {via > 0 && <small className="muted"> · sonra {via} ara nokta</small>}
-                  </span>
-                  {between && (
-                    <button
-                      type="button"
-                      className={`icon-btn small${here ? " on" : ""}`}
-                      aria-label={`${k + 1}. duraktan sonra araya durak ekle`}
-                      aria-pressed={here}
-                      title="Bu duraktan sonra araya durak ekle"
-                      onClick={() => (here ? session.endLineInsert() : session.beginLineInsert(k))}
-                      data-testid={`line-insert-${k}`}
-                    >
-                      <Icon name="plus" size={14} />
-                    </button>
-                  )}
-                  <button type="button" className="icon-btn small" aria-label={`${k + 1}. durağı çıkar`} title="Durağı çıkar" onClick={() => session.removeLineStop(k)}>
-                    <Icon name="close" size={14} />
-                  </button>
-                </li>
-                {here && (
-                  <li className="stop-insert" data-testid="line-insert-slot">
-                    <span className="stop-num" aria-hidden="true">
-                      +
-                    </span>
-                    <span className="grow">Araya eklenecek {words.acc} haritada seç.</span>
-                    <button type="button" className="btn btn-ghost small" onClick={() => session.endLineInsert()}>
-                      Bitti
-                    </button>
-                  </li>
-                )}
-              </Fragment>
-            );
-          })}
-        </ol>
+        <>
+          <StopList d={d} color={color} nameOf={nameOf} pick={words.acc} />
+          <StopActions d={d} />
+        </>
       ) : (
         <>
           <p className="muted small" data-testid="line-tip">

@@ -25,27 +25,34 @@ akmaya devam eder, grafikler canlı güncellenir.
 
 - `world/world.ts` — `World`: tek kaynak durum. Köşe yükseklikleri `(W+1)×(H+1)`
   (`Float32Array`), kare başına zemin türü, ağaç sayısı, yol türü (0 yok, 1–5), köprü (tür ve
-  eksen), elektrik hattı, su borusu, bölge ve yapı kimliği tipli dizilerde. Deniz seviyesi 0. Kare `(x, z)`; yön 0 = ön cephe +z, 1 = +x, 2 = −z, 3 = −x.
+  eksen), elektrik hattı, su borusu, yüzey rayı (tür, 8 yönlü bağlantı maskesi, ray köprüsü), metro
+  tüneli (tür, bağlantı maskesi), bölge ve yapı kimliği tipli dizilerde. Deniz seviyesi 0. Kare `(x, z)`; yön 0 = ön cephe +z, 1 = +x, 2 = −z, 3 = −x.
 - `world/generator.ts` — tohumdan takımada: ada merkezleri, gürültüyle şekillenen kıyılar,
   bileşenlerden bölgeler (her kare en yakın adanın bölgesine, deniz dahil, Dijkstra ile),
   zemin ve ağaçlar. Aynı tohum + boyut her zaman aynı sonucu verir. Başlangıç adasında yeterli
   düzlük yoksa tohum deterministik biçimde kaydırılarak yeniden denenir.
-- `catalog/buildings.ts` — 43 yapı tanımı (Aşama 2: su pompası eklendi): boyut, bedel, bakım, kapasite değerleri, yer
-  şartı (`land`, `coast`, `beach` …) ve yükseltmeler.
+- `catalog/buildings.ts` — 55 yapı tanımı (Aşama 2: su pompası; Aşama 4: tramvay, metro,
+  demiryolu ve havalimanı yapıları): boyut, bedel, bakım, kapasite değerleri, yer şartı (`land`,
+  `coast`, `beach` …), yükseltmeler; istasyonların peron tarafı, aktarma süresi ve saatlik
+  kapasitesi, depoların yeri, metro girişinin menzili, havalimanı yapılarının rolü.
 - `catalog/transport.ts` — Aşama 3: yol türleri, köprü türleri, ulaşım biçimleri (`MODES`) ve
   hat araçları (`LINE_VEHICLES`).
+- `catalog/rail.ts`, `catalog/air.ts` — Aşama 4: ray türleri, ray araçları ve sekiz yönlü bağlantı
+  kuralları; uçaklar, harita dışı varışlar ve havalimanı sabitleri. `catalog/availability.ts` hangi
+  yapının ve rayın kurulabildiğini ulaşım biçiminin açıklığından türetir.
 - `rules/` — yerleştirme (eğim, su, kıyı dolgusu, kumsal, yol erişimi, hafriyat bedeli),
   yollar (L biçimli plan, tür değiştirme, kaldırma), köprüler (`bridges.ts`: düz çizgi, açıklık,
-  tabliye yüksekliği), arazi araçları (fırça, yeni ada).
+  tabliye yüksekliği), raylar (`rail.ts`: ray, tünel, taksi yolu ve pist; aile, açı, yol üstü geçit,
+  ray köprüsü, kaldırma), arazi araçları (fırça, yeni ada).
   Her kural önce **denetler** (önizleme ve imleç kutusu için), sonra **uygular**.
 - `economy/` — bütçe, işlem defteri, zorluk ayarları (`balance.ts`).
 - `game.ts` — `Game`: eylemler (`placeBuilding`, `buildRoad`, `applyBrush`, `unlockRegion` …)
   ve olay yayıcı. Her değişiklik etkilenen alanı bildiren bir olay yayar: `terrain`
   (köşe dikdörtgeni), `tiles`, `roads`, `buildingAdded/Removed/Changed`, `money`, `region`,
   `changed`.
-- `save/serialize.ts` — kayıt biçimi (`ada-save`, sürüm 3). Tipli diziler kopyalanır;
+- `save/serialize.ts` — kayıt biçimi (`ada-save`, sürüm 4). Tipli diziler kopyalanır;
   dosyaya aktarırken base64'e çevrilir. Bozuk ya da uyumsuz kayıt `SaveError` ile anlaşılır
-  bir Türkçe iletiyle reddedilir. Sürüm 1 ve 2 kayıtları açılır; eksik bölümler güvenli
+  bir Türkçe iletiyle reddedilir. Sürüm 1–3 kayıtları açılır; eksik bölümler güvenli
   varsayılanla başlar. Alan alan: [`SAVE_FORMAT.md`](SAVE_FORMAT.md).
 - `rules/networks.ts` — elektrik hattı ve su borusu döşeme/kaldırma kuralları (L biçimli
   güzergâh, suya döşenmez, yapı altında yapının içine alınır, kare bedeli ve yarı iade).
@@ -53,8 +60,13 @@ akmaya devam eder, grafikler canlı güncellenir.
   düğüm/kesim grafiği), `access.ts` (yapının yol giriş noktası), `routing.ts` (süre modelleri,
   A*, hedefe köklü Dijkstra), `TransportNetwork` (grafik, giriş ve ağaç önbellekleri,
   tıkanıklık çarpanları), `accessibility.ts` (ortak erişilebilirlik API'si), `connectivity.ts`
-  (yol kaldırma önizlemesi), `lines.ts` (hat tanımı ve çözümü), `sea.ts` (deniz yolu ızgarası,
-  feribot rotası). Ayrıntı: [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md).
+  (yol kaldırma önizlemesi), `lines.ts` (hat tanımı ve çözümü, sefer düzeni), `sea.ts` (deniz yolu
+  ızgarası, feribot rotası). Ayrıntı: [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md).
+  Aşama 4: `RailNetwork` (ray katmanlarında (kare, yön) durumlarıyla yönlü rota, gerçek hız profili,
+  peron ve depo), `railLines.ts` (raylı hat çözümü), `stations.ts` (metro girişleri, aktarma süresi,
+  istasyon adı), `airports.ts` (havalimanı kompleksleri), `airLines.ts` (uçuş hattı çözümü),
+  `lineDraft.ts` (hat taslağı: sona, araya ve başa durak ekleme, taşıma, yön çevirme). Ayrıntı:
+  [`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md).
 
 ## Şehir simülasyonu — `src/game/sim`
 
@@ -75,8 +87,13 @@ akmaya devam eder, grafikler canlı güncellenir.
   tahmin), `ElectricitySystem` ve `WaterSystem` (ortak `NetworkSystem`: bileşenler ve
   öncelikli dağıtım), `ServiceCoverageSystem` (yol süresiyle hizmet alanı, kapasite,
   personel, çevre), `TrafficSystem` (yolculuk talebi, ulaşım biçimi seçimi, trafik ataması,
-  gün sonu), `TransitSystem` (otobüs ve feribot hatları, durak ağı, yolcu yükü, gelir-gider).
-  İstihdam ve hizmetler yol ağına `game.sim.transport` (`TransportNetwork`) üzerinden sorar.
+  gün sonu), `TransitSystem` (bütün hat türleri: otobüs, feribot, tramvay, metro, banliyö, hızlı
+  tren ve uçuş hatlarının çözümü; tercih profillerine göre durak ağı, aktarma merkezleri, yolcu
+  yükü, istasyon kalabalığı, gelir-gider), `AirSystem` (uçuşların günlük tarifesi, pist kuyruğu,
+  yolcuların seferlere dağılımı; talep `airDemand.ts`, pano `airBoard.ts`).
+  Gün sonunda trafik kapanır, sonra hatların (`settleDay`) ve uçuşların gelir-gideri o günün ayına
+  yazılır. İstihdam ve hizmetler yol ağına `game.sim.transport` (`TransportNetwork`) üzerinden,
+  raylı hatlar ray ağına `RailNetwork` üzerinden sorar.
 - `profile.ts` — katalogdaki bir yapının simülasyon profili (`buildingProfile(def, level)`):
   konut ve iş kapasitesi, elektrik/su üretimi ve talebi, çalışma şartları, öncelik sınıfı,
   hizmet türü, yarıçap, kapasite, aylık bakım ve üretim gideri. Değerler katalogdan türer;
@@ -88,7 +105,10 @@ akmaya devam eder, grafikler canlı güncellenir.
   `simUpdated`, `speedChanged`, `electricityOutage/Connected`, `waterShortage/Connected`,
   `citizenDeparted`, `budgetWarning`. Sık olaylar saat içinde toplanıp tek olay olur.
 - `overlays.ts` — bilgi katmanlarının saf hesabı: kare ve yapı renkleri + sayılı lejant;
-  yedi ulaşım katmanı `transportLayers.ts`'te (ortak parçalar `layerKit.ts`).
+  yedi ulaşım katmanı `transportLayers.ts`'te, Aşama 4'ün ağ katmanları (tramvay, metro, banliyö,
+  hızlı tren, havalimanı ve uçuş rotaları, yolcu yoğunluğu, aktarma merkezleri) `networkLayers.ts`'te,
+  yer altı görünümü `railLayers.ts`'te (ortak parçalar `layerKit.ts`). Tür istatistiklerinin saf
+  satırları `transitStats.ts`'te.
 - `serialize.ts` — simülasyonun kayıttaki hali (haneler sayı dizisi olarak).
 - `rng.ts` — durumu kaydedilen tohumlu üreteç; kayıttan devam eden oyun aynı ilerler.
 - `balance.ts` — bütün simülasyon sabitleri tek yerde.
@@ -107,6 +127,12 @@ akmaya devam eder, grafikler canlı güncellenir.
     çizgileri, kaldırım ve bordür, kavşak ve yaya geçidi bağlantı maskesine göre
     gölgelendiricide çizilir (`profile.ts`). Köprüler (`BridgeLayer.ts`, `deck.ts`): kiriş,
     kemer ve asma köprünün tabliyesi, ayakları ve taşıyıcıları kodla kurulur.
+  - `rail/` — Aşama 4: raylar, traversler, katener, viyadük ve ray köprüleri (`TrackLayer.ts`),
+    pist ve taksi yolu yüzeyi (`airfieldTiles.ts`), yer altı görünümü (`TunnelLayer.ts`), görsel
+    trenler: `railFleet.ts` (saf mantık: hat çözümünün ray eğrileri ve hız profili, sefer düzeni),
+    `trainModels.ts`, `TrainLayer.ts`.
+  - `air/` — Aşama 4: görsel uçaklar: `airFleet.ts` (saf mantık: günün tarifesini ve taksi rotalarını
+    ağır çekimde oynatır), `aircraftModels.ts`, `AircraftLayer.ts` (gölgeler, ışıklar).
   - `vehicles/` — görsel taşıtlar: `fleet.ts` (saf mantık: simülasyonun akımlarından ve hat
     çözümlerinden araç doğurur, rotada ilerletir), `paths.ts` (rota kareleri → sağ şeritten
     giden, dönüşleri eğri bir çizgi),
@@ -142,14 +168,20 @@ doku güncellenmez.
   raporlar, örnekler); bileşenler yalnızca seçtikleri alana abone olur. Ay sonu, bütçe
   uyarısı, kesinti ve göç olaylarını Türkçe bildirime çevirir (aynı tür bildirim kısa
   aralıkla tekrarlanmaz). Açık bilgi katmanını simülasyon sürümü değişince yeniden hesaplar.
-- `tools.ts` — araçlar (Seç, İnşa, Yol, Hat, Şebeke, Yık, Arazi, Adalar): her biri `hover`,
+- `tools.ts` — araçlar (Seç, İnşa, Yol, Ray, Hat, Şebeke, Yık, Arazi, Adalar): her biri `hover`,
   `click`, `drag*`, `cancel` uygular; önizlemeyi motora, açıklamayı imleç kutusuna verir. Yol
-  aracı yol türünü ve köprü türünü seçer; Hat aracı durakları (feribotta denizdeki ara
-  noktaları) sırayla toplar, hattı önizler ve kurar.
+  aracı yol türünü ve köprü türünü seçer; Ray aracı (inşa menüsündeki ray kartlarından) türü seçip
+  iki kare arasında ray, tünel, taksi yolu ya da pist döşer veya kaldırır; Hat aracı durakları
+  (feribotta denizdeki ara noktaları) sırayla toplar, hattı önizler ve kurar (raylı ve uçuş
+  hattında araç sayısıyla). Metro rayı, metro yapıları ve metro hattı seçilince yer altı görünümü
+  kendiliğinden açılır.
 - `testHook.ts` — yalnızca adres `?test` içerdiğinde kurulan uçtan uca test kancası:
   zamanı oyunun kendi adımlarıyla hızlıca ilerletir, kareyi ekran noktasına çevirir,
   inşa aracının denetimini önceden sorar; ulaşım senaryosu için kasaba planı
-  (`townPlan.ts`), ulaşım ve araç özetleri verir. Normal oyunda yoktur.
+  (`townPlan.ts`), raylı senaryo için yerleşim planı (`railTownPlan.ts`: bütün adımları oyunun bir
+  kopyasında dener, her adımdan sonraki dünya sayımlarını yazar), ulaşım, tren, uçak, uçuş ve hesap
+  özetleri verir; uçakların görsel oynatımını tarifedeki bir ana taşıyabilir (`seekAircraft`,
+  simülasyona dokunmaz). Normal oyunda yoktur.
 - `generate.worker.ts` — harita üretimi (100–400 ms) Web Worker'da çalışır, sonuç tipli
   diziler aktarılarak (kopyasız) döner. Worker açılamazsa ana iş parçacığında üretilir.
 - `menuScene.ts` — ana menü arkasındaki küçük kasaba gerçek kurallarla kurulur.
@@ -172,7 +204,10 @@ doku güncellenmez.
   okunuşa göre seçer (60'a, 75'e, 40'tan).
 - HUD: üst çubukta tarih/saat ve hız (`TopBar`), para, nüfus, mutluluk, altyapı ve ulaşım
   göstergeleri; her biri bir panel açar (`Panels.tsx`: ekonomi, şehir, altyapı;
-  `TransportPanels.tsx`: Ulaşım paneli, yol ve hat ayrıntıları). Telefonda göstergeler şeridi
+  `TransportPanels.tsx`: Ulaşım paneli, yol, hat, istasyon, giriş ve depo ayrıntıları; Aşama 4:
+  `LineFleet.tsx` araç alımı, `ScheduleFields.tsx` sefer saatleri ve gece seferi,
+  `AirLineOptions.tsx` ve `AirPanels.tsx` uçuş hattı, havalimanı ve kalkış/varış panosu,
+  `HubInfo.tsx` aktarma merkezi). Telefonda göstergeler şeridi
   sığmazsa kendi hücresinde yatay kayar; lejant ile ayrıntı paneli alttan bir yığındır
   (`.sheet-stack`, masaüstünde kutusuz): açık panel lejantın yerini kaplar, "haritada göster"
   düğmeleri paneli başlığına kadar küçültür (`hud/sheet.ts`) ve lejant onun üstünde görünür. Bilgi katmanı menüsü ve lejantı `LayerControls.tsx`
@@ -180,7 +215,8 @@ doku güncellenmez.
   su, sakinler, personel ve aylık para (`DetailsPanel.tsx`). Yol ve hat araçlarının seçenekleri
   `ToolOptions.tsx`'te.
 - `StatsDialog.tsx` — şehir istatistikleri (Genel, Ekonomi, Enerji, Su, Hizmetler, Nüfus,
-  Ulaşım).
+  Ulaşım). Ulaşım sekmesinin alt bölümleri (`TransportStats.tsx`, `ModeStats.tsx`): genel bakış,
+  Tramvay, Metro, Banliyö, Hızlı tren, Hava ulaşımı, aktarma merkezleri, toplam yolculuk.
   Grafikler `ui/common/charts.tsx` içinde elle yazılmış SVG'dir (kütüphane yok): tek eksen,
   ince çizgiler, artı imleçli ipucu, her grafiğin tablo görünümü; renkler koyu yüzeyde renk
   körlüğüne karşı denetlenmiş sabit sırayla atanır.
@@ -205,6 +241,11 @@ doku güncellenmez.
   `transport-layers`, `vehicles`, `save-v3` (`tests/helpers.ts` yollu kasaba, otobüs koridoru ve
   iki adalı dünya kurar; `fixtures/` Aşama 1 ve 2 kodunda üretilmiş gerçek kayıtlar).
   Ayrıntı: [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md#testler).
+- Aşama 4 birim testleri: `rail`, `trains`, `line-schedule`, `line-editor`, `multimodal`, `air`, `air-lines`,
+  `air-ui`, `air-fleet`, `transit-stats`, `network-layers`, `transport-economy`, `save-v4`,
+  `save-phase4`, `sort`, `determinism` (`tests/cities.ts` ölçüm ve iz kentlerine raylı ve hava
+  ulaşımı ekler; `fixtures/save-v3.json` Aşama 3 kodunda üretilmiş gerçek kayıt). Ayrıntı:
+  [`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md#testler).
 - `tests/perf.test.ts` — isteğe bağlı ölçüm (`npm run bench`, Vitest `--mode bench`): üç
   boyutta kent kurar, saat başı adımın ortanca ve en kötü süresini ve gün sonu adımını ayrı
   yazar. Normal koşuda atlanır; sonuçlar [`GAME_SYSTEMS.md`](GAME_SYSTEMS.md#performans).
@@ -215,14 +256,26 @@ doku güncellenmez.
   oyunun kendi adımlarını hızlıca çalıştırır. Mahalle önce yolsuzdur: kimse işe gidemez ve şehir
   paneli işe ulaşamayanları sayısıyla gösterir; evle türbin arasına yol çekilince işe girilir.
   Harita sabit tohumla üretilir.
-- `e2e/layout.spec.ts` — masaüstü (1440×900) ve telefon (390×844): üst çubuk, paneller
-  (Ulaşım dahil), 13 katmanın lejantı, 7 istatistik sekmesi ve ayrıntı paneli ekrana sığar,
-  üst üste binmez, yatay taşmaz; her düğme gerçekten dokunulabilir (başka bir parçanın altında
-  değil), araç çubuğu telefonda kaydırmadan sığar; açık bir katmanla ayrıntı paneli birlikteyken
-  (telefonda panel küçültülmüş) lejant panele ve çubuklara binmez. Kutular giriş canlandırması
+- `e2e/layout.spec.ts` — masaüstü (1440×900), telefon (390×844) ve küçük telefon (360×740): üst
+  çubuk, paneller (Ulaşım dahil), 21 katmanın lejantı, 7 istatistik sekmesi ve Ulaşım sekmesinin
+  bütün alt bölümleri, ayrıntı paneli ekrana sığar, üst üste binmez, yatay taşmaz; her düğme
+  gerçekten dokunulabilir (başka bir parçanın altında değil), araç çubuğu telefonda kaydırmadan
+  sığar; açık bir katmanla ayrıntı paneli birlikteyken (telefonda panel küçültülmüş) lejant panele
+  ve çubuklara binmez. Kutular giriş canlandırması
   bitince ölçülür; her durumun ekran görüntüsü test çıktısına yazılır.
 - `e2e/transport.spec.ts` — 19 adımlı ulaşım senaryosu (yeni oyun → konutlar → iş merkezi →
   yol ağı → bağlantılar → işe gidiş → hastane → hizmet erişimi → trafik → duraklar → otobüs
   hattı ve hareketi → feribot hattı ve hareketi → istatistikler → kaydet → yenile → devam →
   korunmuş durum). Masaüstünde fareyle, telefonda (390×844) dokunmayla; yerler test kancasının
   kasaba planından (`townPlan.ts`) gelir.
+- `e2e/rail.spec.ts` — 29 adımlı raylı sistemler ve havacılık senaryosu (yeni oyun → konutlar →
+  iş merkezleri → yol ağı → tramvay rayı, durakları, hattı, araç alımı ve hareketi → metro
+  istasyonları, girişi, tüneli, hattı ve treni → istasyonlar arası yolcu → banliyö → hızlı tren ve
+  yolculukları → havalimanı, pist, taksi yolları, terminal → uçuş hattı → kalkış ve iniş → türlere
+  göre yolculuk → gelir-gider ve ay sonu → gece seferi → kaydet → yenile → devam → korunmuş durum).
+  Masaüstünde fareyle, telefonda (390×844) dokunmayla; yerleşim `railTownPlan.ts`'ten gelir, her
+  adımdan sonra dünya planın o adımdaki sayımlarıyla karşılaştırılır.
+- `e2e/line-editor.spec.ts` — hat düzenleyicisi: düz bir yol ve dört otobüs durağı arayüzden kurulur;
+  hat taslağında renk seçilir, durak tutamaktan sürüklenir (masaüstünde fareyle, telefonda gerçek
+  dokunma olaylarıyla), oklarla taşınır, yön çevrilir, başa durak eklenir; kurulu hat düzenlenir ve
+  kaydet → yenile → devam sonrası sıra ve renk korunur (kancanın `lineDraft()` ve `transport()`'u).

@@ -4,11 +4,16 @@ import { networkTileProblem } from "../game/rules/networks";
 import { roadTileProblem } from "../game/rules/roads";
 import { deserializeGame, serializeGame } from "../game/save/serialize";
 import type { NetworkKind } from "../game/sim/networks";
+import { ACCOUNT_LABELS } from "../game/sim/state";
+import { journeyStats } from "../game/sim/transitStats";
+import { draftColor } from "../game/transport/lines";
 import { useUI } from "../store/ui";
 import type { GameSession } from "./GameSession";
+import { planRailTown, worldCounts, type RailTownPlan } from "./railTownPlan";
 import { planTown, toolPlacement, type Placement, type TownPlan } from "./townPlan";
 
 export type { Placement, TownPlan, TownSegment, TownSpot } from "./townPlan";
+export type { RailTownAction, RailTownPlan, WorldCounts } from "./railTownPlan";
 
 /**
  * Uçtan uca testler için küçük bir kanca. Yalnızca adres `?test` içerdiğinde kurulur;
@@ -54,6 +59,11 @@ export interface AdaTestHook {
    * özeti, hizmet yapılarının yol üzerinden ulaştığı konutlar, trafik geçmişinin uzunluğu.
    */
   transport(): Record<string, unknown> | null;
+  /**
+   * Hat aracındaki taslak: duraklar (yapı kimlikleri, sırayla), gidiş-dönüş ya da halka, rengi (seçilmediyse
+   * yeni hattın alacağı renk), araya ekleme ve düzenlenen hat. Taslak yoksa null. Yalnızca okunur.
+   */
+  lineDraft(): { mode: string; stops: number[]; loop: boolean; color: number; insert: { at: number; added: number } | null; editing: number | null } | null;
   /** Görsel araçlar: türlere göre sayı, otobüs ve feribot konumları (çizim yoksa null). */
   vehicles(): Record<string, unknown> | null;
   /** Trenler: sayılar, biçim başına tren, örnek konumlar, çizilen vagon ve etiket. */
@@ -70,6 +80,23 @@ export interface AdaTestHook {
    * asıl oyuna dokunmaz. Test aynı adımları fare ya da dokunmayla, oyuncunun araçlarıyla yapar.
    */
   planTransportTown(): TownPlan | null;
+  /**
+   * Aşama 4 senaryosu için kameraya en yakın yerleşim (`railTownPlan.ts`): kasaba, tramvay, metro,
+   * banliyö ve hızlı tren koridoru, havalimanı bölgesi ve beş hat. Bütün adımlar ve hatlar oyunun bir
+   * kopyasında testteki sırayla denenir; asıl oyuna dokunmaz.
+   */
+  planRailTown(): RailTownPlan | null;
+  /** Yapının yeri, boyutu, yönü ve çalışıp çalışmadığı (yoksa null). */
+  buildingInfo(id: number): { id: number; defId: string; x: number; z: number; w: number; d: number; rot: number; active: boolean } | null;
+  /** Bugünün uçuş tarifesi (gün başından dakika): kalkış koşusu ve teker koyma anları. */
+  flights(): { no: string; line: number; out: boolean; dep: number; takeoff: number; landing: number; arr: number; virtual: string }[];
+  /**
+   * Uçakların görsel oynatımını bugünkü tarifenin `minute` dakikasına taşır (kalkış ve iniş saatlerce ağır
+   * çekim beklenmeden izlensin diye); oynatım oradan oyun hızıyla sürer. Simülasyona dokunmaz.
+   */
+  seekAircraft(minute: number): boolean;
+  /** Bu ayın hesap birikimi, son kapanan ayın raporu (kalem → ₺) ve kalemlerin arayüzdeki adları. */
+  accounts(): { soFar: Record<string, number>; last: { year: number; month: number; income: number; expense: number; account: Record<string, number> } | null; labels: Record<string, string> } | null;
   /** Kare su mu (feribotun denizde olduğunu denetlemek için). */
   isWater(x: number, z: number): boolean;
 }
@@ -201,12 +228,13 @@ export function installTestHook(session: GameSession): void {
         })(),
         households: t.households,
         jobs: t.jobs,
-        buildings: g.world.buildings.size,
-        powerTiles: g.world.power.reduce((n, v) => n + (v ? 1 : 0), 0),
-        pipeTiles: g.world.pipes.reduce((n, v) => n + (v ? 1 : 0), 0),
-        roadTiles: g.world.road.reduce((n, v) => n + (v ? 1 : 0), 0),
+        // Yapılar, yol, elektrik hattı, su borusu ve ray türüne göre ray kareleri.
+        ...worldCounts(g.world),
         roadTypes: g.world.road.reduce((acc, v) => (v ? { ...acc, [v]: (acc[v] ?? 0) + 1 } : acc), {} as Record<number, number>),
         bridgeTiles: g.world.bridge.reduce((n, v) => n + (v ? 1 : 0), 0),
+        spent: g.economy.spent,
+        buildRot: useUI.getState().buildRot,
+        layer: useUI.getState().layer,
       };
     },
     transport() {
@@ -221,12 +249,22 @@ export function installTestHook(session: GameSession): void {
         return {
           id: l.id,
           mode: l.mode,
+          name: l.name,
           stops: l.stops.length,
+          stopIds: [...l.stops],
+          loop: l.loop,
+          color: l.color,
           ok: !!p?.ok,
           vehicles: p?.vehicles ?? 0,
+          owned: l.vehicles,
+          headway: l.headway,
+          firstHour: l.firstHour,
+          lastHour: l.lastHour,
+          nightHeadway: l.nightHeadway,
           cycle: p?.cycle ?? 0,
           problems: p?.problems ?? [],
-          lastDay: d ? { riders: d.riders, carried: d.carried, revenue: d.revenue, cost: d.cost } : null,
+          warnings: p?.warnings ?? [],
+          lastDay: d ? { riders: d.riders, carried: d.carried, unserved: d.unserved, revenue: d.revenue, cost: d.cost } : null,
         };
       });
       const services: { id: number; defId: string; homes: number }[] = [];
@@ -235,8 +273,10 @@ export function installTestHook(session: GameSession): void {
         services.push({ id: b.id, defId: b.defId, homes: sim.services.reachOf(b.id)?.homes.length ?? 0 });
       }
       const last = sim.traffic.history[sim.traffic.history.length - 1] ?? null;
+      const js = journeyStats(sim.traffic.assignment().summary);
       return {
         hour,
+        journeys: { transit: js.transit, transferShare: js.transferShare, multimodalShare: js.multimodalShare, mainModes: js.mainModes },
         lines,
         trips: o.trips,
         byMode: o.byMode,
@@ -252,12 +292,50 @@ export function installTestHook(session: GameSession): void {
         lastDay: last,
       };
     },
+    lineDraft() {
+      const d = useUI.getState().lineDraft;
+      const g = session.game;
+      if (!d || !g) return null;
+      return { mode: d.mode, stops: [...d.stops], loop: d.loop, color: draftColor(d, g.sim.transit), insert: d.insert ? { ...d.insert } : null, editing: d.editing };
+    },
     planTransportTown() {
       const g = session.game;
       const e = session.engine;
       if (!g || !e) return null;
       const ui = useUI.getState();
       return planTown(g, Math.floor(e.camera.target.x), Math.floor(e.camera.target.z), { autoRotate: ui.settings.autoRotate, buildRot: ui.buildRot });
+    },
+    planRailTown() {
+      const g = session.game;
+      const e = session.engine;
+      if (!g || !e) return null;
+      const ui = useUI.getState();
+      return planRailTown(g, Math.floor(e.camera.target.x), Math.floor(e.camera.target.z), { autoRotate: ui.settings.autoRotate, buildRot: ui.buildRot });
+    },
+    buildingInfo(id) {
+      const g = session.game;
+      const b = g?.world.buildings.get(id);
+      if (!g || !b) return null;
+      return { id: b.id, defId: b.defId, x: b.x, z: b.z, w: b.w, d: b.d, rot: b.rot, active: !!g.sim.city.sims.get(b.id)?.active };
+    },
+    flights() {
+      const g = session.game;
+      if (!g) return [];
+      return g.sim.air.day().flights.map((f) => ({ no: f.no, line: f.line, out: f.out, dep: f.dep, takeoff: f.takeoff, landing: f.landing, arr: f.arr, virtual: f.virtual }));
+    },
+    seekAircraft(minute) {
+      return session.engine?.seekAircraft(minute) ?? false;
+    },
+    accounts() {
+      const g = session.game;
+      if (!g) return null;
+      const reports = g.sim.city.reports;
+      const r = reports[reports.length - 1];
+      return {
+        soFar: { ...g.sim.city.account } as unknown as Record<string, number>,
+        last: r ? { year: r.year, month: r.month, income: r.income, expense: r.expense, account: { ...r.account } as unknown as Record<string, number> } : null,
+        labels: { ...ACCOUNT_LABELS },
+      };
     },
     isWater(x, z) {
       const w = session.game?.world;

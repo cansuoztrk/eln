@@ -29,19 +29,59 @@ export function maxInsertAt(d: Pick<DraftStops, "stops" | "loop">): number {
   return d.stops.length - (d.loop ? 0 : 1);
 }
 
+/**
+ * Araya ekleme yapılabilecek en küçük sıra: gidiş-dönüşte hattın başı (0: seçilen durak yeni ilk durak
+ * olur); halkada başa eklemek son ile ilk durağın arasına eklemekle aynı yerdir, o yüzden 1.
+ */
+export function minInsertAt(d: Pick<DraftStops, "loop">): number {
+  return d.loop ? 1 : 0;
+}
+
+/** Durak sırası geçerli mi: aynı durak art arda gelemez (halkada son durak ilk durağa da komşudur). */
+export function sequenceProblem(stops: readonly number[], loop: boolean): string | null {
+  for (let i = 1; i < stops.length; i++) if (stops[i] === stops[i - 1]) return "Aynı durak art arda gelemez.";
+  if (loop && stops.length > 1 && stops[0] === stops[stops.length - 1]) return "Halkada son durak ilk durakla aynı olamaz.";
+  return null;
+}
+
+/**
+ * Durakların yeni sırası için bacaklar (taşıma ve yön çevirme): iki ucu aynı kalan bacak ara deniz
+ * noktalarını korur, ters yönde geçiliyorsa ara noktalar da ters sırayla gelir; yeni bacak ara
+ * noktasızdır (deniz yolu kendiliğinden bulunur). Gidiş-dönüşte son duraktan sonraki bacak boştur.
+ */
+function relegs(d: DraftStops, stops: readonly number[], loop: boolean): number[][] {
+  const n = d.stops.length;
+  const w = legs(d);
+  const old = new Map<string, number[]>();
+  for (let k = 0; k < n - (d.loop ? 0 : 1); k++) {
+    const key = `${d.stops[k]}>${d.stops[(k + 1) % n]}`;
+    if (!old.has(key)) old.set(key, w[k]);
+  }
+  const m = stops.length;
+  return stops.map((a, j) => {
+    if (j === m - 1 && !loop) return [];
+    const b = stops[(j + 1) % m];
+    const same = old.get(`${a}>${b}`);
+    if (same) return [...same];
+    const back = old.get(`${b}>${a}`);
+    return back ? [...back].reverse() : [];
+  });
+}
+
 /** Taslağa durak ekler: araya ekleme açıksa oraya, değilse sona (ilk durağa dönmek halkayı kapatır). */
 export function addDraftStop(d: DraftStops, id: number): DraftStep {
   const n = d.stops.length;
   const ins = d.insert;
   if (ins) {
     // `at−1` ile `at` arasındaki bacak ikiye bölünür. Eski bacağın ara deniz noktaları eski
-    // sonraki durağa varan bacakta kalır; yeni duraktan önceki bacak ara noktasızdır.
-    if (d.stops[ins.at - 1] === id || d.stops[ins.at % n] === id) return { ok: false, message: "Aynı durak art arda gelemez." };
+    // sonraki durağa varan bacakta kalır; yeni duraktan önceki bacak ara noktasızdır. Başa
+    // eklenen durağın (gidiş-dönüş, `at` 0) önünde bacak yoktur; eski ilk durağa giden bacağı boştur.
+    if ((ins.at > 0 && d.stops[ins.at - 1] === id) || d.stops[ins.at % n] === id) return { ok: false, message: "Aynı durak art arda gelemez." };
     if (n >= TRANSIT.maxStops) return { ok: false, message: `Bir hatta en fazla ${TRANSIT.maxStops} durak olabilir.` };
     const stops = [...d.stops];
     stops.splice(ins.at, 0, id);
     const waypoints = legs(d);
-    waypoints.splice(ins.at - 1, 0, []);
+    waypoints.splice(Math.max(0, ins.at - 1), 0, []);
     return { ok: true, patch: { stops, waypoints, insert: { at: ins.at + 1, added: ins.added + 1 } }, message: "" };
   }
   if (d.stops[n - 1] === id) return { ok: false, message: "Bu durak zaten son durak." };
@@ -73,11 +113,38 @@ export function removeDraftStop(d: DraftStops, k: number): Partial<DraftStops> |
   return { stops: d.stops.filter((_, i) => i !== k), waypoints: w, insert: null };
 }
 
-/** Araya eklemeyi `k`. duraktan (0'dan) sonra başlatır; geçersiz sırada null. */
+/** Araya eklemeyi `k`. duraktan (0'dan) sonra başlatır; −1 hattın başına (gidiş-dönüşte). Geçersiz sırada null. */
 export function beginDraftInsert(d: DraftStops, k: number): Partial<DraftStops> | null {
   const at = k + 1;
-  if (at < 1 || at > maxInsertAt(d)) return null;
+  if (!Number.isInteger(at) || at < minInsertAt(d) || at > maxInsertAt(d)) return null;
   return { insert: { at, added: 0 } };
+}
+
+/**
+ * `from`. durağı `to`. sıraya taşır (ikisi de 0'dan): düğmeyle bir sıra yukarı ya da aşağı, sürükleyerek
+ * herhangi bir sıraya. İlk ya da son sıraya taşımak hattın başlangıcını ya da bitişini değiştirir.
+ * Aynı durak art arda gelecekse taşınmaz. Araya ekleme biter.
+ */
+export function moveDraftStop(d: DraftStops, from: number, to: number): DraftStep {
+  const n = d.stops.length;
+  const valid = (k: number) => Number.isInteger(k) && k >= 0 && k < n;
+  if (!valid(from) || !valid(to)) return { ok: false, message: "Bu sırada durak yok." };
+  if (from === to) return { ok: true, patch: { insert: null }, message: "" };
+  const stops = d.stops.filter((_, i) => i !== from);
+  stops.splice(to, 0, d.stops[from]);
+  const problem = sequenceProblem(stops, d.loop);
+  if (problem) return { ok: false, message: `${problem} Durak bu sıraya taşınamaz.` };
+  return { ok: true, patch: { stops, waypoints: relegs(d, stops, d.loop), insert: null }, message: "" };
+}
+
+/**
+ * Hattın yönünü çevirir: duraklar ters sırayla gelir, ilk durak son, son durak ilk olur (halkada araçlar
+ * öbür yönde döner). Ara deniz noktaları kendi bacaklarında ters sırayla kalır. İki duraktan azsa null.
+ */
+export function reverseDraft(d: DraftStops): Partial<DraftStops> | null {
+  if (d.stops.length < 2) return null;
+  const stops = [...d.stops].reverse();
+  return { stops, waypoints: relegs(d, stops, d.loop), insert: null };
 }
 
 /**
@@ -88,10 +155,11 @@ export function undoDraftStep(d: DraftStops): Partial<DraftStops> | null {
   const ins = d.insert;
   if (ins) {
     if (ins.added <= 0) return { insert: null };
+    // Araya en son eklenen durak çıkar; bölünen bacak yeniden birleşir (başa eklenmişse önündeki boş bacak düşer).
     const k = ins.at - 1;
-    const w = legs(d);
-    w.splice(k - 1, 2, [...w[k - 1], ...w[k]]);
-    return { stops: d.stops.filter((_, i) => i !== k), waypoints: w, insert: { at: k, added: ins.added - 1 } };
+    const cut = removeDraftStop(d, k);
+    if (!cut) return { insert: null };
+    return { ...cut, insert: { at: k, added: ins.added - 1 } };
   }
   const n = d.stops.length;
   const pending = d.waypoints[n - 1];
@@ -108,7 +176,7 @@ export function undoDraftStep(d: DraftStops): Partial<DraftStops> | null {
 export function settleDraft<T extends DraftStops>(next: T): T {
   if (next.stops.length < 3) next.loop = false;
   const ins = next.insert;
-  if (ins && (ins.at < 1 || ins.at > maxInsertAt(next))) next.insert = null;
+  if (ins && (ins.at < minInsertAt(next) || ins.at > maxInsertAt(next))) next.insert = null;
   return next;
 }
 

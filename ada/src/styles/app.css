@@ -968,6 +968,117 @@ button.stat:hover {
   border: 1px dashed rgba(124, 208, 255, 0.55);
 }
 
+.stop-list li[data-stop] {
+  gap: 4px;
+}
+
+.stop-list li[data-stop] .stop-num {
+  margin-right: 2px;
+}
+
+/* Durak adı dar panelde iki satıra kadar kayar (düğmeler adı kesmesin). */
+.stop-list .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.stop-list .icon-btn.small {
+  width: 28px;
+  height: 28px;
+}
+
+/* Fareyle (ince işaretçi) düğmeler küçük olabilir; dokunmada parmak boyunda kalır. */
+@media (pointer: fine) {
+  .stop-list .icon-btn.small {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+  }
+}
+
+.stop-list .icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* Sürükleme tutamağı: dokunurken sayfa kaymaz, işaretçi tutamakta yakalı kalır. */
+.stop-grip {
+  flex: none;
+  width: 18px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.stop-list li.dragging {
+  position: relative;
+  z-index: 1;
+  background: rgba(124, 208, 255, 0.16);
+  box-shadow: 0 6px 16px rgba(3, 12, 24, 0.4);
+}
+
+.stop-list li.dragging .stop-grip {
+  cursor: grabbing;
+}
+
+/* Bırakılacak yer: satırın üstünde ya da altında bir çizgi. */
+.stop-list li.drop-above {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.stop-list li.drop-below {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.stop-actions {
+  gap: 4px;
+}
+
+.stop-actions .btn {
+  gap: 6px;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.swatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3);
+}
+
+.swatch.on {
+  border-color: var(--text);
+  box-shadow:
+    0 0 0 2px rgba(3, 12, 24, 0.55),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.3);
+}
+
+.swatch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .stop-insert .stop-num {
   background: transparent;
   border: 1px dashed rgba(124, 208, 255, 0.8);

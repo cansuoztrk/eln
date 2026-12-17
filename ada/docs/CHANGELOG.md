@@ -1,9 +1,71 @@
 # ADA — Sürüm notları
 
-## 0.4.0 — Aşama 4: Raylı sistemler, metro, tren ve havacılık (geliştiriliyor)
+## 0.4.0 — Aşama 4: Raylı sistemler, metro, tren ve havacılık (2026-12-17)
 
-Bu bölüm aşama bitince tamamlanır. Şimdilik yalnızca simülasyonun sonucunu bilerek değiştiren
-kararlar burada.
+Ayrıntılar: [`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md) · ortak durak ağı ve trafik:
+[`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md) · kayıt biçimi: [`SAVE_FORMAT.md`](SAVE_FORMAT.md)
+
+### Eklenenler
+
+- **Ray ağı:** yedi ray türü (tramvay hattı, tek hatlı tramvay, metro tüneli, banliyö demiryolu,
+  hızlı tren yolu, taksi yolu, pist); sekiz yönlü bağlantı, türe göre viraj ve eğim sınırı, tampon
+  uçlar. Tramvay yolla aynı karede (sokak tramvayı) durur, demiryolu yolun üstünden viyadükle geçer,
+  su yalnızca gerçek bir ray köprüsüyle aşılır, metro tüneli yer altında kendi katmanındadır. Ray
+  aracında "Döşe" / "Kaldır" (kaldırmada bedelin yarısı iade edilir; fareyle Shift geçici kaldırma).
+- **Yönlü rota ve hız profili** (`RailNetwork`): trenler yalnızca ileri gider; süre aracın ivmesi,
+  freni ve her düğümün hız sınırıyla hesaplanır (kuş uçuşu kullanılmaz); peron trenin boyunu ister.
+- **Dört raylı tür:** tramvay, metro, banliyö ve hızlı tren; dört raylı araç (kapasite, hız, ivme,
+  bedel, günlük gider, km başına elektrik, depo yeri katalogda). İstasyonlar ve duraklar saatlik
+  kapasite ve aktarma süresiyle; metro girişi en yakın metro istasyonuna bağlanıp yürüme alanını
+  genişletir; dünkü biniş + iniş kapasiteyi aşarsa istasyonda bekleme cezası artar ve bildirim
+  çıkar. Tramvay, metro ve tren depoları ortak yer havuzudur; depo olmadan hat çalışmaz.
+- **Raylı hat:** gidiş-dönüş ya da halka, 2–24 durak; araçlar hat kurulurken satın alınır (taslak
+  iki araçla açılır, bedel önizlemede), kurulu hatta eklenir ya da yarı fiyatına satılır. Gereken ve
+  çalışan araç, etkin sefer aralığı, tek hatlı kesimde karşılıklı bekleme, durak yakınlığı ve depo
+  uyarıları hat ayrıntısında yazar.
+- **Sefer saatleri ve gece seferi** bütün hatlarda (otobüs, feribot, raylı hatlar, uçuşlar): ilk ve son
+  sefer saati, isteğe bağlı gece aralığı; gece kapasitesi ve gideri ayrı hesaplanır.
+- **Hat düzenleyicisi** (otobüs, feribot ve raylı hatlar): durak sona, iki durağın arasına ya da
+  gidiş-dönüş hattının başına eklenir; satırın tutamağından sürükleyerek (fare ya da parmak) ya da
+  oklarla yeniden sıralanır, çıkarılır; "Yönü çevir" durakları ters sıraya koyar; hattın adı ve sekiz
+  renkten biri seçilir (uçuş hattında da). Değişiklik kurulu hatta yazılmadan önce hat yeniden
+  çözülür; raylı hatta tren ara durakta geri dönemediği için düz bir hatta durakları karıştıran sıra
+  nedeni yazılarak reddedilir. Feribotun ara deniz noktaları, iki ucu aynı kalan bacakta korunur.
+- **Havacılık:** pist, taksi yolları, yolcu terminali, apron park yeri ve kontrol kulesi birlikte bir
+  havalimanı kompleksi olur (Aşama 3'ün havalimanı "Bölgesel havalimanı" adıyla kendi pistli tek
+  başına bir komplekstir). Üç uçak türü, yedi harita dışı varış; uçuş hattı iki havalimanı arasında
+  ya da harita dışına çalışır. Süre taksi, kalkış koşusu, uçuş ve iniş yollarından gelir; günün
+  tarifesi pist kuyruğuyla oynatılır (gecikme sonraki seferlere yayılır). Uçuş talebi konut, otel ve
+  iş yerlerinden; havalimanı ayrıntısında kalkış/varış panosu.
+- **Çok türlü yolculuk:** her yolculuk amacı üç tercih profiline bölünür (zamanı değerli, tutumlu,
+  rahatına düşkün); her profil beklemeyi, yürümeyi, aktarmayı, kalabalığı, konforu, güvenilirliği ve
+  ücreti farklı tartar. Durak ağı bütün hat türlerini birlikte taşır (otobüsten metroya, oradan
+  banliyöye); her binişte bilet ödenir. Aktarma merkezleri, yolculuğun ana türü, aktarmalı ve çok
+  türlü pay.
+- **Ekonomi:** tür başına bilet geliri, işletme gideri, çekiş elektriği ve altyapı bakımı (tramvay,
+  metro, demiryolu, havalimanı); uçuş işletmesi (uçak başına günlük gider ve uçulan km gideri);
+  havalimanı yolcu geliri. Araç ve uçak alımları son işlemlere hattın adıyla yazılır.
+- **Arayüz:** İnşa menüsünde Tramvay, Metro, Demiryolu ve Havalimanı kategorileri (12 yeni yapı ve
+  ray kartları; kısayollar 7, 8, 9, 0); metro seçilince kendiliğinden açılan yer altı görünümü; hat
+  aracında altı hat türü, araç sayısı ve sefer saatleri; istasyon, giriş, depo, havalimanı ve aktarma
+  merkezi ayrıntıları; Ulaşım panelinde "Ulaşım biçimine göre" ve Aktarma bölümleri; istatistiklerin
+  Ulaşım sekmesinde Tramvay, Metro, Banliyö, Hızlı tren, Hava ulaşımı, Aktarma merkezleri ve Toplam
+  yolculuk görünümleri; sekiz yeni bilgi katmanı (Tramvay ağı, Metro ağı, Yer altı görünümü, Banliyö
+  ağı, Hızlı tren ağı, Havalimanı ve uçuş rotaları, Yolcu yoğunluğu, Aktarma merkezleri; toplam 21).
+- **Görünüm:** raylar, traversler, katener, viyadük ve ray köprüleri, pist ve taksi yolu işaretleri ve
+  gece ışıkları; istasyon, depo, giriş, terminal, park yeri ve kule modelleri; tramvay, metro,
+  banliyö ve hızlı tren vagonları ve üç uçak modeli. Görsel trenler hattın hız profilini izler
+  (hızlanır, virajda yavaşlar, istasyonda durur); uçaklar günün tarifesini ağır çekimde oynatır
+  (itme, taksi, sıra, kalkış koşusu, tırmanış, yaklaşma, iniş). Hepsi kodla üretilir; Ayarlar'daki
+  "Araçlar" kapatılınca çizilmez (simülasyon değişmez).
+- **Kayıt sürümü 4:** raylar ve tüneller, hatların araç sayısı, sefer saatleri ve gece aralığı, uçuş
+  hattının uçak türü ve varışı, istasyon kalabalığı ve günleri, son günün uçuşları, yeni hesap kalemleri.
+- **Testler:** `rail`, `trains`, `line-schedule`, `multimodal`, `air`, `air-lines`, `air-ui`,
+  `air-fleet`, `transit-stats`, `network-layers`, `transport-economy`, `save-v4`, `save-phase4`
+  (gerçek Aşama 3 kaydıyla), `release`, `line-editor`; raylı ve hava ulaşımlı ölçüm kentleri (`npm run
+  bench`); 29 adımlı uçtan uca senaryo (`e2e/rail.spec.ts`) ve hat düzenleyicisi senaryosu
+  (`e2e/line-editor.spec.ts`) masaüstünde fareyle ve telefonda dokunmayla; yerleşim testi 360×740'ta
+  ve 21 katmanla.
 
 ### Değişenler
 
@@ -28,6 +90,33 @@ kararlar burada.
   altyapı bakımı ray ailesine göre (tramvay, metro, demiryolu, havalimanı). Toplam değişmedi
   (`tests/transport-economy.test.ts`). Geliştirme sürümündeki ortak ray bakımı ve çekiş elektriği
   kalemleri artık işlenmez; eski ayların raporunda durur.
+- Yardım penceresi Aşama 4'ü anlatır (ray aracı, hat aracında istasyon ve havalimanı; yapılanlar
+  listesindeki ray, uçak, varış ve profil sayıları katalogdan gelir); Ayarlar'daki "Araçlar"
+  açıklaması trenleri ve uçakları da sayar.
+- Ana menünün alt satırı Aşama 3 boyunca "Aşama 2 · sürüm 0.2" yazıyordu; artık sürümü tek yerden
+  okur (`src/ui/menu/release.ts`; `package.json` ile eşliğini `tests/release.test.ts` denetler).
+- Aşama 3'te yalnızca iş yeri olarak çalışan tren istasyonu, metro istasyonu ve havalimanı artık
+  gerçek istasyon ve havalimanıdır (çalışanları ve bakımı sürer).
+
+### Performans ve boyut
+
+- `npm run bench` (Node 22, 2026-12-09), 72.000 kişilik raylı ve hava ulaşımlı kent: olağan saat
+  ortanca 20,1 ms, en kötü 53,7 ms; gün sonu 132,5 / 134,9 ms (aynı nüfuslu yol kenti 69,5 / 57,6 ms).
+  Gün sonunun hızlandırılması (önbelleklerin ayrı ayrı geçersiz kılınması, yürüme önbelleği, sıralama)
+  188,8 / 200,9 ms'yi 132,5 / 134,9 ms'ye indirdi; sonuç bit düzeyinde aynı (`determinism` testi).
+  Simülasyon ana iş parçacığında kaldı (ayrıntı `GAME_SYSTEMS.md` → Performans).
+- Paket parçalara bölündü (oyun, three.js, React, ortak pencere parçası; istatistik, yardım, yeni
+  oyun, ayarlar ve kayıtlar istenince yüklenir): ilk yüklemede indirilen JavaScript 1.580 kB (gzip
+  470 kB; Aşama 3'te tek paket 1.366 kB / gzip 398 kB). En büyük parça oyunun kendi kodu, 566 kB;
+  hiçbir parça Vite'ın 1.200 kB uyarı sınırına yaklaşmıyor. Harita üretimi işçisi 258 kB.
+
+### Uyumluluk
+
+- Sürüm 1, 2 ve 3 kayıtları ve dışa aktarma dosyaları açılır. Sürüm 3 (Aşama 3) kaydı yollarını,
+  otobüs ve feribot hatlarını olduğu gibi açar; sefer saatleri 06.00–23.00 ve gece seferi kapalı
+  varsayılır; tren istasyonu, metro istasyonu ve havalimanı gerçek istasyon ve havalimanı olur. Eski
+  bir kayıt açılınca oyun bunu bir kez söyler; kayıt, kaydedilince sürüm 4 olarak yazılır. Hiçbir
+  kayıt sessizce silinmez.
 
 ## 0.3.0 — Aşama 3: Ulaşım, trafik ve bağlantılı şehirler (2026-12-03)
 

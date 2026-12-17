@@ -1,7 +1,10 @@
-# ADA — Ulaşım sistemi (Aşama 3)
+# ADA — Ulaşım sistemi
 
-Bu belge yol ağının, rotalamanın, trafiğin, otobüs ve feribot hatlarının ve görsel araçların
-**gerçekte nasıl hesaplandığını** ve yeni bir ulaşım türünün nasıl ekleneceğini anlatır. Sayılar
+Bu belge yol ağının, rotalamanın, trafiğin, otobüs ve feribot hatlarının, ortak durak ağının ve
+görsel araçların **gerçekte nasıl hesaplandığını** ve yeni bir ulaşım türünün nasıl ekleneceğini
+anlatır (Aşama 3; Aşama 4'te genişletildi). Tramvay, metro, banliyö treni, hızlı tren ve uçuşlar
+aynı durak ağına ve aynı trafik atamasına katılır; kendi kuralları
+[`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md)'dedir. Sayılar
 `src/game/catalog/transport.ts` (yol, köprü, ulaşım biçimi ve araç türleri) ile
 `src/game/sim/balance.ts` (`TRANSPORT`, `MODE_CHOICE`, `TRIPS`, `TRAFFIC`, `PROFILES`, `TRANSIT`)
 içindedir; buradaki değerler oradan alınmıştır. Bir sayı değişirse bu belge de güncellenir.
@@ -127,14 +130,20 @@ Hizmetler, duraklar ve iş eşleştirmesi "kim kime kaç dakikada ulaşıyor" so
 | Hizmet aracı | polis başına 8, itfaiye başına 3 devriye; ambulans; çöp kamyonu |
 
 **Ulaşım biçimi seçimi:** her kişi yolculuğu yürüme, otomobil (hanenin otomobili varsa), taksi ve
-toplu taşıma arasında genelleştirilmiş maliyetle (logit, θ = 0,08/dk) bölünür:
+toplu taşıma arasında genelleştirilmiş maliyetle (logit, θ = 0,08/dk) bölünür. Aşama 4'ten beri her
+amacın yolcuları üç **tercih profiline** bölünür ("Zamanı değerli", "Tutumlu", "Rahatına düşkün";
+`TRAVELERS`) ve para tutarları profilin zaman değeriyle dakikaya çevrilir (dengeli yolcu 0,15 ₺/dk):
 
 - otomobil sahipliği hane türüne göre: aile 0,85, genç yetişkin 0,6, öğrenci 0,25, emekli 0,55;
-- otomobil: yol süresi + 2 dk park + 0,9 dk/km işletme gideri karşılığı;
-- taksi: 5 dk bekleme + ücret karşılığı (12 dk açılış + 8 dk/km);
+- otomobil: yol süresi + 2 dk park + km başına 0,135 ₺ işletme gideri;
+- taksi: 5 dk bekleme + 1,8 ₺ açılış + km başına 1,2 ₺;
 - toplu taşıma: duraklara yürüme + bekleme (sefer aralığının yarısı) + 2 dk biniş + yolculuk +
-  aktarma başına 5 dk + bilet ücreti ÷ 0,15 ₺/dk + kalabalık cezası; en çok 120 dk;
+  aktarma başına 5 dk + her binişte bilet + kalabalık cezası; bekleme, yürüme, aktarma ve kalabalık
+  profilin ağırlıklarıyla, yolculuk hat türünün konforu ve güvenilirliğiyle algılanır; en çok 120 dk;
 - yürüme en çok 50 dk; araç başına yolcu: işe gidiş 1,15, okul 1,4, diğer 1,5.
+
+Profillerin değerleri ve hat türlerinin konforu:
+[`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md#yolcular--tercih-profilleri-ve-çok-türlü-yolculuk).
 
 **Atama:** araç yolculukları hedefe köklü en kısa yol ağaçları üzerinde **çok yollu (Dial,
 θ = 0,5)** yüklenir: paralel yollar trafiği paylaşır. Günlük hacim saatlik yolculuk profilleriyle
@@ -157,8 +166,11 @@ olmayan evden kimse işe gidemez. Eşleştirme yalnızca bir şey değişince ye
 ## Otobüs — `TransitSystem`, `lines.ts`
 
 - Durak yapısı: otobüs durağı (`bus_stop`). Hat aracında durakları sırayla seç; hat 2–24 duraklı,
-  gidiş-dönüş ya da (en az üç durakla) halka. En çok 40 hat.
-- Sefer aralığı 5, 10, 15, 20, 30, 45, 60 dk (otobüste varsayılan 10). Seferler 06.00–23.00.
+  gidiş-dönüş ya da (en az üç durakla) halka. En çok 40 hat. Taslakta (Aşama 4) durak araya ya da
+  başa eklenir, sürükleyerek ya da oklarla sıralanır, yön çevrilir, hat rengi seçilir (`lineDraft.ts`;
+  ayrıntı `RAIL_AND_AVIATION_SYSTEM.md` → Raylı hat).
+- Sefer aralığı 5, 10, 15, 20, 30, 45, 60 dk (otobüste varsayılan 10). Seferler varsayılan olarak
+  06.00–23.00; Aşama 4'ten beri ilk ve son sefer saati hat başına seçilir, gece seferi isteğe bağlıdır.
 - Araç: 70 yolcu, 45 km/sa, durakta 0,5 dk, günlük 70 ₺ işletme gideri.
 - **Çözüm** (`planLine`): her bacak duraklarının giriş noktaları arasında yol ağındaki en hızlı
   rotadır (otobüs süre modeli, dünkü tıkanıklıkla). Tur süresi = bacaklar + durak bekleme; gereken
@@ -192,10 +204,10 @@ olmayan evden kimse işe gidemez. Eşleştirme yalnızca bir şey değişince ye
 - Aylık bakım: yol ve köprü kare başına türüne göre (tablolar yukarıda).
 - Hatlar: her gün sonunda o günün yolcularından bilet geliri ve araç × günlük gider hesaplanır;
   ay boyunca birikir ve ay sonunda kalem kalem kasaya işlenir: "Otobüs biletleri", "Feribot
-  biletleri", "Otobüs işletmesi", "Feribot işletmesi". Yol bakımı, köprü bakımı, "Durak ve
-  terminal bakımı" (otobüs durağı, feribot terminali) ve "Ulaşım altyapısı" (tren ve metro
-  istasyonu, havalimanı) ayrı kalemlerdir; liman ticari bir iş yeri olarak "Bakım giderleri"ne
-  yazılır. Hat ayrıntısı, Ulaşım paneli ve istatistiklerin Ulaşım sekmesi
+  biletleri", "Otobüs işletmesi", "Feribot işletmesi". Yol bakımı, köprü bakımı ve "Durak ve
+  terminal bakımı" (otobüs durağı, feribot terminali) ayrı kalemlerdir; liman ticari bir iş yeri
+  olarak "Bakım giderleri"ne yazılır. Raylı ve hava yapılarının bakımı Aşama 4'ten beri kendi
+  türünün altyapı kalemine yazılır (Aşama 3'te "Ulaşım altyapısı"ydı; eski aylar raporda durur). Hat ayrıntısı, Ulaşım paneli ve istatistiklerin Ulaşım sekmesi
   dünkü değerleri gösterir; ilk gün sonundan önce "ilk gün bekleniyor" yazar.
 
 ## Bilgi katmanları ve arayüz
@@ -230,7 +242,7 @@ yolculuklar). Yapı ayrıntısında yol bağlantısı ve hizmet yapılarında ul
 - **Gece-gündüz yalnızca görünümdür:** gün doğumu 05–07, gün batımı 18.30–20.30; simülasyon
   ışık eğrisini hiç okumaz.
 
-## Kayıt — sürüm 3
+## Kayıt — sürüm 3 (Aşama 4'te sürüm 4)
 
 Kayda yalnızca **kaynak veri** yazılır: yol türleri (`world.road`, 1–5), köprüler (`world.bridge`),
 hat tanımları (duraklar, ara deniz noktaları, düzen, sefer aralığı, ad, renk), sıradaki hat
@@ -241,14 +253,15 @@ Grafik, kesimler, kavşaklar, giriş noktaları, rota ağaçları, deniz ızgara
 trafik ataması kayda yazılmaz: kayıttaki dünyadan belirlenimci olarak yeniden türetilir (böylece
 kayıt bozulamaz ve dünya ile çelişemez). Yükleme bilinmeyen yol türünü şehir yoluna çevirir, yolsuz
 ya da bilinmeyen türdeki köprüyü siler. Sürüm 1 ve 2 kayıtları açılır: hat yoktur, bütün yollar
-şehir yoludur. Ayrıntı: [`SAVE_FORMAT.md`](SAVE_FORMAT.md).
+şehir yoludur. Sürüm 4 rayları, tünelleri, raylı ve uçuş hatlarını, sefer saatlerini, istasyon
+kayıtlarını ve son günün uçuşlarını ekler. Ayrıntı: [`SAVE_FORMAT.md`](SAVE_FORMAT.md).
 
 ## Ortak ulaşım API'si
 
 - **`MODES`** (`catalog/transport.ts`): her ulaşım biçiminin adı, türü (`foot`, `private`, `line`),
   altyapısı (`road`, `sea`, `rail`, `air`), durak yapıları ve rengi. Bugün yürüme, otomobil, taksi,
-  otobüs ve feribot `available: true`; tramvay, metro, banliyö treni, hızlı tren, hava yolu ve
-  deniz otobüsü tanımlıdır ama `available: false`'tur (arayüzde görünmez, hiçbir hesapta yoktur).
+  otobüs, feribot, tramvay, metro, banliyö treni, hızlı tren ve hava yolu `available: true`; deniz
+  otobüsü tanımlıdır ama `available: false`'tur (arayüzde görünmez, hiçbir hesapta yoktur).
 - **`CostModel`** (`routing.ts`): yol ağı üzerinde yeni bir biçim yeni bir süre modeliyle gelir.
 - **Hat:** `LineModeId`, `LINE_VEHICLES` (kapasite, hız, durakta bekleme, günlük gider, yoldaki
   otomobil eşdeğeri, suyun üstündeki yükseklik), `planLine(line, ctx) → LinePlan` (bacaklar, tur
@@ -259,7 +272,11 @@ ya da bilinmeyen türdeki köprüyü siler. Sürüm 1 ve 2 kayıtları açılır
 
 ## Yeni bir ulaşım türü eklemek
 
-Örnek: tramvay ya da metro hattı.
+Aşama 4'te tramvay, metro, banliyö, hızlı tren ve uçuşlar bu adımlarla geldi: ray ayrı bir dünya
+katmanı (`world.track`, `world.tunnel`) ve ondan türetilen yönlü bir grafiktir (`RailNetwork`); uçuş
+hattı taksi yolu ağını aynı grafikle kullanır. Yeni bir raylı araç ya da ray türü çoğunlukla
+`catalog/rail.ts`'e bir satırdır; ayrıntı [`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md).
+Aşağıdaki adımlar yeni bir biçim (ör. deniz otobüsü ya da teleferik) içindir.
 
 1. **Katalog:** `MODES`'taki satırı `available: true` yap; `LineModeId`'ye ve `LINE_VEHICLES`'a
    aracı ekle; durak yapısını yapı kataloğuna (kategori `transport`) ve kodla modelini
@@ -283,8 +300,9 @@ Gelecek istekler için başlangıç noktaları:
 
 | İstek | Nereden başlanır |
 | --- | --- |
-| Metro, tramvay, banliyö treni, hızlı tren | `MODES` satırları hazır; yukarıdaki adımlar (ray katmanı + grafik) |
-| Havalimanı | `MODES.air` (altyapı `air`); iki havalimanı arası hat, `planLine`'da düz bacak |
+| Yeni bir tren ya da tramvay aracı | `RAIL_VEHICLES` satırı (raylar, vagon, kapasite, hız, ivme, bedel) ve `trainModels.ts`'te görünüşü |
+| Yeni bir uçak ya da harita dışı varış | `AIRCRAFT` ve `VIRTUAL_DESTINATIONS` satırları, `aircraftModels.ts` |
+| Raylı sinyalizasyon (blok kesimler) | `RailNetwork` durumları ve `railFleet.ts`; bugün tek hat kesimi en kısa aralığı uzatır |
 | Taksi sistemini geliştirmek | taksi bugün biçim seçiminde var (`MODE_CHOICE.taxi*`) ve araç olarak çiziliyor; filo/durak yok |
 | Trafik ışıkları | `CostModel.delay` (kavşak gecikmesi) ve `TRANSPORT.junctionDelay*` |
 | Otoyol sistemi | otoyol türü var (giriş ve yaya yok); bağlantı rampası ve katlı kavşak yok |

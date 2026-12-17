@@ -97,7 +97,7 @@ export function SettingsDialog() {
             Gece ve gündüz (ışık oyun saatine göre değişir; gece pencereler ve araç farları yanar)
           </Toggle>
           <Toggle checked={s.vehicles} onChange={(v) => set({ vehicles: v })} testId="setting-vehicles">
-            Araçlar (yollarda trafik, otobüsler ve feribotlar; kapatmak yavaş cihazlarda akıcılığı artırır, simülasyonu değiştirmez)
+            Araçlar (yollarda trafik, otobüsler, feribotlar, trenler ve uçaklar; kapatmak yavaş cihazlarda akıcılığı artırır, simülasyonu değiştirmez)
           </Toggle>
         </section>
 

@@ -348,6 +348,10 @@ const PATHS = {
     </>
   ),
   plane: <path d="M12 3c.9 0 1.5.8 1.5 2v4.5l7 4v2l-7-2V18l2 1.5V21L12 20l-3.5 1v-1.5l2-1.5v-4.5l-7 2v-2l7-4V5c0-1.2.6-2 1.5-2z" />,
+  // Sürükleme tutamağı: iki sütun üç nokta (sıfır uzunluklu yuvarlak uçlu çizgiler).
+  grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" strokeWidth={3.2} />,
+  // Yönü çevir: karşılıklı iki ok.
+  swap: <path d="M5 8h13M15 5l3 3-3 3M19 16H6M9 13l-3 3 3 3" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

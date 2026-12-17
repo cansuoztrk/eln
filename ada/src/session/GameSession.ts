@@ -5,7 +5,7 @@ import { trackTypeDef, type TrackTypeId } from "../game/catalog/rail";
 import type { BridgeTypeId, LineModeId, RoadTypeId } from "../game/catalog/transport";
 import { LINE_COLORS, type LinePlan } from "../game/transport/lines";
 import { stationName } from "../game/transport/stations";
-import { addDraftStop, addDraftWaypoint, airStopProblem, beginDraftInsert, removeDraftStop, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
+import { addDraftStop, addDraftWaypoint, airStopProblem, beginDraftInsert, moveDraftStop, removeDraftStop, reverseDraft, settleDraft, undoDraftStep } from "../game/transport/lineDraft";
 import type { AircraftId } from "../game/catalog/air";
 import type { OverlayTile } from "../engine/overlays/TileOverlay";
 import { DIFFICULTIES, type DifficultyId } from "../game/economy/balance";
@@ -253,13 +253,16 @@ export class GameSession {
       const { game, camera, fromVersion } = await saves.restoreGame(id);
       this.enterGame(game, camera);
       toast(`${game.meta.name} açıldı.`, "ok", 2400);
-      if (fromVersion < SAVE_VERSION) {
+      if (fromVersion < 3) {
         // Sürüm 1–2 kayıtları: yollar şehir yolu olarak açılır; artık işe, okula ve hizmetlere yoldan gidilir.
         toast(
           "Bu kayıt oyunun önceki bir sürümünde yapılmış. Artık işe, okula ve hizmetlere yol üzerinden gidiliyor: yola bağlı olmayan yapıları Yol bağlantıları katmanında görebilirsin. Kaydedince yeni biçimle yazılır.",
           "info",
           9000,
         );
+      } else if (fromVersion < SAVE_VERSION) {
+        // Sürüm 3 (Aşama 3) kaydı: yollar, otobüs ve feribot hatları aynen açılır; raylı ve hava ulaşımı yoktur.
+        toast("Bu kayıt oyunun önceki bir sürümünde yapılmış; yolları ve hatları olduğu gibi açıldı. Kaydedince yeni biçimle yazılır.", "info", 7000);
       }
     } catch (err) {
       toast(`Kayıt açılamadı: ${describeError(err)}`, "error", 6500);
@@ -907,6 +910,7 @@ export class GameSession {
         vehicles: line.vehicles,
         aircraft: line.aircraft ?? null,
         virtual: line.virtual ?? null,
+        color: line.color,
         editing: id,
         insert: null,
       },
@@ -930,6 +934,31 @@ export class GameSession {
   /** Araya eklemeyi bitirir: sonraki duraklar yine sona eklenir. */
   endLineInsert(): void {
     this.updateLineDraft({ insert: null });
+  }
+
+  /**
+   * Taslakta `from`. durağı `to`. sıraya taşır (düğmeler ve sürükleme); ilk ya da son sıraya taşımak
+   * hattın başlangıcını ya da bitişini değiştirir. Aynı durak art arda gelecekse taşımaz ve nedenini yazar.
+   */
+  moveLineStop(from: number, to: number): boolean {
+    const d = useUI.getState().lineDraft;
+    if (!d) return false;
+    const step = moveDraftStop(d, from, to);
+    if (!step.ok) {
+      this.report({ ok: false, message: step.message }, null);
+      return false;
+    }
+    this.updateLineDraft(step.patch);
+    return true;
+  }
+
+  /** Taslağın yönünü çevirir: duraklar ters sırayla gelir (ilk durak son olur). */
+  reverseLine(): boolean {
+    const d = useUI.getState().lineDraft;
+    const patch = d && reverseDraft(d);
+    if (!patch) return false;
+    this.updateLineDraft(patch);
+    return true;
   }
 
   /** Taslağa durak ekler (araç ya da test kancası): araya ekleme açıksa oraya, değilse sona. */
@@ -1546,6 +1575,7 @@ function linePayload(d: LineDraftState) {
     lastHour: d.lastHour,
     nightHeadway: d.nightHeadway,
     vehicles: d.vehicles,
+    ...(d.color !== null ? { color: d.color } : {}),
     ...(d.mode === "air" ? { aircraft: d.aircraft ?? undefined, virtual: d.virtual } : {}),
   };
 }

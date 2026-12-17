@@ -1,21 +1,25 @@
-import { categoryKey, isBuildingAvailable, VISIBLE_CATEGORIES } from "../../game/catalog/availability";
+import { AIRCRAFT, VIRTUAL_DESTINATIONS } from "../../game/catalog/air";
+import { categoryKey, isBuildingAvailable, isTrackAvailable, VISIBLE_CATEGORIES } from "../../game/catalog/availability";
 import { BUILDINGS, maxLevel } from "../../game/catalog/buildings";
+import { TRACK_TYPES } from "../../game/catalog/rail";
 import { BRIDGE_TYPES, ROAD_TYPES } from "../../game/catalog/transport";
+import { TRAVELERS } from "../../game/sim/balance";
 import { FACTORS } from "../../game/sim/HappinessSystem";
 import { INFO_LAYERS } from "../../game/sim/overlays";
 import { MAP_SIZES } from "../../game/world/generator";
 import { BIOME_NAMES } from "../../game/world/terrain";
 import { closeDialog } from "../../store/ui";
 import { Dialog } from "../common/Dialog";
+import { RELEASE } from "./release";
 
 const MOUSE: [string, string][] = [
   ["Sol tık", "Seç · yerleştir · uygula"],
-  ["Sol sürükle", "Kamerayı kaydır (yol, şebeke ve arazi araçlarında çizer)"],
+  ["Sol sürükle", "Kamerayı kaydır (yol, ray, şebeke ve arazi araçlarında çizer)"],
   ["Sağ tık", "Aracı bırak, seçime dön"],
   ["Sağ ya da orta sürükle", "Her araçta kamerayı kaydır"],
   ["Tekerlek", "İmlecin olduğu yere yakınlaş / uzaklaş"],
-  ["Shift + sürükle (yol, şebeke)", "Yolu, hattı ya da boruyu kaldır"],
-  ["Tık (hat aracı)", "Durağı ya da terminali hatta ekle; feribot hattında denize tıklayınca ara nokta"],
+  ["Shift + sürükle (yol, şebeke, ray)", "Yolu, hattı, boruyu ya da rayı kaldır"],
+  ["Tık (hat aracı)", "Durağı, istasyonu ya da havalimanını hatta ekle; feribot hattında denize tıklayınca ara nokta"],
 ];
 
 const KEYS: [string, string][] = [
@@ -36,7 +40,7 @@ const KEYS: [string, string][] = [
 ];
 
 const TOUCH: [string, string][] = [
-  ["Tek parmak sürükle", "Kaydır (yol, şebeke ve arazi araçlarında çizer)"],
+  ["Tek parmak sürükle", "Kaydır (yol, ray, şebeke ve arazi araçlarında çizer)"],
   ["İki parmak", "Kıstırarak yakınlaş, birlikte sürükleyerek kaydır"],
   ["Dokun", "Seç · yapı yerini belirle, sonra \"Kur\" ile onayla · hat aracında durağı hatta ekle"],
   ["Sağ alttaki düğmeler", "Döndür, yakınlaş, başlangıca dön"],
@@ -46,6 +50,7 @@ const TOUCH: [string, string][] = [
 // sürümde kurulabilen yapılar sayılır (ulaşım biçimi kapalı olanlar inşa menüsünde yoktur).
 const AVAILABLE = BUILDINGS.filter(isBuildingAvailable);
 const UPGRADABLE = AVAILABLE.filter((b) => maxLevel(b) > 1).length;
+const TRACKS = Object.values(TRACK_TYPES).filter((t) => isTrackAvailable(t.id)).length;
 
 /** Kategori kısayolları: "1–9" ya da onuncu kategori varsa "1–9, 0". */
 function categoryKeys(): string {
@@ -70,12 +75,15 @@ const DONE = [
   "Rota: yol ağı üzerinden en hızlı güzergâh; hizmet kapsamı ve işe gidiş yol üzerindeki süreyle",
   "Trafik: günün yolculukları saat saat yollara yüklenir; kapasite aşılınca hız düşer, sürücüler tıkanıklığa göre yol seçer",
   "Otobüs ve feribot hatları: durak ve terminaller, sefer aralığı, araç kapasitesi, yolcu, bilet geliri ve işletme gideri",
-  "Yollarda araçlar, otobüsler ve feribotlar (simülasyonun temsili; ayarlardan kapatılabilir), gece ve gündüz (yalnızca görünüm)",
+  "Hat düzenleyicisi: durak sona, araya ya da başa eklenir; sürükleyerek ya da oklarla sıralanır; yön çevrilir; hattın adı ve rengi seçilir",
+  `Raylı sistemler: ${TRACKS} ray ve pist türü; tramvay, metro (yer altı görünümüyle), banliyö ve hızlı tren; satın alınan trenler, depolar, sefer saatleri ve gece seferi`,
+  `Havacılık: pist, taksi yolu, terminal, park yeri ve kule; ${Object.keys(AIRCRAFT).length} uçak türü, ${VIRTUAL_DESTINATIONS.length} harita dışı varış; uçuş tarifesi, pist kuyruğu, kalkış ve varış panosu`,
+  `Çok türlü yolculuk: ${TRAVELERS.profiles.length} tercih profili (${TRAVELERS.profiles.map((p) => p.name.toLocaleLowerCase("tr")).join(", ")}), aktarma, aktarma merkezleri, istasyon kalabalığı`,
+  "Yollarda araçlar, otobüsler ve feribotlar, raylarda trenler, havada uçaklar (simülasyonun temsili; ayarlardan kapatılabilir), gece ve gündüz (yalnızca görünüm)",
 ];
 
 const LATER = [
-  "Metro, tramvay, banliyö ve hızlı tren, havalimanı",
-  "Sinyalizasyon, trafik ışıklarının ayarı, gelişmiş yük taşımacılığı",
+  "Tren sinyalizasyonu, trafik ışıklarının ayarı, gelişmiş yük taşımacılığı",
   "Hava durumu, afetler, olaylar, görevler ve sesler",
   "Çok oyunculu oyun ve çevrimiçi paylaşım",
 ];
@@ -118,7 +126,7 @@ export function HelpDialog() {
           <Table rows={KEYS} />
         </section>
         <section className="help-status">
-          <h3>Bu sürümde (Aşama 3)</h3>
+          <h3>Bu sürümde (Aşama {RELEASE.phase})</h3>
           <ul className="ticks">
             {DONE.map((t) => (
               <li key={t}>{t}</li>
@@ -131,7 +139,7 @@ export function HelpDialog() {
             ))}
           </ul>
           <p className="muted small">
-            Hizmet kapsamı ve işe gidiş yol ağı üzerindeki süreyle ölçülür; yola bağlı olmayan yapıya kimse ulaşamaz. Yollardaki her araç o saatte yolda olan bir aracı gösterir ve izlenebilsin diye ağır çekimde gider. Gece ve gündüz yalnızca görünümdür; simülasyonu değiştirmez.
+            Hizmet kapsamı ve işe gidiş yol ağı üzerindeki süreyle ölçülür; yola bağlı olmayan yapıya kimse ulaşamaz. Yollardaki her araç o saatte yolda olan bir aracı gösterir ve izlenebilsin diye ağır çekimde gider; trenler ve uçaklar da tarifelerini aynı ağır çekimde oynatır. Gece ve gündüz yalnızca görünümdür; simülasyonu değiştirmez.
           </p>
         </section>
       </div>

@@ -17,12 +17,13 @@ import {
   DEFAULT_SCHEDULE,
   fleetChangeCost,
   isStopFor,
-  LINE_COLORS,
+  lineColorIndex,
   lineFleetCost,
   normalizeHeadway,
   lineNightHeadway,
   normalizeServiceHours,
   normalizeVehicles,
+  nextLineColor,
   type LinePlan,
   type TransitLine,
 } from "./transport/lines";
@@ -97,6 +98,8 @@ export interface LineDraft {
   aircraft?: AircraftId;
   /** Uçuş hattı: harita dışındaki varış (null: iki havalimanı arasında). */
   virtual?: string | null;
+  /** Hat rengi (`LINE_COLORS` dizini); verilmezse var olan ya da hat numarasına göre sıradaki renk. */
+  color?: number;
 }
 
 /** Hattın araçlarının okunur adı (iletiler): uçuş hattında uçak türü. */
@@ -496,7 +499,7 @@ export class Game {
       loop: d.loop,
       headway: normalizeHeadway(d.headway ?? base?.headway ?? TRANSIT.defaultHeadway[d.mode], d.mode),
       waypoints: (d.waypoints ?? base?.waypoints ?? []).map((w) => [...w]),
-      color: base?.color ?? (this.sim.transit.nextLineId - 1) % LINE_COLORS.length,
+      color: lineColorIndex(d.color ?? base?.color ?? nextLineColor(this.sim.transit.nextLineId)),
       firstHour: hours.firstHour,
       lastHour: hours.lastHour,
       nightHeadway: lineNightHeadway(d.mode, d.nightHeadway ?? base?.nightHeadway ?? 0),
@@ -602,6 +605,7 @@ export class Game {
       vehicles: d.vehicles ?? cur.vehicles,
       aircraft: d.aircraft ?? cur.aircraft,
       virtual: d.virtual === undefined ? (cur.virtual ?? null) : d.virtual,
+      color: d.color ?? cur.color,
     };
     const owned = hasOwnedFleet(cur.mode);
     const wantVehicles = normalizeVehicles(merged.vehicles, cur.mode);
@@ -633,7 +637,7 @@ export class Game {
       const cost = lineFleetCost("air", cur, draft);
       const label = `${draft.name}: ${cur.vehicles} ${vname} satıldı, ${draft.vehicles} ${newName} alındı`;
       if (cost > 0 && !this.spend(cost, label, "vehicles")) return { ok: false, message: "Bütçe yetersiz." };
-      transit.updateLine(id, { name: draft.name, stops: draft.stops, headway: draft.headway, firstHour: draft.firstHour, lastHour: draft.lastHour, vehicles: draft.vehicles, aircraft: draft.aircraft, virtual: draft.virtual });
+      transit.updateLine(id, { name: draft.name, stops: draft.stops, headway: draft.headway, firstHour: draft.firstHour, lastHour: draft.lastHour, vehicles: draft.vehicles, aircraft: draft.aircraft, virtual: draft.virtual, color: draft.color });
       if (cost < 0) this.refund(-cost, label, "vehicles");
       this.sim.onLinesChanged();
       this.events.emit("lines", transit.version);
@@ -654,6 +658,7 @@ export class Game {
       vehicles: draft.vehicles,
       aircraft: draft.aircraft,
       virtual: draft.virtual,
+      color: draft.color,
     });
     if (delta < 0) this.refund(-cost, `${draft.name}: ${-delta} ${vname} satıldı`, "vehicles");
     else if (delta === 0) cost = 0;

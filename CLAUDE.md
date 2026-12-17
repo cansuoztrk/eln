@@ -103,6 +103,12 @@ Kurallar:
 
 Önemli kararlar buraya tarihle eklenir (en yeni üstte).
 
+- **2026-12-17 — ADA Aşama 4 (raylı sistemler, metro, tren ve havacılık).** Oyuna yedi ray türü, tramvay,
+  metro (yer altı görünümüyle), banliyö ve hızlı tren hatları, havalimanı kompleksleri ve uçuş hatları, üç tercih
+  profiliyle çok türlü yolculuk eklendi (`ada/src/game/catalog/rail.ts`, `catalog/air.ts`, `ada/src/game/transport`;
+  kayıt biçimi sürüm 4, sürüm 1–3 kayıtları açılır). Ayrıntılar `ada/docs/RAIL_AND_AVIATION_SYSTEM.md` ve
+  `ada/docs/SAVE_FORMAT.md`'de. Site ile oyun arasındaki ayrım değişmedi: kök `npm run check` ADA'yı denetlemez,
+  oyunun denetimi `cd ada && npm run check`.
 - **2026-12-03 — ADA Aşama 3 (ulaşım, trafik, bağlantılı şehirler).** Oyuna yol türleri ve köprüler, yol grafiği
   ve rota motoru, yol üzerinden hizmet ve iş erişimi, saatlik trafik, otobüs ve feribot hatları eklendi
   (`ada/src/game/transport`, kayıt biçimi sürüm 3; sürüm 1 ve 2 kayıtları açılır). Ayrıntılar

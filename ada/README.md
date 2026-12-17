@@ -7,10 +7,14 @@ elektriği ve suyu olan konutlara haneler taşınır, sakinler işe girer, vergi
 ister; mutluluk, gelir ve giderler gerçek durumdan hesaplanır. **Aşama 3'ten beri şehir
 bağlıdır:** işe, okula ve hizmetlere yol üzerinden gidilir; beş yol türü, üç köprü türü,
 trafik, otobüs ve feribot hatları vardır; yollarda simülasyonun saydığı araçlar dolaşır.
+**Aşama 4'ten beri raylar ve gökyüzü de kullanılır:** tramvay, metro, banliyö treni, hızlı tren
+ve havalimanları kurulur; trenler ve uçaklar satın alınır, gerçek hız profilleriyle gider;
+yolcular kendi tercihlerine göre türler arasında aktarma yapar.
 
 **Bütün görseller kodla üretilir.** Hazır görsel, doku, model, sprite, font ya da ses dosyası
 yoktur: adalar gürültü fonksiyonlarıyla, yapılar kod içindeki küçük bir model kitiyle, deniz
-ve gökyüzü gölgelendiricilerle, elektrik direkleri, köprüler ve taşıtlar geometriyle, logo
+ve gökyüzü gölgelendiricilerle, elektrik direkleri, köprüler, raylar, trenler, uçaklar ve
+taşıtlar geometriyle, logo
 ve simgeler SVG yollarıyla çizilir. Oyun çalışırken hiçbir dış adrese istek yapmaz; analitik ya da
 izleme yoktur.
 
@@ -33,9 +37,9 @@ npm run dev          # http://localhost:5173
 | `npm run build` | Tip denetimi + üretim derlemesi (`dist/`) |
 | `npm run preview` | Derlenmiş sürümü yerelde sunar |
 | `npm run check` | Tip denetimi + lint + birim testleri (commit öncesi) |
-| `npm run test` | Birim testleri (Vitest; dünya, kurallar, kayıt, zaman, nüfus, ekonomi, şebekeler, hizmetler, katmanlar, yol ağı, trafik, otobüs, feribot, araçlar) |
-| `npm run test:e2e` | Uçtan uca testler (Playwright: duman, yaşayan şehir, ulaşım senaryosu ve yerleşim; masaüstü ve telefon); önce `npm run build` |
-| `npm run bench` | İsteğe bağlı ölçüm: üç boyutta kentte saat başı simülasyon adımının ve gün sonunun süresi |
+| `npm run test` | Birim testleri (Vitest; dünya, kurallar, kayıt, zaman, nüfus, ekonomi, şebekeler, hizmetler, katmanlar, yol ağı, trafik, otobüs, feribot, araçlar, raylı sistemler, havacılık, çok türlü yolculuk, belirlenimcilik) |
+| `npm run test:e2e` | Uçtan uca testler (Playwright: duman, yaşayan şehir, ulaşım senaryosu, raylı sistemler ve havacılık senaryosu, yerleşim; masaüstü ve telefon); önce `npm run build` |
+| `npm run bench` | İsteğe bağlı ölçüm: üç boyutta yol kentinde ve raylı ve hava ulaşımlı kentte saat başı simülasyon adımının ve gün sonunun süresi |
 
 `dist/` klasörü statik dosyalardan oluşur (`base: "./"`), herhangi bir statik sunucuya
 ya da bir alt klasöre konabilir. Tarayıcının **WebGL 2** desteklemesi gerekir.
@@ -62,9 +66,19 @@ birlikte güncellenir. Aynı tohum ve boyut her zaman aynı takımadayı üretir
    hizmet verir. Sabah ve akşam yollarda trafik oluşur.
 6. **Toplu taşıma:** otobüs durakları kur ve **Hat (O)** aracıyla durakları sırayla seçerek
    otobüs hattı aç; kıyıya feribot terminalleri kurup adalar arasında feribot hattı aç.
-7. **Ay sonu:** biriken vergi geliri ve giderler (bakım, üretim, işletme, yol ve köprü bakımı,
-   hat/boru, otobüs ve feribot işletmesi; bilet gelirleri) kasaya işlenir; Bütçe panelinde
-   rapor ve bir sonraki ayın tahmini görünür.
+7. **Raylı sistemler:** İnşa menüsünün Tramvay, Metro ve Demiryolu kategorilerinde durak,
+   istasyon, depo ve ray kartları vardır. Ray kartıyla rayı (metroda tüneli) döşe, istasyonları
+   ve depoyu raya bağlı kur, sonra Hat aracında türü seçip istasyonları sırayla işaretle; taslakta
+   araç sayısını seç, "Hattı kur" araçları satın alır. Metro istasyonuna sokaktan giriş eklenebilir.
+   Hat düzenlerken durak sona, araya ya da başa eklenir; satırın tutamağından sürükleyerek ya da
+   oklarla sıralanır, "Yönü çevir" ilk ve son durağı yer değiştirir; hattın adı ve rengi seçilir.
+8. **Havalimanı:** Havalimanı kategorisinde pist, taksi yolu, terminal, uçak park yeri ve kule
+   (ya da hazır bölgesel havalimanı) vardır. Uçuş hattında uçak türü ve varış (haritadaki başka
+   bir havalimanı ya da harita dışındaki bir şehir) seçilir.
+9. **Ay sonu:** biriken vergi geliri ve giderler (bakım, üretim, işletme, yol ve köprü bakımı,
+   hat/boru, otobüs, feribot, raylı ve hava işletmesi, çekiş elektriği, ray ve havalimanı
+   altyapısı; bilet ve havalimanı yolcu gelirleri) kasaya işlenir; Bütçe panelinde rapor ve bir
+   sonraki ayın tahmini görünür.
 
 ### Araçlar
 
@@ -78,9 +92,17 @@ birlikte güncellenir. Aynı tohum ve boyut her zaman aynı takımadayı üretir
   türünü (kiriş, kemer, asma) seç ve kıyıdan karşı kıyıya düz sürükle; üstündeki yol seçili
   yol türündedir. Shift ya da "Yol kaldır" seçeneğiyle siler; ağ bölünecekse önizleme kopacak
   yapıları söyler.
-- **Hat (O):** otobüs ya da feribot hattı. Durakları (otobüs durağı, feribot terminali) sırayla
-  seç; feribotta denize tıklayarak ara nokta ekle. Önizleme tur süresini, araç sayısını ve
-  sorunları söyler; hat ad, sefer aralığı ve düzenle (gidiş-dönüş ya da halka) kurulur.
+- **Ray:** İnşa menüsündeki ray kartlarıyla açılır (tramvay çift ya da tek hat, metro tüneli,
+  banliyö ya da hızlı tren rayı, taksi yolu, pist). Basılı tutup sürükle; önizleme bedeli,
+  bakımı, uzunluğu, köprüleri ve yol geçişlerini, kurulamıyorsa nedenini söyler. "Kaldır" kipi
+  ya da Shift ile kaldırır (bedelin yarısı iade edilir). Metro araçlarında yer altı görünümü
+  kendiliğinden açılır.
+- **Hat (O):** otobüs, feribot, tramvay, metro, banliyö, hızlı tren ya da uçuş hattı. Durakları
+  sırayla seç (iki durağın arasına da eklenebilir); feribotta denize tıklayarak ara nokta ekle.
+  Raylı hatta araç sayısı, uçuş hattında uçak türü ve varış seçilir. Önizleme tur süresini,
+  gereken ve çalışan araç sayısını, etkin sefer aralığını, araçların bedelini ve sorunları
+  söyler; hat ad, sefer aralığı, sefer saatleri (gece seferi dahil) ve düzenle (gidiş-dönüş ya
+  da halka) kurulur.
 - **Şebeke (N):** elektrik hattı ya da su borusu; basılı tutup sürükle. Shift ile kaldırır.
   Borular yer altındadır, su katmanında ve su aracında görünür.
 - **Yık (X):** yapıya tıkla (harcananın yarısı iade edilir) ya da yolda sürükle.
@@ -90,8 +112,9 @@ birlikte güncellenir. Aynı tohum ve boyut her zaman aynı takımadayı üretir
   yapı kurulabilir.
 - Bir yapıya tıklayınca sağ panelde ayrıntılar çıkar: çalışma durumu, yol bağlantısı, elektrik
   ve su, sakinler ya da personel, hizmet kapasitesi, yükü ve ulaştığı konutlar, aylık para,
-  yükseltme ve yıkım. Bir yola tıklayınca o saatin trafiği, bir hatta tıklayınca hattın
-  ayrıntısı çıkar.
+  yükseltme ve yıkım. İstasyonda dünkü biniş ve iniş ile aktarma merkezi, depoda dolu yer,
+  havalimanında kalkış/varış panosu görünür. Bir yola tıklayınca o saatin trafiği, bir hatta
+  tıklayınca hattın ayrıntısı (araç alıp satma dahil) çıkar.
 
 ### Zaman, paneller ve görünümler
 
@@ -102,20 +125,23 @@ birlikte güncellenir. Aynı tohum ve boyut her zaman aynı takımadayı üretir
 - Paraya tıklayınca **Bütçe** (vergiler, ay sonu tahmini, geçen ayın raporu, işlemler),
   nüfusa ya da mutluluğa tıklayınca **Şehir** (nüfus, istihdam, mutluluk etkenleri ve ne
   yapılabileceği), altyapıya tıklayınca **Altyapı** (elektrik, su, hizmet kapsamı), ulaşıma
-  tıklayınca **Ulaşım** (bugünkü yolculuklar, biçimlere göre dağılım, yoldaki araçlar, hatlar,
-  bilet ücretleri, yeni hat) açılır.
+  tıklayınca **Ulaşım** (bugünkü yolculuklar, biçimlere göre dağılım, yoldaki araçlar, aktarma,
+  hatlar, bilet ücretleri, yeni hat) açılır.
 - **Bilgi katmanları (L):** şehir (elektrik, su, hizmet kapsamı, nüfus yoğunluğu, konut
-  doluluğu, mutluluk) ve ulaşım (yol ağı, yol bağlantıları, trafik yoğunluğu, yol
-  erişilebilirliği, otobüs hatları, feribot hatları, hizmet erişim süreleri). Her katmanın
-  simgeli ve sayılı bir lejantı vardır.
-- **Şehir istatistikleri (C):** Genel, Ekonomi, Enerji, Su, Hizmetler, Nüfus, Ulaşım. Grafikler
-  oyunun kaydettiği günlük değerlerden ve ay raporlarından çizilir; her grafiğin tablo
-  görünümü vardır.
+  doluluğu, mutluluk), yol ulaşımı (yol ağı, yol bağlantıları, trafik yoğunluğu, yol
+  erişilebilirliği, hizmet erişim süreleri) ve toplu taşıma (otobüs ve feribot hatları;
+  tramvay, metro, banliyö ve hızlı tren ağları, yer altı görünümü, havalimanı ve uçuş rotaları,
+  yolcu yoğunluğu, aktarma merkezleri). Her katmanın simgeli ve sayılı bir lejantı vardır.
+- **Şehir istatistikleri (C):** Genel, Ekonomi, Enerji, Su, Hizmetler, Nüfus, Ulaşım; Ulaşım'ın
+  alt bölümleri genel bakış, beş tür (tramvay, metro, banliyö, hızlı tren, hava ulaşımı),
+  aktarma merkezleri ve toplam yolculuk. Grafikler oyunun kaydettiği günlük değerlerden ve ay
+  raporlarından çizilir; her grafiğin tablo görünümü vardır.
 - Gece ve gündüz yalnızca görünümdür (gece pencereler ve farlar yanar); Ayarlar'dan gece-gündüz
   ve araçlar kapatılabilir, simülasyon değişmez.
 
 Sistemlerin nasıl hesaplandığı: [`docs/GAME_SYSTEMS.md`](docs/GAME_SYSTEMS.md) ·
-ulaşım: [`docs/TRANSPORT_SYSTEM.md`](docs/TRANSPORT_SYSTEM.md).
+ulaşım: [`docs/TRANSPORT_SYSTEM.md`](docs/TRANSPORT_SYSTEM.md) · raylı sistemler ve havacılık:
+[`docs/RAIL_AND_AVIATION_SYSTEM.md`](docs/RAIL_AND_AVIATION_SYSTEM.md).
 
 ### Kontroller
 
@@ -126,7 +152,7 @@ ulaşım: [`docs/TRANSPORT_SYSTEM.md`](docs/TRANSPORT_SYSTEM.md).
 | Sağ tık | Aracı bırak, seçime dön |
 | Sağ / orta sürükle | Her araçta kamerayı kaydır |
 | Tekerlek | İmlecin olduğu yere yakınlaş / uzaklaş |
-| Shift + sürükle (yol, şebeke) | Yolu, hattı ya da boruyu kaldır |
+| Shift + sürükle (yol, şebeke, ray) | Yolu, hattı, boruyu ya da rayı kaldır |
 | Sağ tık (hat aracı) | Son durağı ya da ara noktayı geri al |
 
 | Klavye | |
@@ -137,7 +163,7 @@ ulaşım: [`docs/TRANSPORT_SYSTEM.md`](docs/TRANSPORT_SYSTEM.md).
 | R | Yerleştirilen yapıyı döndür |
 | Boşluk | Zamanı duraklat / sürdür |
 | Shift + 1 · 2 · 3 | Oyun hızı 1× · 2× · 3× (Shift + 0 duraklatır) |
-| B · 1–6 | İnşa menüsü · kategoriler |
+| B · 1–9, 0 | İnşa menüsü · kategoriler (0 onuncu kategori) |
 | V · Y · O · N · X · T · I | Seç · Yol · Hat · Şebeke · Yık · Arazi · Adalar |
 | L · C | Bilgi katmanları arasında geç · şehir istatistikleri |
 | Esc | İptal · pencereyi kapat · oyun menüsü |
@@ -156,15 +182,19 @@ düğmeleri (hizmet erişimi, trafik katmanı) paneli kendiliğinden küçültü
 
 - Oyunlar tarayıcının **IndexedDB** deposunda tutulur (oyun verisi ve liste özeti tek
   işlemde yazılır; yarım kayıt oluşmaz). Ayarlar `localStorage`'dadır.
-- Kayıt biçimi **sürüm 3**: dünya (yapılar, yol türleri, köprüler, elektrik hatları, borular),
-  bütçe ve işlem defteri, kamera ile birlikte oyun zamanı ve hızı, haneler, vergiler, ayın
-  birikimi, ay raporları, günlük istatistikler, depolardaki su, otobüs ve feribot hatları,
-  bilet ücretleri, tıkanıklık çarpanları ve 30 günlük trafik geçmişi saklanır. Kayıt
-  listesinde oyunun tarihi ve nüfusu görünür. Alan alan: [`docs/SAVE_FORMAT.md`](docs/SAVE_FORMAT.md).
-- **Aşama 1 ve 2 (sürüm 1–2) kayıtları açılır:** bütün yollar şehir yolu olur, köprü ve hat
-  yoktur; sürüm 1'de şehir 01.01.2026'da boş nüfusla başlar. Eski kayıt açılınca oyun yeni
-  kuralı (işe ve hizmete yoldan gidilir) bir kez söyler. Daha yeni bir sürümün ya da bozuk bir
-  dosyanın kaydı anlaşılır bir iletiyle reddedilir; hiçbir kayıt sessizce silinmez.
+- Kayıt biçimi **sürüm 4**: dünya (yapılar, yol türleri, köprüler, elektrik hatları, borular,
+  raylar, metro tünelleri, ray köprüleri), bütçe ve işlem defteri, kamera ile birlikte oyun
+  zamanı ve hızı, haneler, vergiler, ayın birikimi, ay raporları, günlük istatistikler,
+  depolardaki su, bütün türlerin hatları (araç sayısı, sefer saatleri, gece seferi, uçak türü
+  ve varış), bilet ücretleri, istasyon kayıtları, bugünkü uçuşlar, tıkanıklık çarpanları ve 30
+  günlük trafik geçmişi saklanır. Trenlerin ve uçakların konumu kaydedilmez, oyun saatinden
+  yeniden kurulur. Kayıt listesinde oyunun tarihi ve nüfusu görünür. Alan alan:
+  [`docs/SAVE_FORMAT.md`](docs/SAVE_FORMAT.md).
+- **Aşama 1, 2 ve 3 (sürüm 1–3) kayıtları açılır:** sürüm 1–2'de bütün yollar şehir yolu olur,
+  köprü ve hat yoktur; sürüm 1'de şehir 01.01.2026'da boş nüfusla başlar; sürüm 3 kayıtlarının
+  yolları ve hatları olduğu gibi açılır. Eski kayıt açılınca oyun bunu bir kez söyler. Daha yeni
+  bir sürümün ya da bozuk bir dosyanın kaydı anlaşılır bir iletiyle reddedilir; hiçbir kayıt
+  sessizce silinmez.
 - Otomatik kayıt varsayılan olarak 2 dakikada bir (Ayarlar'dan 1/2/5/10 dk ya da kapalı).
   Sekme gizlenince ya da kapanırken de kaydedilir. Ctrl+S elle kaydeder.
 - Kayıtlı oyunlar penceresinden kayıt **JSON dosyası olarak dışa aktarılır** ve geri
@@ -173,9 +203,36 @@ düğmeleri (hizmet erişimi, trafik katmanı) paneli kendiliğinden küçültü
 - Gizli pencere gibi IndexedDB'nin kullanılamadığı durumlarda kayıtlar yalnızca bellekte
   tutulur ve arayüz bunu açıkça yazar.
 
-## Sürüm durumu: Aşama 3 (0.3.0)
+## Sürüm durumu: Aşama 4 (0.4.0)
 
-### Aşama 3 — Ulaşım, trafik ve bağlantılı şehirler
+### Aşama 4 — Raylı sistemler, metro, tren ve havacılık
+
+- **Ray ağı:** yedi ray türü (çift ve tek hatlı tramvay, metro tüneli, banliyö, hızlı tren, taksi
+  yolu, pist); yüzey ve tünel katmanları, viraj sınırı, makaslar, yol geçitleri, viyadükler ve su
+  üstünde ray köprüleri; yönlü ray rotası ve aracın ivme, fren ve hız sınırlarından gelen süre.
+- **Tramvay, metro, banliyö, hızlı tren:** 12 yeni yapı (tramvay durağı, istasyonu ve deposu;
+  metro aktarma istasyonu, girişi ve deposu; şehirlerarası istasyon, hızlı tren garı, tren deposu;
+  yolcu terminali, apron park yeri, kontrol kulesi); satın alınan araçlarla hat, gereken ve çalışan
+  araç, etkin sefer aralığı, tek hatlı kesim, depo yeri, durak aralığı uyarısı, sefer saatleri ve
+  gece seferi; yer altı görünümü.
+- **Havacılık:** pist, taksi yolları, terminal, park yeri ve kuleden çözülen havalimanı kompleksi
+  ya da hazır bölgesel havalimanı; üç uçak türü, yedi harita dışı varış; uçuş hattı, günlük tarife,
+  pist kuyruğu ve gecikme, talep, kalkış/varış panosu.
+- **Çok türlü yolculuk:** üç tercih profili (zamanı değerli, tutumlu, rahatına düşkün), aktarma
+  süresi ve her binişte bilet, aktarma merkezleri, istasyon kalabalığı ve bildirimi.
+- **Ekonomi:** türe göre bilet, işletme, çekiş elektriği ve altyapı kalemleri; havalimanı yolcu
+  geliri; araç alımı ve satışı (yarısı iade).
+- **Görünüm:** kodla üretilen tramvay, metro, banliyö ve hızlı tren dizileri; itilen, taksi yapan,
+  kalkan ve inen uçaklar; raylar, katener, viyadükler, pist ve taksi yolu işaretleri, gece ışıkları.
+- **Arayüz:** ray aracı, bütün türler için hat aracı ve düzenleyicisi (sürükleyerek ya da oklarla
+  sıralama, başa ve araya ekleme, yön, ad, renk), araç ve uçak seçimi; istasyon, depo,
+  havalimanı ve aktarma merkezi ayrıntıları; istatistiklerde beş tür bölümü; sekiz yeni bilgi
+  katmanı.
+- **Kayıt sürümü 4**, sürüm 1–3 uyumluluğu; raylı sistem ve havacılık birim testleri, 29 adımlı
+  uçtan uca senaryo (masaüstünde fareyle, telefonda dokunmayla), 360×740 yerleşim testi, raylı
+  ve hava ulaşımlı ölçüm kentleri.
+
+### Aşama 3 — Ulaşım, trafik ve bağlantılı şehirler (korunanlar)
 
 - **Yol ağı:** beş yol türü (hız, şerit, kapasite, bedel ve bakımı farklı), tür değiştirme,
   kiriş/kemer/asma köprüler; yol karelerinden türetilen kavşak ve kesim grafiği, yapıların yol
@@ -238,11 +295,9 @@ düğmeleri (hizmet erişimi, trafik katmanı) paneli kendiliğinden küçültü
 
 Bunlar oyunda **yoktur**; arayüz de varmış gibi göstermez:
 
-- **Tramvay, metro, banliyö treni, hızlı tren, hava yolu** (Aşama 4). Liman, tren istasyonu,
-  metro istasyonu ve havalimanı iş yeri olarak çalışır, bakım öder, elektrik ve su tüketir;
-  yolcu ya da yük taşımaz.
-- **Trafik ışıkları**, kavşak optimizasyonu, otoyol rampaları, taksi filosu (Aşama 5); yük ve
-  lojistik ekonomisi (Aşama 6).
+- **Tren sinyalizasyonu**, **trafik ışıkları**, kavşak optimizasyonu, otoyol rampaları, taksi
+  filosu (Aşama 5); yük ve lojistik ekonomisi (Aşama 6). Liman iş yeri olarak çalışır, yük
+  taşımaz; deniz otobüsü kapalıdır.
 - **Hava durumu**, afetler, olaylar, görevler, başarımlar, **ses ve müzik** (Aşama 7). Denizdeki
   bulut gölgeleri yalnızca görsel bir ayrıntıdır, hava sistemi değildir; gece-gündüz yalnızca
   ışıktır.
@@ -258,9 +313,11 @@ src/
   game/         saf oyun mantığı (DOM yok): dünya üretimi, katalog, kurallar, ekonomi, kayıt biçimi
     sim/        şehir simülasyonu: zaman, nüfus, istihdam, mutluluk, ekonomi, elektrik, su,
                 hizmetler, trafik, toplu taşıma, bilgi katmanları (her biri ayrı bir sistem)
-    transport/  yol grafiği, giriş noktaları, rota bulma, erişilebilirlik, hatlar, deniz yolu
+    transport/  yol grafiği, giriş noktaları, rota bulma, erişilebilirlik, hatlar, deniz yolu,
+                ray ağı ve raylı hatlar, havalimanları ve uçuş hatları
   engine/       three.js çizim motoru: arazi, deniz, ağaç, yol ve köprü, yapı, hat/boru, taşıtlar,
-                gece-gündüz, bilgi katmanı, kamera
+                raylar ve trenler, pistler ve uçaklar, yer altı görünümü, gece-gündüz, bilgi
+                katmanı, kamera
   session/      oyun ile motoru bağlayan oturum, araçlar, Web Worker'da harita üretimi
   input/        fare, dokunmatik ve tekerlek girdisi
   persistence/  IndexedDB kayıtları, ayarlar
@@ -269,10 +326,11 @@ src/
   styles/       tek CSS dosyası (sistem yazı tipleri)
 tests/          birim testleri ve isteğe bağlı ölçüm
 e2e/            uçtan uca testler
-docs/           mimari, oyun sistemleri, ulaşım sistemi, kayıt biçimi, yol haritası, sürüm notları, açık işler
+docs/           mimari, oyun sistemleri, ulaşım sistemi, raylı sistemler ve havacılık, kayıt biçimi,
+                yol haritası, sürüm notları, açık işler
 ```
 
 Ayrıntılar: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ·
 [`docs/GAME_SYSTEMS.md`](docs/GAME_SYSTEMS.md) · [`docs/TRANSPORT_SYSTEM.md`](docs/TRANSPORT_SYSTEM.md) ·
-[`docs/SAVE_FORMAT.md`](docs/SAVE_FORMAT.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) ·
+[`docs/RAIL_AND_AVIATION_SYSTEM.md`](docs/RAIL_AND_AVIATION_SYSTEM.md) · [`docs/SAVE_FORMAT.md`](docs/SAVE_FORMAT.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) ·
 [`docs/CHANGELOG.md`](docs/CHANGELOG.md) · [`docs/TODO.md`](docs/TODO.md)

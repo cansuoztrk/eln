@@ -199,6 +199,11 @@ export class AircraftLayer {
     this.drawn = 0;
   }
 
+  /** Test kancası: oynatımı tarifenin `m` dakikasına taşır (`AirFleet.seek`). */
+  seek(game: Game, m: number): boolean {
+    return this.fleet.seek(game, m);
+  }
+
   /** Test kancası ve ölçüm: uçak sayıları, oynatılan tarife dakikası ve örnek konumlar. */
   stats(): { planes: number; drawn: number; ground: number; air: number; minute: number; window: [number, number]; updateMs: number; sample: { line: number; aircraft: AircraftId; x: number; y: number; z: number; ground: boolean; flight: string }[] } {
     const planes = this.fleet.planes;

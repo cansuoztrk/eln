@@ -569,6 +569,11 @@ export class Engine {
     return this.layers?.aircraft.stats() ?? null;
   }
 
+  /** Test kancası: uçakların görsel oynatımını tarifenin `m` dakikasına taşır (simülasyona dokunmaz). */
+  seekAircraft(m: number): boolean {
+    return !!this.game && !!this.layers?.aircraft.seek(this.game, m);
+  }
+
   /** Gölge kamerasını görünen alana oturtur; titremeyi önlemek için doku hücresine hizalar. */
   private fitShadow(): void {
     const cam = this.sun.shadow.camera;

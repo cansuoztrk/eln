@@ -215,6 +215,30 @@ export function normalizeNightHeadway(v: unknown): number {
 /** Hat renkleri (harita ve paneller). */
 export const LINE_COLORS: readonly string[] = ["#4fb3e8", "#e8834f", "#7fd16a", "#c87ae0", "#f2c94c", "#e85a7a", "#5ad1c4", "#9aa6f0"];
 
+/** Hat renklerinin adları (renk seçicinin erişilebilir etiketleri), `LINE_COLORS` ile aynı sırada. */
+export const LINE_COLOR_NAMES: readonly string[] = ["Mavi", "Turuncu", "Yeşil", "Mor", "Sarı", "Pembe", "Turkuaz", "Lavanta"];
+
+/** Renk dizinini `LINE_COLORS` aralığına getirir (geçersizse ilk renk). */
+export function lineColorIndex(c: unknown): number {
+  const n = LINE_COLORS.length;
+  return typeof c === "number" && Number.isInteger(c) ? ((c % n) + n) % n : 0;
+}
+
+/** Oyuncu renk seçmezse yeni hattın rengi: hat numarasına göre sırayla. */
+export function nextLineColor(nextLineId: number): number {
+  return lineColorIndex(nextLineId - 1);
+}
+
+/** Hat taslağının rengi: oyuncu seçtiyse o, değilse düzenlenen hattın ya da sıradaki yeni hattın rengi. */
+export function draftColor(
+  d: { color: number | null; editing: number | null },
+  transit: { lineOf(id: number): { color: number } | null | undefined; nextLineId: number },
+): number {
+  if (d.color !== null) return lineColorIndex(d.color);
+  const cur = d.editing !== null ? transit.lineOf(d.editing) : null;
+  return cur ? lineColorIndex(cur.color) : nextLineColor(transit.nextLineId);
+}
+
 /** Bir hattın servis sırası: duraklar, aracın gerçekte uğradığı sırayla (döngüsel). */
 export interface ServiceOrder {
   /** Uğranan durakların kimlikleri; son elemandan sonra ilk elemana dönülür. */

@@ -681,6 +681,21 @@ export class AirFleet {
     return this.planes;
   }
 
+  /**
+   * Oynatımı tarifenin `m` dakikasına taşır; oynatım oradan kendi saatiyle sürer. Yalnızca test kancası
+   * içindir (kalkışı ve inişi saatlerce ağır çekim beklemeden izlemek için); simülasyona ve tarifeye
+   * dokunmaz. Uçuş yoksa ya da `m` oynatılan pencerenin dışındaysa hiçbir şey yapmaz (false).
+   */
+  seek(game: Game, m: number): boolean {
+    this.ensure(game);
+    const L = this.w1 - this.w0;
+    if (!(L > 0) || !(m >= this.w0 && m < this.w1)) return false;
+    const off = m - this.w0 - this.vt * GAME_MINUTES_PER_SECOND;
+    this.offset = ((off % L) + L) % L;
+    this.synced = true;
+    return true;
+  }
+
   private ensure(game: Game): void {
     const sim = game.sim;
     const key = `${sim.transit.version}|${sim.transport.rail.version}|${game.revision}`;

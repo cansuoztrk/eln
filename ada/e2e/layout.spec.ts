@@ -293,3 +293,11 @@ test.describe("telefon", () => {
     await checkLayout(page, "mobile", 26, [".tabs", ".subtabs", ".table-wrap"]);
   });
 });
+
+test.describe("küçük telefon", () => {
+  test.use({ viewport: { width: 360, height: 740 } });
+  test("küçük telefon yerleşimi (360×740)", async ({ page }) => {
+    // Yaygın küçük Android ekranı: aynı denetimler, daha dar ve daha kısa ekranda.
+    await checkLayout(page, "mobile-360", 26, [".tabs", ".subtabs", ".table-wrap"]);
+  });
+});

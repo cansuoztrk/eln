@@ -322,6 +322,16 @@ describe("görsel saat", () => {
     const L = w1 - w0;
     const expected = w0 + ((((m0 - w0 + 10 * GAME_MINUTES_PER_SECOND) % L) + L) % L);
     expect(a.minute).toBeCloseTo(expected, 9);
+    // Test kancasının atlaması: oynatım istenen dakikaya gelir ve oradan aynı hızla sürer; pencerenin
+    // dışındaki dakika reddedilir, oynatım yerinde kalır.
+    expect(a.seek(g, flights[0].takeoff - 0.5)).toBe(true);
+    expect(a.minute).toBeCloseTo(flights[0].takeoff - 0.5, 9);
+    a.update(g, 2, 1, null);
+    expect(a.minute).toBeCloseTo(flights[0].takeoff - 0.5 + 2 * GAME_MINUTES_PER_SECOND, 9);
+    const kept = a.minute;
+    expect(a.seek(g, w1 + 5)).toBe(false);
+    expect(a.seek(g, w0 - 5)).toBe(false);
+    expect(a.minute).toBe(kept);
     // Aynı dakika ve saatte iki filo aynı görünüşü verir.
     const hour = hourOf(flights[0].dep);
     for (const m of [flights[0].dep + 0.5, flights[0].takeoff + 0.2, flights[1].landing - 0.3, flights[1].arr + 0.1]) {

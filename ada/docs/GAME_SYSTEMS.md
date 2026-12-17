@@ -1,8 +1,9 @@
-# ADA — Oyun sistemleri (Aşama 2–3: yaşayan şehir ve ulaşım)
+# ADA — Oyun sistemleri (Aşama 2–4: yaşayan şehir ve ulaşım)
 
 Bu belge şehir simülasyonunun **gerçekte nasıl hesaplandığını** anlatır. Yol ağı, rota bulma,
 yolculuklar, trafik, otobüs, feribot ve görsel araçlar ayrı bir belgede:
-[`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md); kayıt biçimi: [`SAVE_FORMAT.md`](SAVE_FORMAT.md). Bütün sayılar
+[`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md); tramvay, metro, banliyö, hızlı tren, havalimanı ve uçuşlar:
+[`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md); kayıt biçimi: [`SAVE_FORMAT.md`](SAVE_FORMAT.md). Bütün sayılar
 `src/game/sim/balance.ts` (simülasyon), `src/game/economy/balance.ts` (inşaat bedelleri) ve
 `src/game/catalog/buildings.ts` (yapı değerleri) içindedir; buradaki değerler oradan alınmıştır.
 Bir sayı değişirse bu belge de güncellenir.
@@ -95,10 +96,15 @@ yolculuk süresi diye sunulmaz.
 - **Gider:** yapı bakımı (katalogdaki aylık bakım, seviyeye göre), elektrik ve su üretim
   gideri (üretilen miktar × yapının birim üretim gideri), kamu hizmeti işletme gideri,
   şebeke bakımı (hat 2, boru 3 ₺/kare/ay) ve Aşama 3'ün ulaşım kalemleri: yol bakımı yol
-  türüne göre (5–36 ₺/kare/ay), köprü bakımı köprü türüne göre (30–70 ₺/kare/ay), durak ve
-  terminal bakımı, diğer ulaşım yapılarının bakımı, otobüs ve feribot işletme gideri.
-- **Toplu taşıma geliri:** her gün sonunda hatların o günkü yolcularından bilet geliri ve
-  araç × günlük gider hesaplanır, ay boyunca birikir (ayrıntı `TRANSPORT_SYSTEM.md`).
+  türüne göre (5–36 ₺/kare/ay), köprü bakımı köprü türüne göre (30–70 ₺/kare/ay), otobüs
+  durağı ve feribot terminali bakımı, otobüs ve feribot işletme gideri (liman ticari bir iş yeri
+  olarak yapı bakımına yazılır). Aşama 4'ün kalemleri türe göre ayrıdır: tramvay, metro,
+  banliyö ve hızlı tren işletmesi (araç başına günlük gider) ve çekiş elektriği (araç-km
+  başına), uçuş işletmesi (uçak başına günlük gider ve uçuş başına km gideri), ray ailesine göre
+  altyapı bakımı (tramvay, metro, demiryolu, havalimanı: o ailenin ray kareleri ve yapıları).
+- **Toplu taşıma geliri:** her gün sonunda hatların o günkü yolcularından bilet geliri (her
+  binişte) ve araç × günlük gider hesaplanır, ay boyunca birikir; havalimanları geçen yolcu
+  başına yolcu geliri getirir (ayrıntı `TRANSPORT_SYSTEM.md`, `RAIL_AND_AVIATION_SYSTEM.md`).
 - **Birikim:** gelir ve giderler her saat o anki oranlarla birikir; ay uzunluğu gerçek
   takvimden gelir.
 - **Ay sonu:** birikimler kalem kalem kasaya işlenir (tam liraya yuvarlanır; sıfır kalem
@@ -173,9 +179,11 @@ yolculuk süresi diye sunulmaz.
 
 ## Bilgi katmanları — `overlays.ts`
 
-Normal görünüm dışında on üç katman vardır: aşağıdaki altı şehir katmanı ve yedi ulaşım katmanı
-(yol ağı, yol bağlantıları, trafik yoğunluğu, yol erişilebilirliği, otobüs hatları, feribot
-hatları, hizmet erişim süreleri; ayrıntı `TRANSPORT_SYSTEM.md`). Her biri kare ve yapı renkleri ile
+Normal görünüm dışında yirmi bir katman vardır: aşağıdaki altı şehir katmanı, beş yol katmanı
+(yol ağı, yol bağlantıları, trafik yoğunluğu, yol erişilebilirliği, hizmet erişim süreleri; ayrıntı
+`TRANSPORT_SYSTEM.md`) ve on toplu taşıma katmanı (otobüs ve feribot hatları; Aşama 4'te tramvay,
+metro, banliyö ve hızlı tren ağları, yer altı görünümü, havalimanı ve uçuş rotaları, yolcu yoğunluğu,
+aktarma merkezleri; ayrıntı `RAIL_AND_AVIATION_SYSTEM.md`). Her biri kare ve yapı renkleri ile
 **sayılı bir lejant** üretir (her öğenin simgesi ve metni vardır, renk tek başına anlam taşımaz; sayısı
 sıfır olan durum lejantta gösterilmez):
 
@@ -190,23 +198,29 @@ sıfır olan durum lejantta gösterilmez):
 
 ## Şehir istatistikleri — `ui/hud/StatsDialog.tsx`
 
-Yedi sekme: **Genel, Ekonomi, Enerji, Su, Hizmetler, Nüfus, Ulaşım.** Grafikler günlük örneklerden
+Yedi sekme: **Genel, Ekonomi, Enerji, Su, Hizmetler, Nüfus, Ulaşım.** Ulaşım sekmesinin alt
+bölümleri: Genel bakış, Tramvay, Metro, Banliyö, Hızlı tren, Hava ulaşımı, Aktarma merkezleri,
+Toplam yolculuk. Grafikler günlük örneklerden
 (son 180 gün) ve ay raporlarından (son 36 ay) çizilir; uydurma ya da doldurma veri yoktur.
 Çizgi grafik en az iki günlük veri ister, yoksa bunu söyler. Her grafiğin tablo görünümü
 vardır; tek seri lejantsız, çok seri lejantlıdır.
 
-## Kayıt — sürüm 3
+## Kayıt — sürüm 4
 
-- Kayıt biçimi `ada-save` sürüm **3**: dünya (yol türleri, köprüler, hat ve boru katmanları
-  dahil) + ekonomi + şehir simülasyonu (zaman, hız, haneler, sıradaki hane ve taşınma birikimi,
-  rastgele üretecin durumu, ay birikimi, ay raporları, günlük örnekler, günlük gelen/giden
-  sayıları, vergiler, depolardaki su, son bütçe uyarısının ayı) + ulaşım (hatlar, bilet ücretleri,
-  kalabalık cezaları, hatların son günü, tıkanıklık çarpanları, 30 günlük trafik geçmişi).
+- Kayıt biçimi `ada-save` sürüm **4**: dünya (yol türleri, köprüler, hat ve boru katmanları;
+  Aşama 4'te ray, ray bağlantıları, ray köprüleri ve metro tünelleri dahil) + ekonomi + şehir
+  simülasyonu (zaman, hız, haneler, sıradaki hane ve taşınma birikimi, rastgele üretecin durumu,
+  ay birikimi, ay raporları, günlük örnekler, günlük gelen/giden sayıları, vergiler, depolardaki
+  su, son bütçe uyarısının ayı) + ulaşım (bütün türlerin hatları: araç sayısı, sefer saatleri,
+  gece seferi, uçak türü ve varış; bilet ücretleri, kalabalık cezaları, hatların son günü,
+  istasyon kalabalığı, tıkanıklık çarpanları, 30 günlük trafik geçmişi) + bugünkü uçuşlar.
 - Haneler yer kazanmak için sayı dizisi olarak saklanır; değerler yuvarlanmaz. Yeniden
-  hesaplanabilen veri (yol grafiği, rotalar, hat çözümleri, trafik ataması) kayda girmez.
-- **Sürüm 1 ve 2 kayıtları açılır:** eksik bölümler güvenli varsayılanla başlar (sürüm 1'de
-  simülasyon 01.01.2026'dan, sürüm 1–2'de bütün yollar şehir yolu, köprü ve hat yok). Bozuk
-  alanlar ayıklanır, kayıt sessizce silinmez. Alan alan ayrıntı: [`SAVE_FORMAT.md`](SAVE_FORMAT.md).
+  hesaplanabilen veri (yol ve ray grafiği, rotalar, hat çözümleri, trafik ataması, görsel
+  trenler ve uçaklar) kayda girmez.
+- **Sürüm 1, 2 ve 3 kayıtları açılır:** eksik bölümler güvenli varsayılanla başlar (sürüm 1'de
+  simülasyon 01.01.2026'dan, sürüm 1–2'de bütün yollar şehir yolu, köprü ve hat yok, sürüm 1–3'te
+  ray, raylı hat ve uçuş yok). Bozuk alanlar ayıklanır, kayıt sessizce silinmez. Alan alan
+  ayrıntı: [`SAVE_FORMAT.md`](SAVE_FORMAT.md).
 
 ## Testler
 
@@ -222,28 +236,85 @@ vardır; tek seri lejantsız, çok seri lejantlıdır.
 | `tests/overlays.test.ts` | katman renkleri ve lejant sayıları gerçek durumla aynı |
 | `tests/save-v2.test.ts` | sürüm 2 kayıt-yükleme eşitliği, sürüm 1 kaydı ve dosyası, bozuk bölüm, daha yeni sürümün reddi |
 | `tests/save-v3.test.ts` | sürüm 3 kayıt-yükleme-devam eşitliği (veritabanı ve dosya), gerçek sürüm 2 ve sürüm 1 kayıtları, bozuk ulaşım bölümü |
+| `tests/save-v4.test.ts`, `save-phase4.test.ts` | sürüm 4 kayıt-yükleme-devam eşitliği (bütün raylı türler ve uçuşlarla, ay sonunu geçerek), bozuk ve rastgele bozulmuş alanlar, gerçek Aşama 3 kaydı (`fixtures/save-v3.json`) |
+| `tests/rail.test.ts`, `trains.test.ts`, `line-schedule.test.ts`, `line-editor.test.ts`, `multimodal.test.ts`, `air.test.ts`, `air-lines.test.ts`, `air-ui.test.ts`, `air-fleet.test.ts`, `transit-stats.test.ts`, `network-layers.test.ts`, `transport-economy.test.ts` | Aşama 4: ray çizimi ve raylı hatlar, görsel trenler, sefer saatleri ve gece seferi, hat düzenleyicisi, çok türlü yolculuk ve tercih profilleri, havalimanı ve uçuşlar, görsel uçaklar, tür istatistikleri, ağ katmanları, tür kalemleri (ayrıntı `RAIL_AND_AVIATION_SYSTEM.md`) |
+| `tests/determinism.test.ts`, `sort.test.ts` | aynı tohumla nüfus, bütçe, eşleşmeler, trafik, hat yükleri ve kayıt verisinin kayıtlı izle bit düzeyinde aynı çıkması (hızlandırmalar sonucu değiştirmez); süre ve kimliğe göre sıralama |
 | `tests/transport-graph.test.ts`, `commute.test.ts`, `traffic.test.ts`, `transit.test.ts`, `ferry.test.ts`, `transport-layers.test.ts`, `vehicles.test.ts` | ulaşım: yol grafiği ve rotalar, işe gidiş, trafik, otobüs, feribot, ulaşım katmanları, görsel araçlar (ayrıntı `TRANSPORT_SYSTEM.md`) |
 | `tests/models.test.ts` | her yapının kodla üretilen modeli |
 | `tests/turkish.test.ts` | sayılara Türkçe ek (60'a, 75'e, 40'tan …) |
+| `tests/release.test.ts` | ana menüdeki ve yardımdaki sürüm `package.json` ile aynı; 0.N sürümü N. aşama |
 | `tests/perf.test.ts` | isteğe bağlı ölçüm (`npm run bench`); normal koşuda atlanır |
 | `e2e/smoke.spec.ts` | Aşama 1 duman testi: yeni oyun, yapı, kayıt, devam |
 | `e2e/city.spec.ts` | 15 adımlı yaşayan şehir senaryosu (fareyle kurulum; yolsuz evden işe gidilemediği, yol çekilince işe girildiği) |
-| `e2e/layout.spec.ts` | masaüstü ve telefonda yerleşim: üst çubuk, paneller (Ulaşım dahil), 13 katmanın lejantı, 7 istatistik sekmesi, ayrıntı paneli; her düğmenin dokunulabilir olması |
+| `e2e/layout.spec.ts` | masaüstü (1440×900), telefon (390×844) ve küçük telefonda (360×740) yerleşim: üst çubuk, paneller (Ulaşım dahil), 21 katmanın lejantı, 7 istatistik sekmesi ve ulaşım alt bölümleri, ayrıntı paneli; her düğmenin dokunulabilir olması |
 | `e2e/transport.spec.ts` | 19 adımlı ulaşım senaryosu: masaüstünde fareyle, telefonda dokunmayla |
+| `e2e/rail.spec.ts` | 29 adımlı raylı sistem ve havacılık senaryosu: masaüstünde fareyle, telefonda dokunmayla |
+| `e2e/line-editor.spec.ts` | Hat düzenleyicisi: renk, sürükleyerek ve oklarla sıralama, yön, başa ekleme, düzenleme, kayıt; masaüstünde fareyle, telefonda dokunmayla |
 
 ## Performans
 
 Simülasyon yalnızca oyun saati ilerlerken çalışır; duraklatılmışken ya da sekme gizliyken hiç
 çalışmaz. 10 dakikalık sabit adımların çoğu yalnızca saati ilerletir; asıl iş saat başında
 (şebekeler, hizmetler, istihdam, mutluluk, göç, gelir-gider birikimi, saatin trafik yükü) ve gün
-başında (günün trafik ataması ve tıkanıklık çarpanları, hat geliri ve gideri, örnek, ay sonu)
-yapılır. Varsayılan gün uzunluğunda (5 dakika) saat başı 1× hızda ~12,5 saniyede, 3× hızda ~4
-saniyede bir; gün sonu 1× hızda 5 dakikada, 3× hızda ~100 saniyede bir gelir.
+başında (günün yolcu talebi, ulaşım biçimi seçimi ve trafik ataması, tıkanıklık çarpanları, bütün
+hat türlerinin ve uçuşların geliri ve gideri, istasyon kayıtları, örnek, ay sonu) yapılır.
+Varsayılan gün uzunluğunda (5 dakika) saat başı 1× hızda ~12,5 saniyede, 3× hızda ~4 saniyede bir;
+gün sonu 1× hızda 5 dakikada, 3× hızda ~100 saniyede bir gelir.
 
-`npm run bench` düz haritaya yol ızgaralı bir kent kurar (yapıların ön cephesi yola bakar;
-elektrik, su ve temel hizmetler yeter), kent dolana kadar 20 gün ilerletir, sonra 48 saatlik
-adımı ölçer. Gün sonunu içeren iki adım ayrıca yazılır; "olağan saat" onların dışındaki 46
-saattir. Node 22, aynı makinede art arda iki koşu (2026-12-03); süreler makineye göre değişir:
+`npm run bench` iki öbek ölçer. İlki düz haritaya yol ızgaralı bir kent kurar (yapıların ön cephesi
+yola bakar; elektrik, su ve temel hizmetler yeter). İkincisi (Aşama 4) aynı kentlere
+`tests/cities.ts` → `addTransit` ile raylı ve hava ulaşımı ekler: yol satırlarının bir kısmında
+tramvay (ray yolla paylaşılır), bir kısmının altında metro tüneli ve istasyonları, güneyde banliyö
+ve hızlı tren koridoru, en güneyde 2.800 m pistli bir havalimanı ve harita dışındaki şehirlere uçuş
+hatları; otobüs hatları kalır, her raylı hat önizlemenin istediği araç sayısıyla kurulur. Her kent
+dolana kadar 20 gün ilerletilir, sonra 48 saatlik adım ölçülür. Gün sonunu içeren iki adım ayrıca
+yazılır; "olağan saat" onların dışındaki 46 saattir. Süreler makineye göre değişir; aynı makinede
+koşudan koşuya ±%30 oynar.
+
+**Aşama 4 sonu** (Node 22, 2026-12-09):
+
+| Kent | Yapı | Nüfus | Günlük yolculuk | Olağan saat ortanca | Olağan saat en kötü | Gün sonu adımı |
+| --- | --- | --- | --- | --- | --- | --- |
+| Orta, yol | 191 | 7.196 | 8.565 | 1,48 ms | 7,00 ms | 6,4 / 6,9 ms |
+| Orta, raylı ve hava | 259 | 7.200 | 10.467 | 2,54 ms | 3,49 ms | 10,9 / 10,6 ms |
+| Büyük, yol | 755 | 28.796 | 33.869 | 6,67 ms | 25,23 ms | 18,4 / 19,3 ms |
+| Büyük, raylı ve hava | 881 | 28.800 | 38.846 | 7,83 ms | 9,14 ms | 42,3 / 41,0 ms |
+| Çok büyük, yol | 1.884 | 72.000 | 84.384 | 23,12 ms | 26,25 ms | 69,5 / 57,6 ms |
+| Çok büyük, raylı ve hava | 2.069 | 72.000 | 91.590 | 20,05 ms | 53,71 ms | 132,5 / 134,9 ms |
+
+Raylı ve hava kentlerinde dün taşınan yolcu (aynı koşu): orta kentte tramvay 222, metro 127, otobüs
+109, banliyö 3, hızlı tren 0, uçuş 92; çok büyük kentte tramvay 640, metro 406, otobüs 44, banliyö 2,
+hızlı tren 0, uçuş 791. Banliyö ve hızlı tren bu kentlerde çok az yolcu taşır (ikisi de kentin güney
+kenarındaki koridorda; nedeninin ayrıntılı incelenmesi `TODO.md`'de açık); iki türün gerçekten yolcu
+taşıdığı birim testlerinde ve uçtan uca senaryoda denetlenir. Ulaşım katmanlarının üretimi (yedi koşunun
+ortancası) orta kentte katman başına 0,16–0,82 ms, çok büyük kentte en çok 11,04 ms (tramvay ağı).
+
+**Gün sonu nereye gidiyor** (çok büyük raylı ve hava kenti, gün başına): gün sonu trafik hesabı
+104,7 ms — içinde yolcu talebi ~56,8 ms, ulaşım biçimi seçimi ve yol ataması ~46,5 ms, hat yükleri
+~1,1 ms —, tıkanıklık çarpanları ve geçmiş 3,9 ms, istatistik geçmişi ve özet 2,0 ms, hat ve sefer
+hesabı 0,55 ms; geri kalanı o saatin olağan işidir.
+
+**Aşama 4'te hızlandırma.** Gün sonunda hat ve istasyon kalabalığı değişince hat çözümleri ve
+durakların yürüme alanları korunur, yalnızca durak ağı ve konutların erişim listeleri yeniden kurulur
+(`invalidateCosts`); tıkanıklık değişince yalnızca otomobil süresine bağlı otobüs hatları yeniden
+çözülür (`invalidateRouting`); yürüme alanları dünya değişene kadar saklanır; erişim listeleri sıkı
+tablolarda, tipli birleştirme sıralamasıyla kurulur (`src/game/core/sort.ts`). Çok büyük raylı ve hava kentinde gün sonu 188,8 / 200,9 ms'den
+132,5 / 134,9 ms'ye, en kötü olağan saat 70,9 ms'den 53,7 ms'ye indi. Sonuç bit düzeyinde aynıdır:
+`tests/determinism.test.ts` raylı ve hava ulaşımlı kentin izini hızlandırmadan önceki kodla kaydetti.
+
+**Web Worker kararı:** simülasyon ana iş parçacığında kaldı. Ölçülen en uzun adım (çok büyük raylı ve
+hava kentinde gün sonu, ~135 ms) 3× hızda ~100 saniyede bir gelir; olağan saat çok büyük kentte bile
+~20–23 ms'dir. Bir işçiye taşımak durumu her adımda kopyalamayı ya da paylaşmayı gerektirir; bugünkü
+süreler bu karmaşıklığı haklı çıkarmıyor. Kayıt biçimi düz veri olduğundan ileride taşınabilir
+(`TODO.md`).
+
+Mutluluk hesabı hane başına nesne üretmeden, sabit dizilerle yapılır. Bir hızlandırma
+sonuçları değiştirmemeli: hanelerin mutluluk ve huzursuzluk değerleri, trafik hacimleri, hat
+yükleri ve çarpanlar bit düzeyinde aynı kalmalı. Olası iyileştirmeler `TODO.md`'de.
+
+### Aşama 3 ölçümü (2026-12-03)
+
+Yalnızca yol ızgaralı kent, aynı makinede art arda iki koşu:
 
 | Kent | Yapı | Nüfus | Günlük yolculuk | Olağan saat ortanca | Olağan saat en kötü | Gün sonu adımı |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -255,19 +326,9 @@ saattir. Node 22, aynı makinede art arda iki koşu (2026-12-03); süreler makin
 iki kez ölçüldü: 72.000 kişide saat başı ortanca 28,0–29,8 ms, en kötü 42,0–46,3 ms; gün sonunu
 içeren saat 25–32 ms (Aşama 3'ün başında alınan referans: ortanca 26,1 ms, en kötü 41,7 ms).
 Olağan saat Aşama 2 düzeyinde kaldı (fark ölçüm gürültüsü içinde). Yeni maliyet günde bir kez
-gelen gün sonu adımıdır: çok büyük kentte Aşama 2'ye göre ~40–55 ms fazla.
+gelen gün sonu adımıydı: çok büyük kentte Aşama 2'ye göre ~40–55 ms fazla.
 
-**Nereye gidiyor** (72.000 kişi, 48 saat, sistem çağrıları sarılarak ölçüldü; toplam ~1,33 sn):
+**Nereye gidiyordu** (72.000 kişi, 48 saat, sistem çağrıları sarılarak ölçüldü; toplam ~1,33 sn):
 mutluluk %34, gelir-gider oranları (`EconomySystem.accrue`) %24, hizmet kapsamı (yol süresiyle) %18,
 gün sonu trafik ataması (`TrafficSystem.endOfDay`, çağrı başına 41–80 ms) %9, şebeke çözümü %6,
-özet yayını %6; saatlik trafik, istihdam ve göç her biri %1'in altında. Yani saat başı adım
-Aşama 2'nin sistemlerinden oluşur; ulaşımın payı gün sonundadır.
-
-**Web Worker kararı:** simülasyon ana iş parçacığında kaldı. Ölçülen en uzun adım (çok büyük
-kentte gün sonu, ≤ 84 ms) 3× hızda ~100 saniyede bir gelir; olağan saat Aşama 2 ile aynıdır.
-Bir işçiye taşımak durumu her adımda kopyalamayı ya da paylaşmayı gerektirir; bugünkü süreler bu
-karmaşıklığı haklı çıkarmıyor. Kayıt biçimi düz veri olduğundan ileride taşınabilir (`TODO.md`).
-
-Mutluluk hesabı hane başına nesne üretmeden, sabit dizilerle yapılır. Bir hızlandırma
-sonuçları değiştirmemeli: hanelerin mutluluk ve huzursuzluk değerleri, trafik hacimleri ve
-çarpanları bit düzeyinde aynı kalmalı. Olası iyileştirmeler `TODO.md`'de.
+özet yayını %6; saatlik trafik, istihdam ve göç her biri %1'in altında.

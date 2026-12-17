@@ -4,6 +4,7 @@ import { openDialog, useUI } from "../../store/ui";
 import { Icon } from "../common/icons";
 import { formatAgo } from "../format";
 import { Logo } from "./Logo";
+import { RELEASE } from "./release";
 
 export function MainMenu() {
   const saves = useUI((s) => s.saves);
@@ -70,7 +71,9 @@ export function MainMenu() {
           </button>
         </nav>
       </div>
-      <footer className="menu-foot">Aşama 2 · sürüm 0.2 · Bütün görseller kodla üretilir; harici dosya yok.</footer>
+      <footer className="menu-foot">
+        Aşama {RELEASE.phase} · sürüm {RELEASE.version} · Bütün görseller kodla üretilir; harici dosya yok.
+      </footer>
     </div>
   );
 }
