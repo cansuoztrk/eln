@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { frame, mouseInput } from "./input";
 
 /**
  * Oyunun `?test` adresinde kurduğu kanca (src/session/testHook.ts). Uçtan uca testler ayrı bir
@@ -431,8 +432,24 @@ export async function dragRoad(page: Page, a: { x: number; z: number }, b: { x: 
   await dragTiles(page, a, b);
 }
 
-/** Seçili araçla bir kareden ötekine fareyle sürükler. */
+/** Kare ekranda ve hiçbir arayüz parçasının altında değil mi. */
+async function onFreeScene(page: Page, t: { x: number; z: number }): Promise<boolean> {
+  return page.evaluate(([x, z]) => {
+    const p = window.__adaTest!.tileToScreen(x, z);
+    if (!p?.visible) return false;
+    const box = document.querySelector("[data-testid=scene]")!.getBoundingClientRect();
+    const el = document.elementFromPoint(box.left + p.x, box.top + p.y);
+    return !!el && !!el.closest("[data-testid=scene]");
+  }, [t.x, t.z] as const);
+}
+
+/**
+ * Seçili araçla bir kareden ötekine fareyle sürükler. Aracın paneli uçlardan birini örtüyorsa (küçük
+ * telefonda panel kameranın baktığı yere uzanır) kamera önce iki ucu sahnenin boş kısmına sığdırır;
+ * oyuncu da haritayı kaydırıp görünen kısımda çizer.
+ */
 async function dragTiles(page: Page, a: { x: number; z: number }, b: { x: number; z: number }): Promise<void> {
+  if (!(await onFreeScene(page, a)) || !(await onFreeScene(page, b))) await frame(page, mouseInput(page), [a, b]);
   const p0 = await tilePoint(page, a.x, a.z);
   const p1 = await tilePoint(page, b.x, b.z);
   await page.mouse.move(p0.x, p0.y, { steps: 3 });

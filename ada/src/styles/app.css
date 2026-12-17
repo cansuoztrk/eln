@@ -1803,10 +1803,13 @@ ul.facts li.fact-action {
   background: rgba(48, 16, 16, 0.94);
 }
 
+/* Dokunmatik yerleştirme onayı. Lejantın (12) üstünde, katman menüsünün (15) altında: Döndür ve
+   Kur hiçbir panelin altında kalmaz. Telefonda alttaki yığının en alt öğesidir (ekran kuralları). */
 .touch-bar {
   position: absolute;
   left: 50%;
   bottom: 96px;
+  z-index: 13;
   transform: translateX(-50%);
   display: flex;
   gap: 8px;
@@ -3564,8 +3567,14 @@ ul.todo li::before {
     bottom: calc(150px + env(safe-area-inset-bottom));
   }
 
+  /* Yığının içinde, araç çubuğunun hemen üstünde ortalanır; açık katmanın lejantı ve ayrıntı paneli
+     onun üstüne dizilir (önceden aynı yere konup Döndür ve Kur'u örtüyordu). */
   .touch-bar {
-    bottom: calc(84px + env(safe-area-inset-bottom));
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    align-self: center;
   }
 
   .dialog-backdrop {

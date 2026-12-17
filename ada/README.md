@@ -38,7 +38,7 @@ npm run dev          # http://localhost:5173
 | `npm run preview` | Derlenmiş sürümü yerelde sunar |
 | `npm run check` | Tip denetimi + lint + birim testleri (commit öncesi) |
 | `npm run test` | Birim testleri (Vitest; dünya, kurallar, kayıt, zaman, nüfus, ekonomi, şebekeler, hizmetler, katmanlar, yol ağı, trafik, otobüs, feribot, araçlar, raylı sistemler, havacılık, çok türlü yolculuk, belirlenimcilik) |
-| `npm run test:e2e` | Uçtan uca testler (Playwright: duman, yaşayan şehir, ulaşım senaryosu, raylı sistemler ve havacılık senaryosu, yerleşim; masaüstü ve telefon); önce `npm run build` |
+| `npm run test:e2e` | Uçtan uca testler (Playwright: duman, yaşayan şehir, ulaşım senaryosu, raylı sistemler ve havacılık senaryosu, hat düzenleyicisi, yerleşim; masaüstü ve telefon); önce `npm run build` |
 | `npm run bench` | İsteğe bağlı ölçüm: üç boyutta yol kentinde ve raylı ve hava ulaşımlı kentte saat başı simülasyon adımının ve gün sonunun süresi |
 
 `dist/` klasörü statik dosyalardan oluşur (`base: "./"`), herhangi bir statik sunucuya

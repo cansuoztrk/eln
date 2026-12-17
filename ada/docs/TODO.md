@@ -24,9 +24,9 @@ oyunda **yoktur**; arayüz de varmış gibi göstermez. Tamamlanan iş buradan s
     ~%80'i);
   - simülasyonu bir Web Worker'a taşımak (kayıt biçimi zaten düz veri). Bugünkü ölçümler bunu
     gerektirmiyor (`GAME_SYSTEMS.md` → Performans).
-- İlk yüklemede indirilen JavaScript 1.580 kB (gzip 470 kB; Aşama 3'te tek paket 1.366 kB / 398 kB):
-  oyun kodu 566 kB, three.js 555 kB, React 219 kB ve ortak bir parça 240 kB. İstatistik, yardım ve
-  menü pencereleri ayrı parçalardır (toplam 72 kB, açılınca yüklenir); dünya üretimi işçisi 258 kB.
+- İlk yüklemede indirilen JavaScript 1.586 kB (gzip 471 kB; Aşama 3'te tek paket 1.366 kB / 398 kB):
+  oyun kodu 571 kB, three.js 555 kB, React 219 kB ve ortak bir parça 240 kB. İstatistik, yardım ve
+  menü pencereleri ayrı parçalardır (toplam 73 kB, açılınca yüklenir); dünya üretimi işçisi 258 kB.
   Parçalar Vite'ın 1.200 kB uyarı sınırının altında. Raylı ve hava araçları, modelleri ve panelleri
   ilk yüklemede gelir; kullanılınca yüklenecek parçalara bölünebilir.
 
@@ -62,6 +62,14 @@ Sıralı plan [`ROADMAP.md`](ROADMAP.md)'de (Aşama 4–6); nereden başlanacağ
   sırası yok, yalnızca pist kuyruğu; harita dışındaki varışın pisti sınırsız sayılır; uçuş rotaları
   katmanı rotayı düz çizgi olarak (iki havalimanı arası ya da varışın yönünde harita kenarına)
   çizer.
+- Uçuş yolcusunun kara yolculuğu yalnızca kalkış tarafında hesaplanır: evden, otelden ya da iş yerinden
+  havalimanına gidiş-dönüş otomobil, taksi ya da toplu taşıma seçiminden geçer. Varış havalimanından son
+  varış noktasına ayrı bir yolculuk (ör. uçak → tren → varış bölgesi) kurulmaz; haritadaki varış
+  havalimanının çevresindeki nüfus yalnızca talebin ağırlığıdır.
+- Pist genişliği ayrı bir değer değildir (her pist bir kare genişliğinde); uçak türünü pistin uzunluğu
+  sınırlar.
+- Ulaşım yapılarında (duraklar, istasyonlar, depolar, terminal, kule) yükseltme seçeneği tanımlı değildir;
+  durağı istasyona büyütmek yıkıp yeniden kurmakla olur.
 - Ölçüm kentlerinde (`tests/cities.ts`) banliyö ve hızlı tren günde 0–3 yolcu taşır; ikisi de
   kentin güney kenarındaki koridordadır. Nedeni (yürüme alanı, aktarma, bilet ya da biçim seçimi
   dengesi) ayrıntılı incelenmedi; e2e kasabasında ve birim testlerinde iki tür de yolcu taşır.

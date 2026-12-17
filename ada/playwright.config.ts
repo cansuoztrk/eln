@@ -18,6 +18,9 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}`,
     locale: "tr-TR",
     trace: "off",
+    // Bir düğme başka bir parçanın altında kalırsa tıklama/dokunma, testin uzun süre sınırına (raylı
+    // senaryoda 45 dk) kadar beklemesin; nedeni ("… intercepts pointer events") hemen yazılsın.
+    actionTimeout: 60_000,
     launchOptions: { args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--ignore-gpu-blocklist"] },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],

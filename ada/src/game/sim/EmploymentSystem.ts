@@ -24,8 +24,8 @@ export interface EmploymentTotals {
 }
 
 /**
- * Toplu taşımanın iş eşleştirmesine katkısı (otobüs ve feribot hatları, `TransitSystem`).
- * Yol ağı tek başına bir adadan ötekine ulaşmaz; feribot hattı ulaşır.
+ * Toplu taşımanın iş eşleştirmesine katkısı (`TransitSystem`: otobüs, feribot ve raylı hatların ortak
+ * durak ağı; uçuşlar dahil değil). Yol ağı tek başına bir adadan ötekine ulaşmaz; feribot hattı ulaşır.
  */
 export interface TransitAccess {
   /** Evden yürüme + hat + yürümeyle `limit` dakikada ulaşılan yapılar (süreye göre artan sırada). */
@@ -37,7 +37,7 @@ export interface TransitAccess {
 /**
  * İstihdam. Her yetişkin çalışan, çalışır durumdaki (elektriği ve suyu olan) iş yerleri
  * içinde **yolculuk süresi** en kısa olan boş işe yerleşir: yol ağı üzerinde otomobil süresi
- * (dünün tıkanıklığıyla) ya da otobüs/feribot hattıyla kapı kapıya süre; hangisi kısaysa.
+ * (dünün tıkanıklığıyla) ya da toplu taşıma hatlarıyla kapı kapıya süre; hangisi kısaysa.
  * En fazla `TRANSPORT.maxCommuteMinutes` dakikalık iş kabul edilir. Aynı iş iki kez
  * verilmez, iş yerinin kapasitesi aşılmaz; yolu olmayan evden kimse işe gidemez ("ışınlanma"
  * yoktur).

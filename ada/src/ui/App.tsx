@@ -32,14 +32,15 @@ function Hud() {
           sağ üstteki kamera düğmelerinin üstüne biner (Kapat düğmesi örtülmesin). */}
       <CameraDock />
       {/* Masaüstünde kutusuz (display: contents); telefonda alttan bir yığın: lejant, küçültülmüş
-          ayrıntı panelinin hemen üstünde durur. */}
+          ayrıntı panelinin hemen üstünde durur; dokunmatik yerleştirme onayı (Döndür, Kur) en altta,
+          araç çubuğunun hemen üstündedir, böylece lejant ya da ayrıntı paneli onu örtmez. */}
       <div className="sheet-stack">
         <Legend />
         <DetailsPanel />
+        <TouchPlaceBar />
       </div>
       <LayerMenu />
       <StatusLine />
-      <TouchPlaceBar />
       <Floaters />
       <CursorHint />
     </div>

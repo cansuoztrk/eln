@@ -271,28 +271,28 @@ dolana kadar 20 gün ilerletilir, sonra 48 saatlik adım ölçülür. Gün sonun
 yazılır; "olağan saat" onların dışındaki 46 saattir. Süreler makineye göre değişir; aynı makinede
 koşudan koşuya ±%30 oynar.
 
-**Aşama 4 sonu** (Node 22, 2026-12-09):
+**Aşama 4 sonu** (Node 22, 2026-12-17):
 
 | Kent | Yapı | Nüfus | Günlük yolculuk | Olağan saat ortanca | Olağan saat en kötü | Gün sonu adımı |
 | --- | --- | --- | --- | --- | --- | --- |
-| Orta, yol | 191 | 7.196 | 8.565 | 1,48 ms | 7,00 ms | 6,4 / 6,9 ms |
-| Orta, raylı ve hava | 259 | 7.200 | 10.467 | 2,54 ms | 3,49 ms | 10,9 / 10,6 ms |
-| Büyük, yol | 755 | 28.796 | 33.869 | 6,67 ms | 25,23 ms | 18,4 / 19,3 ms |
-| Büyük, raylı ve hava | 881 | 28.800 | 38.846 | 7,83 ms | 9,14 ms | 42,3 / 41,0 ms |
-| Çok büyük, yol | 1.884 | 72.000 | 84.384 | 23,12 ms | 26,25 ms | 69,5 / 57,6 ms |
-| Çok büyük, raylı ve hava | 2.069 | 72.000 | 91.590 | 20,05 ms | 53,71 ms | 132,5 / 134,9 ms |
+| Orta, yol | 191 | 7.196 | 8.565 | 1,83 ms | 9,72 ms | 9,5 / 10,1 ms |
+| Orta, raylı ve hava | 259 | 7.200 | 10.467 | 1,51 ms | 2,77 ms | 9,7 / 8,6 ms |
+| Büyük, yol | 755 | 28.796 | 33.869 | 10,85 ms | 45,48 ms | 27,3 / 23,5 ms |
+| Büyük, raylı ve hava | 881 | 28.800 | 38.846 | 8,91 ms | 11,17 ms | 47,0 / 48,1 ms |
+| Çok büyük, yol | 1.884 | 72.000 | 84.384 | 22,48 ms | 30,37 ms | 67,7 / 72,9 ms |
+| Çok büyük, raylı ve hava | 2.069 | 72.000 | 91.590 | 21,30 ms | 30,38 ms | 116,2 / 147,3 ms |
 
 Raylı ve hava kentlerinde dün taşınan yolcu (aynı koşu): orta kentte tramvay 222, metro 127, otobüs
 109, banliyö 3, hızlı tren 0, uçuş 92; çok büyük kentte tramvay 640, metro 406, otobüs 44, banliyö 2,
 hızlı tren 0, uçuş 791. Banliyö ve hızlı tren bu kentlerde çok az yolcu taşır (ikisi de kentin güney
 kenarındaki koridorda; nedeninin ayrıntılı incelenmesi `TODO.md`'de açık); iki türün gerçekten yolcu
 taşıdığı birim testlerinde ve uçtan uca senaryoda denetlenir. Ulaşım katmanlarının üretimi (yedi koşunun
-ortancası) orta kentte katman başına 0,16–0,82 ms, çok büyük kentte en çok 11,04 ms (tramvay ağı).
+ortancası) orta kentte katman başına 0,14–0,72 ms, çok büyük kentte en çok 6,33 ms (metro ağı).
 
 **Gün sonu nereye gidiyor** (çok büyük raylı ve hava kenti, gün başına): gün sonu trafik hesabı
-104,7 ms — içinde yolcu talebi ~56,8 ms, ulaşım biçimi seçimi ve yol ataması ~46,5 ms, hat yükleri
-~1,1 ms —, tıkanıklık çarpanları ve geçmiş 3,9 ms, istatistik geçmişi ve özet 2,0 ms, hat ve sefer
-hesabı 0,55 ms; geri kalanı o saatin olağan işidir.
+105,7 ms — içinde yolcu talebi ~59,1 ms, ulaşım biçimi seçimi ve yol ataması ~44,4 ms, hat yükleri
+~2,0 ms —, tıkanıklık çarpanları ve geçmiş 3,6 ms, istatistik geçmişi ve özet 2,1 ms, hat ve sefer
+hesabı 0,58 ms; geri kalanı o saatin olağan işidir.
 
 **Aşama 4'te hızlandırma.** Gün sonunda hat ve istasyon kalabalığı değişince hat çözümleri ve
 durakların yürüme alanları korunur, yalnızca durak ağı ve konutların erişim listeleri yeniden kurulur
@@ -303,8 +303,8 @@ tablolarda, tipli birleştirme sıralamasıyla kurulur (`src/game/core/sort.ts`)
 `tests/determinism.test.ts` raylı ve hava ulaşımlı kentin izini hızlandırmadan önceki kodla kaydetti.
 
 **Web Worker kararı:** simülasyon ana iş parçacığında kaldı. Ölçülen en uzun adım (çok büyük raylı ve
-hava kentinde gün sonu, ~135 ms) 3× hızda ~100 saniyede bir gelir; olağan saat çok büyük kentte bile
-~20–23 ms'dir. Bir işçiye taşımak durumu her adımda kopyalamayı ya da paylaşmayı gerektirir; bugünkü
+hava kentinde gün sonu, koşudan koşuya ~115–150 ms) 3× hızda ~100 saniyede bir gelir; olağan saat çok
+büyük kentte bile ~20–23 ms'dir. Bir işçiye taşımak durumu her adımda kopyalamayı ya da paylaşmayı gerektirir; bugünkü
 süreler bu karmaşıklığı haklı çıkarmıyor. Kayıt biçimi düz veri olduğundan ileride taşınabilir
 (`TODO.md`).
 

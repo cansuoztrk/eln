@@ -112,6 +112,8 @@ başlanacağı [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md#yeni-bir-ulaşım-tü
 ### Aşama 4'ten kalanlar
 
 - [ ] Deniz otobüsü (`MODES`'ta tanımlı, kapalı)
+- [ ] Uçuşun varış tarafındaki kara yolculuğu (havalimanından son varış noktasına tren, otobüs ya da otomobil)
+- [ ] Ulaşım yapılarında yükseltme seçenekleri (durak → istasyon, kapasite)
 
 ### Aşama 5 — Trafik yönetimi ve sinyalizasyon
 

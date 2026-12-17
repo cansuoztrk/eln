@@ -62,7 +62,8 @@ Ayrıntılar: [`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md) · or
   hattının uçak türü ve varışı, istasyon kalabalığı ve günleri, son günün uçuşları, yeni hesap kalemleri.
 - **Testler:** `rail`, `trains`, `line-schedule`, `multimodal`, `air`, `air-lines`, `air-ui`,
   `air-fleet`, `transit-stats`, `network-layers`, `transport-economy`, `save-v4`, `save-phase4`
-  (gerçek Aşama 3 kaydıyla), `release`, `line-editor`; raylı ve hava ulaşımlı ölçüm kentleri (`npm run
+  (gerçek Aşama 3 kaydıyla), `release`, `line-editor`, `determinism` (hızlandırmaların sonucu değiştirmediğini
+  bit düzeyinde denetler), `sort`; raylı ve hava ulaşımlı ölçüm kentleri (`npm run
   bench`); 29 adımlı uçtan uca senaryo (`e2e/rail.spec.ts`) ve hat düzenleyicisi senaryosu
   (`e2e/line-editor.spec.ts`) masaüstünde fareyle ve telefonda dokunmayla; yerleşim testi 360×740'ta
   ve 21 katmanla.
@@ -97,18 +98,25 @@ Ayrıntılar: [`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md) · or
   okur (`src/ui/menu/release.ts`; `package.json` ile eşliğini `tests/release.test.ts` denetler).
 - Aşama 3'te yalnızca iş yeri olarak çalışan tren istasyonu, metro istasyonu ve havalimanı artık
   gerçek istasyon ve havalimanıdır (çalışanları ve bakımı sürer).
+- Telefonda yapı yerleştirme onayı (Döndür, Kur, İptal) açık bilgi katmanının lejantının altında
+  kalıyordu: metro istasyonu seçilince açılan yer altı görünümünde istasyon döndürülemiyor ve
+  kurulamıyordu (uçtan uca telefon senaryosu buldu). Onay çubuğu artık alttaki yığının en alt
+  öğesidir; lejant ve ayrıntı paneli onun üstüne dizilir. Geniş dokunmatik ekranda da lejantın
+  üstünde durur.
 
 ### Performans ve boyut
 
-- `npm run bench` (Node 22, 2026-12-09), 72.000 kişilik raylı ve hava ulaşımlı kent: olağan saat
-  ortanca 20,1 ms, en kötü 53,7 ms; gün sonu 132,5 / 134,9 ms (aynı nüfuslu yol kenti 69,5 / 57,6 ms).
+- `npm run bench` (Node 22, 2026-12-17), 72.000 kişilik raylı ve hava ulaşımlı kent: olağan saat
+  ortanca 21,3 ms, en kötü 30,4 ms; gün sonu 116,2 / 147,3 ms (aynı nüfuslu yol kenti 67,7 / 72,9 ms).
   Gün sonunun hızlandırılması (önbelleklerin ayrı ayrı geçersiz kılınması, yürüme önbelleği, sıralama)
-  188,8 / 200,9 ms'yi 132,5 / 134,9 ms'ye indirdi; sonuç bit düzeyinde aynı (`determinism` testi).
+  aynı makinede 2026-12-09'da 188,8 / 200,9 ms'yi 132,5 / 134,9 ms'ye indirdi; sonuç bit düzeyinde aynı
+  (`determinism` testi).
   Simülasyon ana iş parçacığında kaldı (ayrıntı `GAME_SYSTEMS.md` → Performans).
 - Paket parçalara bölündü (oyun, three.js, React, ortak pencere parçası; istatistik, yardım, yeni
-  oyun, ayarlar ve kayıtlar istenince yüklenir): ilk yüklemede indirilen JavaScript 1.580 kB (gzip
-  470 kB; Aşama 3'te tek paket 1.366 kB / gzip 398 kB). En büyük parça oyunun kendi kodu, 566 kB;
-  hiçbir parça Vite'ın 1.200 kB uyarı sınırına yaklaşmıyor. Harita üretimi işçisi 258 kB.
+  oyun, ayarlar ve kayıtlar istenince yüklenir): ilk yüklemede indirilen JavaScript 1.586 kB (gzip
+  471 kB; Aşama 3'te tek paket 1.366 kB / gzip 398 kB). En büyük parça oyunun kendi kodu, 571 kB;
+  hiçbir parça Vite'ın 1.200 kB uyarı sınırına yaklaşmıyor. Harita üretimi işçisi 258 kB, CSS 44,8 kB
+  (gzip 9,8 kB).
 
 ### Uyumluluk
 

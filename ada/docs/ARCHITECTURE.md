@@ -243,8 +243,9 @@ doku güncellenmez.
   Ayrıntı: [`TRANSPORT_SYSTEM.md`](TRANSPORT_SYSTEM.md#testler).
 - Aşama 4 birim testleri: `rail`, `trains`, `line-schedule`, `line-editor`, `multimodal`, `air`, `air-lines`,
   `air-ui`, `air-fleet`, `transit-stats`, `network-layers`, `transport-economy`, `save-v4`,
-  `save-phase4`, `sort`, `determinism` (`tests/cities.ts` ölçüm ve iz kentlerine raylı ve hava
-  ulaşımı ekler; `fixtures/save-v3.json` Aşama 3 kodunda üretilmiş gerçek kayıt). Ayrıntı:
+  `save-phase4`, `sort`, `determinism`, `release` (`tests/cities.ts` ölçüm ve iz kentlerine raylı ve
+  hava ulaşımı ekler; `fixtures/save-v3.json` Aşama 3 kodunda üretilmiş gerçek kayıt; `release` ana
+  menüdeki sürümün `package.json` ile aynı olduğunu denetler). Ayrıntı:
   [`RAIL_AND_AVIATION_SYSTEM.md`](RAIL_AND_AVIATION_SYSTEM.md#testler).
 - `tests/perf.test.ts` — isteğe bağlı ölçüm (`npm run bench`, Vitest `--mode bench`): üç
   boyutta kent kurar, saat başı adımın ortanca ve en kötü süresini ve gün sonu adımını ayrı
