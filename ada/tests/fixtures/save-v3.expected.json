@@ -1,0 +1,120 @@
+{
+  "note": "Aşama 3 kodunun (00753b2) kendi değerleri; nasıl üretildiği tests/save-phase4.test.ts açıklamasında.",
+  "version": 3,
+  "minutes": 50400,
+  "money": 2056982,
+  "population": 240,
+  "households": 106,
+  "buildings": 23,
+  "lines": [
+    {
+      "id": 1,
+      "mode": "ferry",
+      "name": "Boğaz vapuru",
+      "stops": [
+        10,
+        21
+      ],
+      "headway": 20,
+      "loop": false
+    },
+    {
+      "id": 2,
+      "mode": "bus",
+      "name": "Köprü otobüsü",
+      "stops": [
+        22,
+        23
+      ],
+      "headway": 15,
+      "loop": false
+    }
+  ],
+  "fares": {
+    "bus": 1.25,
+    "ferry": 2.5
+  },
+  "lastDay": {
+    "1": {
+      "riders": 39.341847149019436,
+      "carried": 38.508087672729964,
+      "unserved": 0.8337594762894803,
+      "revenue": 96.27021918182491,
+      "cost": 260,
+      "peak": 0.007346750167884116
+    },
+    "2": {
+      "riders": 0,
+      "carried": 0,
+      "unserved": 0,
+      "revenue": 0,
+      "cost": 140,
+      "peak": 0
+    }
+  },
+  "reports": [
+    {
+      "year": 2026,
+      "month": 0,
+      "account": {
+        "residentialTax": 58667,
+        "commercialTax": 27737,
+        "operating": 0,
+        "busFares": 0,
+        "ferryFares": 2873,
+        "maintenance": 10750,
+        "electricity": 2552,
+        "water": 1168,
+        "services": 1300,
+        "roadUpkeep": 555,
+        "bridgeUpkeep": 450,
+        "busOperating": 4340,
+        "ferryOperating": 8060,
+        "stationUpkeep": 3120,
+        "transportInfra": 0
+      },
+      "net": 56982,
+      "population": 240
+    }
+  ],
+  "account": {
+    "residentialTax": 8667.85714285714,
+    "commercialTax": 4125,
+    "operating": 0,
+    "busFares": 0,
+    "ferryFares": 385.08087672729965,
+    "maintenance": 1535.714285714288,
+    "electricity": 364.571428571428,
+    "water": 166.78571428571456,
+    "services": 185.71428571428535,
+    "roadUpkeep": 79.28571428571425,
+    "bridgeUpkeep": 64.28571428571415,
+    "busOperating": 560,
+    "ferryOperating": 1040,
+    "stationUpkeep": 445.7142857142865,
+    "transportInfra": 0
+  },
+  "trafficDays": 30,
+  "lastTrafficDay": {
+    "t": 48960,
+    "walk": 92.4,
+    "car": 218.7,
+    "taxi": 11.5,
+    "transit": 39.3,
+    "vehicleTrips": 215.5,
+    "busRuns": 68,
+    "avgMinutes": 15.3,
+    "vehicleKm": 1402.5,
+    "avgSpeed": 52.5,
+    "congested": 0,
+    "busRiders": 0,
+    "ferryRiders": 38.5,
+    "unserved": 0.8
+  },
+  "factors": 0,
+  "roadTypes": {
+    "1": 45,
+    "3": 13
+  },
+  "bridges": 10
+}

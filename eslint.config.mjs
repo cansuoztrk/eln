@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     // Generated from the database; never edited by hand.
     "src/lib/supabase/database.types.ts",
     "backups/**",
+    // ADA oyunu kendi araçlarıyla denetlenir (ada/package.json).
+    "ada/**",
   ]),
 ]);
 

@@ -103,6 +103,27 @@ Kurallar:
 
 Önemli kararlar buraya tarihle eklenir (en yeni üstte).
 
+- **2026-12-17 — ADA Aşama 4 (raylı sistemler, metro, tren ve havacılık).** Oyuna yedi ray türü, tramvay,
+  metro (yer altı görünümüyle), banliyö ve hızlı tren hatları, havalimanı kompleksleri ve uçuş hatları, üç tercih
+  profiliyle çok türlü yolculuk eklendi (`ada/src/game/catalog/rail.ts`, `catalog/air.ts`, `ada/src/game/transport`;
+  kayıt biçimi sürüm 4, sürüm 1–3 kayıtları açılır). Ayrıntılar `ada/docs/RAIL_AND_AVIATION_SYSTEM.md` ve
+  `ada/docs/SAVE_FORMAT.md`'de. Site ile oyun arasındaki ayrım değişmedi: kök `npm run check` ADA'yı denetlemez,
+  oyunun denetimi `cd ada && npm run check`.
+- **2026-12-03 — ADA Aşama 3 (ulaşım, trafik, bağlantılı şehirler).** Oyuna yol türleri ve köprüler, yol grafiği
+  ve rota motoru, yol üzerinden hizmet ve iş erişimi, saatlik trafik, otobüs ve feribot hatları eklendi
+  (`ada/src/game/transport`, kayıt biçimi sürüm 3; sürüm 1 ve 2 kayıtları açılır). Ayrıntılar
+  `ada/docs/TRANSPORT_SYSTEM.md` ve `ada/docs/SAVE_FORMAT.md`'de. Site ile oyun arasındaki ayrım değişmedi: kök
+  `npm run check` ADA'yı denetlemez, oyunun denetimi `cd ada && npm run check`.
+- **2026-12-02 — ADA Aşama 2 (yaşayan şehir) ve kendi çalışma notları.** Oyuna zaman, nüfus, istihdam, mutluluk,
+  ekonomi, elektrik, su ve hizmet simülasyonu eklendi (`ada/src/game/sim`, kayıt biçimi sürüm 2; sürüm 1 kayıtları
+  açılır). ADA'ya özgü kurallar artık `ada/CLAUDE.md`'de: bu dosyadaki site kuralları oyuna uygulanmaz, oyunun
+  kuralları (kodla üretilen görseller, sahte istatistik yok, belirlenimci simülasyon) siteye uygulanmaz. Kök
+  `npm run check` yine ADA'yı denetlemez.
+- **2026-12-02 — ADA oyunu `ada/` altında ayrı bir proje.** "ADA — Yaşayan Takımadalar" (tarayıcıda izometrik
+  ada/şehir kurma oyunu) sitenin parçası değildir: kendi `package.json`'ı olan bir Vite + React + three.js projesidir,
+  siteyle kod ya da bağımlılık paylaşmaz. Kökteki `tsconfig.json` ve ESLint onu yok sayar; kök `npm run check` onu
+  denetlemez, kendi denetimi `cd ada && npm run check` (uçtan uca: `npm run build && npm run test:e2e`). Oyunun bütün
+  görselleri kodla üretilir; hazır görsel/ses/font dosyası ve dış ağ isteği yoktur. Ayrıntılar `ada/README.md`.
 - **2026-11-11 — Derleme veritabanına hiç dokunmaz; ayarlar tek kurala bağlı.** İlk Vercel derlemesi `/login`'i
   önceden üretmeye çalışırken veritabanına bağlanmaya kalktı ve hatalı `SUPABASE_URL` yüzünden çöktü. Artık istek
   API'lerinden önce veritabanına gidebilen sorgular (`spaceExists`, `previewInvite`) ilk satırda `await connection()`
