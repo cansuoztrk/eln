@@ -6,14 +6,15 @@ oyunda **yoktur**; arayüz de varmış gibi göstermez. Tamamlanan iş buradan s
 
 ## Performans
 
-- **Saat başı adım çok büyük kentte uzun.** `npm run bench` (Aşama 4 sonu): ~72.000 kişide olağan
-  saat ortanca ~20–23 ms, en kötü ~26–54 ms (~28.800 kişide ~7–8 ms). 3× hızda saat başı ~4
-  saniyede bir gelir; çok büyük kentte bu, birkaç saniyede bir bir karelik takılma demektir.
-  Dağılım (72.000 kişilik raylı ve hava kenti, saat başına): mutluluk ~8,6 ms, gelir-gider oranları
-  (`EconomySystem.accrue` → `rates`, her saat bütün haneler ve yapılar) ~5,8 ms, hizmet kapsamı
-  ~5,6 ms, şebeke çözümü ~2,2 ms, özet yayını ~1,3 ms.
-- **Gün sonu adımı:** ~72.000 kişide yol kentinde ~58–70 ms, raylı ve hava kentinde ~133–135 ms
-  (yolcu talebi ~57 ms, ulaşım biçimi seçimi ve yol ataması ~47 ms; hat ve uçuş hesabı ~0,6 ms);
+- **Saat başı adım çok büyük kentte uzun.** `npm run bench` (2026-12-17): ~72.000 kişide olağan
+  saat ortanca ~21–22 ms, en kötü ~30 ms (~28.800 kişide ortanca ~9–11 ms, en kötü ~11–45 ms).
+  Varsayılan gün uzunluğunda (300 sn) 3× hızda saat başı ~4 saniyede bir gelir; çok büyük kentte bu,
+  birkaç saniyede bir bir karelik takılma demektir. Dağılım (72.000 kişilik raylı ve hava kenti,
+  saat başına): mutluluk ~7,5 ms, gelir-gider oranları (`EconomySystem.accrue` → `rates`, her saat
+  bütün haneler ve yapılar) ~5,4 ms, hizmet kapsamı ~4,8 ms, şebeke çözümü ~1,7 ms, özet yayını
+  ~1,3 ms.
+- **Gün sonu adımı:** ~72.000 kişide yol kentinde ~68–73 ms, raylı ve hava kentinde ~116–147 ms
+  (yolcu talebi ~59 ms, ulaşım biçimi seçimi ve yol ataması ~44 ms; hat ve uçuş hesabı ~0,6 ms);
   3× hızda ~100 saniyede bir.
 - Olası adımlar (sonuç değişmemeli: haneler, trafik hacimleri ve çarpanlar eski kodla bire bir
   aynı çıkmalı; bunu bir test denetlemeli):
@@ -107,9 +108,17 @@ Sıralı plan [`ROADMAP.md`](ROADMAP.md)'de (Aşama 4–6); nereden başlanacağ
 
 ## Test ve geliştirme
 
-- Uçtan uca testler sırayla ve tek önizleme sunucusuyla koşar: altı test ~18,5 dk (2026-12-03).
+- Uçtan uca testler sırayla ve tek önizleme sunucusuyla koşar: on bir test ~56 dk (2026-12-17).
   Başsız tarayıcı WebGL'i yazılımla (SwiftShader) çizdiği için 1440×900 masaüstü testleri uzun
-  sürer: yerleşim ~6,3 dk, ulaşım senaryosu ~4,9 dk (telefonda ~2,2 ve ~1,9 dk), yaşayan şehir
-  ~2,5 dk, duman ~0,5 dk. Testler arası durum paylaşılmadığından ileride paralel koşturulabilir.
+  sürer: raylı sistemler senaryosu ~20,9 dk (telefonda ~8,0), yerleşim ~7,9 dk (390×844'te ~3,0,
+  360×740'ta ~2,3), ulaşım senaryosu ~5,6 dk (telefonda ~2,4), yaşayan şehir ~2,9 dk, hat
+  düzenleyicisi ~1,9 dk (telefonda ~0,9), duman ~0,6 dk. Testler arası durum paylaşılmadığından
+  ileride paralel koşturulabilir.
+- Yerleşim testleri fareyle koşar; dokunmatik giriş (dokun, sürükle, "Döndür" ve "Kur" onayı) raylı
+  sistemler, ulaşım ve hat düzenleyicisi telefon senaryolarında (390×844) denenir. Geniş dokunmatik
+  ekran (761 px ve üstü: tablet, dokunmatik dizüstü) için ayrı senaryo yok: orada yerleştirme onayı
+  lejantın üstünde durur ve dokunulabilir kalır, ama açık bir lejantın bir kısmını örtebilir.
+- Bir düğme başka bir parçanın altında kalırsa uçtan uca test uzun süre sınırını beklemeden 60 sn
+  içinde, örten parçanın adıyla düşer (`playwright.config.ts` → `actionTimeout`).
 - Uçtan uca şehir testi ay sonuna kadar beklememek için `?test` kancasıyla oyunun kendi
   adımlarını hızlıca çalıştırır; yapı, hat, boru ve yol kurulumu gerçek fare araçlarıyladır.
